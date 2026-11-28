@@ -337,7 +337,8 @@ public class ActionTask {
     public static final String TOOL_NOT_EXECUTED = "Not executed: the run was stopped before this call started.";
 
     /**
-     * 执行中被停止：正常完成的结果原样保留；失败或无结果的附上「结果未知」说明（保留原文，如子任务的 task_id）
+     * 执行中被停止：正常完成的结果原样保留；失败或无结果的附上「结果未知」说明（保留原文，如子任务的 task_id）。
+     * 原结果的元数据一并保留：宿主靠它关联结果（如子任务索引），丢了会把已启动的子任务当成没启动
      */
     static ToolResult interruptedResult(ToolResult result) {
         if (result != null && result.isError() == false) {
@@ -345,7 +346,11 @@ public class ActionTask {
         }
 
         String prev = result == null ? null : result.getContent();
-        return ToolResult.error(Assert.isEmpty(prev) ? TOOL_INTERRUPTED : prev + "\n\n" + TOOL_INTERRUPTED);
+        ToolResult out = ToolResult.error(Assert.isEmpty(prev) ? TOOL_INTERRUPTED : prev + "\n\n" + TOOL_INTERRUPTED);
+        if (result != null && Assert.isNotEmpty(result.metas())) {
+            out.metas().putAll(result.metas());
+        }
+        return out;
     }
 
     /**
