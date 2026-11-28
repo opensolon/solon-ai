@@ -93,7 +93,16 @@ public final class TieredHistoryPolicy implements HistoryPolicy {
         return new TieredHistoryPolicy(fullRuns, val, maxRuns, maxTokensPercent, oldToolResultMaxChars, alignStep);
     }
 
-    /** 最多回放的轮数（缺省 50） */
+    /**
+     * 最多回放的轮数（缺省 50），超出的更早轮次直接丢弃。
+     *
+     * <p>它是硬上限，先于分层生效：小于 {@code fullRuns + digestRuns} 时，多出来的层会被截掉，不报错
+     * （例如 {@code fullRuns(5).digestRuns(20).maxRuns(12)}，摘要层只剩约 8 轮，且没有「只留结论」层）；
+     * 预算有余量时补回结论也只补这个范围内的轮次。边界按 {@code alignStep} 对齐，实际保留轮数会在
+     * {@code maxRuns} 到 {@code maxRuns + alignStep - 1} 之间变化。不参与模式推导。</p>
+     *
+     * <p>控制历史量优先用 {@link #maxTokensPercent(int)}：它按 token 从最旧轮次开始逐级降档，能保住远处的结论。</p>
+     */
     public TieredHistoryPolicy maxRuns(int val) {
         return new TieredHistoryPolicy(fullRuns, digestRuns, val, maxTokensPercent, oldToolResultMaxChars, alignStep);
     }
