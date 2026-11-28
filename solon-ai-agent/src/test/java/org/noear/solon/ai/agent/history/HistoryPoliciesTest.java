@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class HistoryPoliciesTest {
     @Test
     public void toStringShowsModeAndParams() {
-        assertEquals("final", HistoryPolicies.finalOnly().toString());
+        assertEquals("simple", HistoryPolicies.simple().toString());
         assertEquals("tiered(fullRuns=3,digestRuns=10,maxRuns=50,maxTokensPercent=30,oldToolResultMaxChars=2000,alignStep=4)",
                 HistoryPolicies.tiered().toString());
         assertTrue(HistoryPolicies.full().toString().startsWith("full(fullRuns=max,digestRuns=0,"));
@@ -25,7 +25,7 @@ public class HistoryPoliciesTest {
 
     @Test
     public void requiredLevel() {
-        assertEquals(HistoryLevel.FINAL, HistoryPolicies.finalOnly().requiredLevel());
+        assertEquals(HistoryLevel.FINAL, HistoryPolicies.simple().requiredLevel());
         assertEquals(HistoryLevel.DIGEST, HistoryPolicies.digest().requiredLevel());
         assertEquals(HistoryLevel.FULL, HistoryPolicies.full().requiredLevel());
         assertEquals(HistoryLevel.FULL, HistoryPolicies.tiered().requiredLevel());
@@ -36,7 +36,7 @@ public class HistoryPoliciesTest {
         InMemoryAgentSession session = InMemoryAgentSession.of("r");
         assertEquals(HistoryLevel.FULL, HistoryRecorder.begin(HistoryPolicies.full(), session).getLevel());
         assertEquals(HistoryLevel.DIGEST, HistoryRecorder.begin(HistoryPolicies.digest(), session).getLevel());
-        assertEquals(HistoryLevel.FINAL, HistoryRecorder.begin(HistoryPolicies.finalOnly(), session).getLevel());
+        assertEquals(HistoryLevel.FINAL, HistoryRecorder.begin(HistoryPolicies.simple(), session).getLevel());
         assertEquals(HistoryLevel.FINAL, HistoryRecorder.begin(null, session).getLevel());
         assertEquals(HistoryLevel.FINAL, new HistoryRecorder().getLevel());
         //会话不支持旁路日志：FULL 降为 DIGEST
@@ -57,8 +57,8 @@ public class HistoryPoliciesTest {
 
     @Test
     public void modeOfBuiltins() {
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(HistoryPolicies.finalOnly()));
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(null));
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(HistoryPolicies.simple()));
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(null));
         assertEquals(HistoryMode.TIERED, HistoryPolicies.modeOf(HistoryPolicies.tiered().fullRuns(1)));
         assertEquals(HistoryMode.FULL, HistoryPolicies.modeOf(HistoryPolicies.full()));
         assertNull(HistoryPolicies.modeOf(new HistoryPolicy() {
@@ -75,16 +75,20 @@ public class HistoryPoliciesTest {
     }
 
     @Test
-    public void modeCodesAndAliases() {
-        assertEquals("final", HistoryMode.FINAL.code());
+    public void modeCodesAndUnknownFallsBackToSimple() {
+        assertEquals("simple", HistoryMode.SIMPLE.code());
         assertEquals("tiered", HistoryMode.TIERED.code());
-        assertEquals(HistoryMode.FINAL, HistoryMode.of(" FinalOnly "));
-        assertEquals(HistoryMode.FINAL, HistoryMode.of("final_only"));
+        assertEquals(HistoryMode.SIMPLE, HistoryMode.of(" Simple "));
         assertEquals(HistoryMode.DIGEST, HistoryMode.of("DIGEST"));
-        assertNull(HistoryMode.of("unknown"));
-        assertNull(HistoryMode.of(null));
+        assertEquals(HistoryMode.TIERED, HistoryMode.of(" tiered "));
+        //空或无法识别（含旧名 final）一律为缺省的 SIMPLE，不返回 null
+        assertEquals(HistoryMode.SIMPLE, HistoryMode.of("final"));
+        assertEquals(HistoryMode.SIMPLE, HistoryMode.of("finalOnly"));
+        assertEquals(HistoryMode.SIMPLE, HistoryMode.of("unknown"));
+        assertEquals(HistoryMode.SIMPLE, HistoryMode.of(""));
+        assertEquals(HistoryMode.SIMPLE, HistoryMode.of(null));
 
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(HistoryPolicies.of(HistoryMode.FINAL)));
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(HistoryPolicies.of(HistoryMode.SIMPLE)));
         for (HistoryMode p : HistoryMode.values()) {
             assertEquals(p, HistoryPolicies.modeOf(HistoryPolicies.of(p)));
         }
@@ -485,7 +489,7 @@ public class HistoryPoliciesTest {
     }
 
     @Test
-    public void finalOnlyExcludesCurrentRunBeforeWindow() {
+    public void simpleExcludesCurrentRunBeforeWindow() {
         //加载时本轮用户消息已写入会话：先排除本轮再取窗口，带满 N 条（与写入前加载一致）
         InMemoryAgentSession session = sessionOf(3);
         ChatMessage current = ChatMessage.ofUser("now");
@@ -493,7 +497,7 @@ public class HistoryPoliciesTest {
         session.addMessage(current);
 
         List<String> out = new ArrayList<>();
-        for (ChatMessage m : HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, 4, "NATIVE_TOOL", null, 96000, "r9"))) {
+        for (ChatMessage m : HistoryPolicies.simple().load(new HistoryLoadContext(session, 4, "NATIVE_TOOL", null, 96000, "r9"))) {
             out.add(m.getContent());
         }
         assertEquals(java.util.Arrays.asList("q1", "a1", "q2", "a2"), out);
@@ -519,7 +523,7 @@ public class HistoryPoliciesTest {
     }
 
     @Test
-    public void finalMatchesLatestMessagesSafeTruncation() {
+    public void simpleMatchesLatestMessagesSafeTruncation() {
         //与会话的安全截断同口径：窗口落在答复、工具链上都退到用户消息；本轮写入会话前后加载结果一致
         InMemoryAgentSession session = InMemoryAgentSession.of("f", 0);
         session.addMessage(ofRun(ChatMessage.ofUser("q0"), "r0"));
@@ -536,7 +540,7 @@ public class HistoryPoliciesTest {
         List<List<String>> before = new ArrayList<>();
         for (int n = 1; n <= 9; n++) {
             List<String> expected = shape(session.getLatestMessages(n));
-            List<String> got = shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
+            List<String> got = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
             assertEquals(expected, got, "window=" + n);
             before.add(got);
         }
@@ -547,25 +551,25 @@ public class HistoryPoliciesTest {
 
         addCurrentRun(session);
         for (int n = 1; n <= 9; n++) {
-            List<String> got = shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
+            List<String> got = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
             assertEquals(before.get(n - 1), got, "after write, window=" + n);
         }
     }
 
     @Test
-    public void finalWithoutPriorUserMessage() {
+    public void simpleWithoutPriorUserMessage() {
         //往轮没有用户消息：会话会向后找到本轮的用户消息，不能因此截成空
         InMemoryAgentSession session = InMemoryAgentSession.of("nu", 0);
         session.addMessage(ChatMessage.ofAssistant("x"));
         session.addMessage(ChatMessage.ofAssistant("y"));
         session.addMessage(ChatMessage.ofAssistant("z"));
 
-        List<String> before = shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9")));
+        List<String> before = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9")));
         assertEquals(shape(session.getLatestMessages(2)), before);
         assertEquals(java.util.Arrays.asList("ASSISTANT:y", "ASSISTANT:z"), before);
 
         addCurrentRun(session);
-        assertEquals(before, shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9"))));
+        assertEquals(before, shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9"))));
     }
 
     @Test

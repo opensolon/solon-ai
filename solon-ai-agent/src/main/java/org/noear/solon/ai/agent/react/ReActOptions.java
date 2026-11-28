@@ -114,7 +114,7 @@ public class ReActOptions implements NonSerializable {
      */
     private int sessionWindowSize = 8;
     /**
-     * 会话历史策略（null 表示 finalOnly，即旧行为）
+     * 会话历史策略（null 表示 simple，即旧行为）
      */
     private HistoryPolicy historyPolicy;
     /**
@@ -228,7 +228,7 @@ public class ReActOptions implements NonSerializable {
     }
 
     /**
-     * 设置会话历史策略（null 表示 finalOnly）
+     * 设置会话历史策略（null 表示 simple）
      *
      * @since 4.2.0
      */
@@ -413,12 +413,12 @@ public class ReActOptions implements NonSerializable {
     }
 
     /**
-     * 会话历史策略（不为 null；未设置时为 finalOnly）
+     * 会话历史策略（不为 null；未设置时为 simple）
      *
      * @since 4.2.0
      */
     public HistoryPolicy getHistoryPolicy() {
-        return historyPolicy == null ? HistoryPolicies.finalOnly() : historyPolicy;
+        return historyPolicy == null ? HistoryPolicies.simple() : historyPolicy;
     }
 
     public String getOutputSchema() {

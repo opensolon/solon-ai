@@ -312,14 +312,14 @@ public class AgentSessoinConfig {
 
 | 策略 | 往轮回放什么 | 需要记录到 | 适用 |
 |---|---|---|---|
-| `HistoryPolicies.finalOnly()`（缺省） | 用户消息 + 最终答复，按 `sessionWindowSize` 条数截取（与 `session.getLatestMessages(n)` 同口径：起点退到用户消息） | `FINAL` | 问答类；与旧版本逐字节一致 |
+| `HistoryPolicies.simple()`（缺省） | 用户消息 + 最终答复，按 `sessionWindowSize` 条数截取（与 `session.getLatestMessages(n)` 同口径：起点退到用户消息） | `FINAL` | 问答类；与旧版本逐字节一致 |
 | `HistoryPolicies.digest()` | 最终答复后附一段工具记录（每个工具一行：参数与结果摘要） | `DIGEST` | 想要连续性、又不想多花 token |
 | `HistoryPolicies.full()` | 完整的工具调用与结果 | `FULL` | 追问依赖细节，token 充足 |
 | `HistoryPolicies.tiered()` | 最近 3 轮完整、之后 10 轮附工具记录、更早只留结论 | `FULL` | 编码等长会话（推荐） |
 
 ```java
 ReActAgent agent = ReActAgent.of(chatModel)
-    .sessionWindowSize(12)                                   // 只对 finalOnly 有效；0 表示所有策略都不带历史
+    .sessionWindowSize(12)                                   // 只对 simple 有效；0 表示所有策略都不带历史
     .historyPolicy(HistoryPolicies.tiered().fullRuns(3).digestRuns(10))
     .build();
 
@@ -375,16 +375,16 @@ agent.prompt("接着改刚才那个文件")
 - **清洗**：历史里的助手消息去掉推理内容与方言协议状态；记录时的工具调用风格与当前不同，或用到的工具已不在当前工具集里，这一轮改为文本形式的工具记录；HITL 挂起时写下的占位答复不回放。
 - **预算**：历史总量不超过压缩阈值 × `maxTokensPercent`%。压缩阈值与上下文压缩同口径：挂了 `ContextCompressionInterceptor` 时取它的 `getTokenThreshold(model)`（模型上下文长度 × 压缩比例），没挂时按它的缺省口径。超出时从最旧的一块开始逐级降档：完整 → 截断工具结果 → 结论 + 工具记录 → 只留结论 → 丢弃。降完还有余量时（最旧的块丢弃后，又接着降了更新的块），从最近丢弃的块往更旧方向按块补回「只留结论」，放不下即停；`maxRuns` 之外的轮次不补。没超预算时什么都不截断。
 - **缓存友好**：边界按 `alignStep` 轮跳动，同一块内的历史前缀只追加不改写，便于命中模型的前缀缓存。
-- **加载入口只有一个**：所有策略（含缺省 `finalOnly`）都由智能体在工具就绪后调 `policy.load(ctx)`，放在本轮用户消息之前并打初心标记；智能体不按策略类型分支，包一层 `finalOnly()` 的自定义策略与缺省策略结果一致。此时本轮消息已写入会话，策略按 `ctx.getCurrentRunId()` 排除。
-- **容错**：加载出错时告警并退回 `finalOnly`；`finalOnly` 自己出错则本轮不带历史，都不影响本轮执行。续流（HITL 恢复等）不重新加载历史。
+- **加载入口只有一个**：所有策略（含缺省 `simple`）都由智能体在工具就绪后调 `policy.load(ctx)`，放在本轮用户消息之前并打初心标记；智能体不按策略类型分支，包一层 `simple()` 的自定义策略与缺省策略结果一致。此时本轮消息已写入会话，策略按 `ctx.getCurrentRunId()` 排除。
+- **容错**：加载出错时告警并退回 `simple`；`simple` 自己出错则本轮不带历史，都不影响本轮执行。续流（HITL 恢复等）不重新加载历史。
 
 ### 6.4 持久化模式名与自定义策略
 
 宿主要把「用户选了哪种策略」存进配置或会话时，用 `HistoryMode` 存名字：
 
 ```java
-String code = HistoryMode.TIERED.code();                       // "tiered"（final | digest | full | tiered）
-HistoryMode mode = HistoryMode.of("Tiered");                    // 不区分大小写，finalOnly / final_only 是 final 的别名；无法识别返回 null
+String code = HistoryMode.TIERED.code();                       // "tiered"（simple | digest | full | tiered）
+HistoryMode mode = HistoryMode.of("Tiered");                    // 不区分大小写；空或无法识别时为缺省的 SIMPLE（不返回 null）
 HistoryPolicy policy = HistoryPolicies.of(mode);                // 模式的缺省策略
 HistoryMode back = HistoryPolicies.modeOf(policy);              // 内置策略所属的模式（自定义策略返回 null）
 ```

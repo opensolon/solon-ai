@@ -32,7 +32,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 引擎层历史策略：缺省 finalOnly、引擎配置与热更新、扩展按轮次覆盖
+ * 引擎层历史策略：缺省 simple、引擎配置与热更新、扩展按轮次覆盖
  */
 public class HarnessHistoryPolicyTest {
     @TempDir
@@ -131,10 +131,10 @@ public class HarnessHistoryPolicyTest {
     }
 
     @Test
-    public void defaultsToFinalOnly() throws Throwable {
+    public void defaultsToSimple() throws Throwable {
         HarnessEngine engine = engine(builder());
         AgentSession session = engine.getSession("s1");
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
 
         firstRound(engine, session, HarnessInput.of(session, "看看目录"));
         replies.add(text("好的"));
@@ -169,7 +169,7 @@ public class HarnessHistoryPolicyTest {
 
         //切回缺省：只带结论
         engine.setHistoryPolicy(null);
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
         replies.add(text("好的"));
         run(engine, HarnessInput.of(session, "再继续"));
         assertFalse(lastRoles().contains("tool"), "切回 final 后不回放: " + lastRoles());
@@ -185,7 +185,7 @@ public class HarnessHistoryPolicyTest {
             }
         }));
         AgentSession session = engine.getSession("s4");
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
 
         firstRound(engine, session, HarnessInput.of(session, "看看目录"));
         replies.add(text("好的"));

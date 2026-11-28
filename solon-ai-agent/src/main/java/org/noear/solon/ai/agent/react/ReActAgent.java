@@ -386,8 +386,8 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
     /**
      * 按历史策略加载历史，放到工作记忆最前面（本轮用户消息之前）
      *
-     * <p>所有策略都走这里（含缺省 finalOnly）。策略加载失败时告警并退回 finalOnly；
-     * finalOnly 自己失败则本轮不带历史，不影响本轮执行。</p>
+     * <p>所有策略都走这里（含缺省 simple）。策略加载失败时告警并退回 simple；
+     * simple 自己失败则本轮不带历史，不影响本轮执行。</p>
      */
     private void loadHistory(ReActTrace trace, AgentSession session, HistoryPolicy policy) {
         ReActOptions options = trace.getOptions();
@@ -417,19 +417,19 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         try {
             history = policy.load(ctx);
         } catch (Throwable e) {
-            HistoryPolicy fallback = HistoryPolicies.finalOnly();
+            HistoryPolicy fallback = HistoryPolicies.simple();
             if (policy == fallback) {
                 LOG.warn("ReActAgent [{}] load history failed by policy {}, no history this run: {}",
                         config.getName(), policy, e.toString());
                 return;
             }
 
-            LOG.warn("ReActAgent [{}] load history failed by policy {}, fallback to finalOnly: {}",
+            LOG.warn("ReActAgent [{}] load history failed by policy {}, fallback to simple: {}",
                     config.getName(), policy, e.toString());
             try {
                 history = fallback.load(ctx);
             } catch (Throwable e2) {
-                LOG.warn("ReActAgent [{}] load history failed by fallback finalOnly, no history this run: {}",
+                LOG.warn("ReActAgent [{}] load history failed by fallback simple, no history this run: {}",
                         config.getName(), e2.toString());
                 return;
             }
@@ -638,7 +638,7 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         }
 
         /**
-         * 会话历史策略（缺省 finalOnly；见 {@link HistoryPolicies}）
+         * 会话历史策略（缺省 simple；见 {@link HistoryPolicies}）
          *
          * @since 4.2.0
          */

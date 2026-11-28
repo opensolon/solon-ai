@@ -38,10 +38,10 @@ public final class HistoryPolicies {
     }
 
     /**
-     * 只带结论（缺省；{@code final} 是 Java 关键字，所以叫 finalOnly）
+     * 只回放往轮的用户提问与最终答复，按 {@code sessionWindowSize} 条数截取（缺省；对应 {@link HistoryMode#SIMPLE}）
      */
-    public static HistoryPolicy finalOnly() {
-        return FinalHistoryPolicy.INSTANCE;
+    public static HistoryPolicy simple() {
+        return SimpleHistoryPolicy.INSTANCE;
     }
 
     /**
@@ -70,11 +70,11 @@ public final class HistoryPolicies {
      */
     public static HistoryPolicy of(HistoryMode mode) {
         Objects.requireNonNull(mode, "mode");
-        return mode == HistoryMode.FINAL ? HistoryPolicies.finalOnly() : TieredHistoryPolicy.of(mode);
+        return mode == HistoryMode.SIMPLE ? HistoryPolicies.simple() : TieredHistoryPolicy.of(mode);
     }
 
     /**
-     * 内置策略所属的模式（null 视为 {@link HistoryMode#FINAL}；自定义策略返回 null）
+     * 内置策略所属的模式（null 视为 {@link HistoryMode#SIMPLE}；自定义策略返回 null）
      *
      * <p>{@link TieredHistoryPolicy} 按参数推导：{@code fullRuns=max} 为 FULL；{@code fullRuns=0, digestRuns=max} 为 DIGEST；
      * 其余为 TIERED。所以 {@code full().fullRuns(3)} 属于 TIERED。</p>
@@ -82,8 +82,8 @@ public final class HistoryPolicies {
      * <p>供界面展示与持久化反查；运行时只调用 {@link HistoryPolicy#load}，不按类型分支。</p>
      */
     public static @Nullable HistoryMode modeOf(@Nullable HistoryPolicy policy) {
-        if (policy == null || policy instanceof FinalHistoryPolicy) {
-            return HistoryMode.FINAL;
+        if (policy == null || policy instanceof SimpleHistoryPolicy) {
+            return HistoryMode.SIMPLE;
         } else if (policy instanceof TieredHistoryPolicy) {
             return ((TieredHistoryPolicy) policy).getMode();
         } else {

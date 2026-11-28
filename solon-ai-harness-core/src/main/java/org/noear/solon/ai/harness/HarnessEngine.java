@@ -919,7 +919,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 引擎缺省的会话历史策略（不为 null；缺省 finalOnly）
+     * 引擎缺省的会话历史策略（不为 null；缺省 simple）
      *
      * <p>这是引擎级配置，框架不提供会话级选择。要按轮次覆盖时，扩展在 {@code onRequestAssemble} 里写，
      * 或宿主在 {@code RunPrep.request().options(...)} 里写（后写覆盖）。</p>
@@ -1299,7 +1299,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 设置引擎缺省的会话历史策略（null 表示 finalOnly；下一轮新消息生效，无需重建代理）
+     * 设置引擎缺省的会话历史策略（null 表示 simple；下一轮新消息生效，无需重建代理）
      *
      * @since 4.2.0
      */
@@ -2616,7 +2616,7 @@ public class HarnessEngine {
         }
 
         /**
-         * 引擎缺省的会话历史策略（缺省 finalOnly；见 {@link HistoryPolicies}）
+         * 引擎缺省的会话历史策略（缺省 simple；见 {@link HistoryPolicies}）
          *
          * @since 4.2.0
          */

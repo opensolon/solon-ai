@@ -25,7 +25,7 @@ import java.util.List;
  *
  * <p>内置策略见 {@link HistoryPolicies}：</p>
  * <ul>
- *     <li>{@code finalOnly}：只带往轮的用户消息与最终答复（缺省，与旧版本逐字节一致）</li>
+ *     <li>{@code simple}：只带往轮的用户消息与最终答复（缺省，与旧版本逐字节一致）</li>
  *     <li>{@code digest}：最终答复后附工具记录</li>
  *     <li>{@code full}：回放往轮完整的工具调用与结果（opencode 方式）</li>
  *     <li>{@code tiered}：最近几轮完整、较早的摘要、更早的只留结论</li>

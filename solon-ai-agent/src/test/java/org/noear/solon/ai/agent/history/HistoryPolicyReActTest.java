@@ -139,7 +139,7 @@ public class HistoryPolicyReActTest {
     }
 
     @Test
-    public void finalOnlyByDefaultReplaysNoProcessAndRecordsNothing() throws Throwable {
+    public void simpleByDefaultReplaysNoProcessAndRecordsNothing() throws Throwable {
         ReActAgent agent = agent(null);
         InMemoryAgentSession session = InMemoryAgentSession.of("s1");
 
@@ -187,17 +187,17 @@ public class HistoryPolicyReActTest {
     }
 
     @Test
-    public void wrappedFinalPolicyEqualsDefault() throws Throwable {
-        //包一层 finalOnly 的自定义策略与缺省策略走同一个加载入口：发给模型的请求逐字节一致
+    public void wrappedSimplePolicyEqualsDefault() throws Throwable {
+        //包一层 simple 的自定义策略与缺省策略走同一个加载入口：发给模型的请求逐字节一致
         HistoryPolicy wrapped = new HistoryPolicy() {
             @Override
             public HistoryLevel requiredLevel() {
-                return HistoryPolicies.finalOnly().requiredLevel();
+                return HistoryPolicies.simple().requiredLevel();
             }
 
             @Override
             public List<ChatMessage> load(HistoryLoadContext ctx) {
-                return HistoryPolicies.finalOnly().load(ctx);
+                return HistoryPolicies.simple().load(ctx);
             }
         };
 
@@ -266,7 +266,7 @@ public class HistoryPolicyReActTest {
                 .options(o -> o.historyPolicy(HistoryPolicies.full()))
                 .call();
 
-        //第二轮不带覆盖：回到缺省 finalOnly
+        //第二轮不带覆盖：回到缺省 simple
         replies.add(text("好的"));
         agent.prompt("那明天呢？").session(session).call();
         assertEquals(Arrays.asList("system", "user", "assistant", "user"), roles(lastRequestMessages()));

@@ -619,7 +619,7 @@ host.submit(tenant, sid, HarnessInput.of(text), new RunSink() {
 
 ### 4.9 历史模式：新一轮带多少往轮过程
 
-缺省新一轮只带往轮的「用户消息 + 最终答复」。历史策略可以让它带上往轮的工具过程（`final` / `digest` / `full` / `tiered` 四种模式，语义与参数见 [core README](../solon-ai-harness-core/README.md) §1.7）。它是引擎级配置，骨架本身不增加配置项：
+缺省新一轮只带往轮的「用户消息 + 最终答复」。历史策略可以让它带上往轮的工具过程（`simple` / `digest` / `full` / `tiered` 四种模式，语义与参数见 [core README](../solon-ai-harness-core/README.md) §1.7）。它是引擎级配置，骨架本身不增加配置项：
 
 | 层级 | 写在哪里 | 说明 |
 |---|---|---|
@@ -632,7 +632,7 @@ final class HistoryAwareRun implements RunSink {
     @Override
     public void prepare(RunPrep prep) {
         if (prep.run().isProgram() && prep.prompt() != null) {
-            prep.request().options(o -> o.historyPolicy(HistoryPolicies.finalOnly()));
+            prep.request().options(o -> o.historyPolicy(HistoryPolicies.simple()));
         }
     }
 }

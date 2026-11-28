@@ -125,11 +125,11 @@ class HarnessOptionsAccessorTest {
         o.setSessionWindowSize(null);
         assertEquals(30, o.getSessionWindowSize());
 
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(o.getHistoryPolicy()), "缺省 finalOnly");
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(o.getHistoryPolicy()), "缺省 simple");
         o.setHistoryPolicy(HistoryPolicies.tiered());
         assertEquals(HistoryPolicies.tiered(), o.getHistoryPolicy());
         o.setHistoryPolicy(null);
-        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(o.getHistoryPolicy()), "null 回到 finalOnly");
+        assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(o.getHistoryPolicy()), "null 回到 simple");
 
         o.setCompressionMaxMessages(50);
         o.setCompressionMaxMessages(null);

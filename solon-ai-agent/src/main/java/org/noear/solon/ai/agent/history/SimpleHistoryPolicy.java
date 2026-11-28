@@ -38,10 +38,10 @@ import java.util.List;
  * @author noear
  * @since 4.2.0
  */
-final class FinalHistoryPolicy implements HistoryPolicy {
-    static final FinalHistoryPolicy INSTANCE = new FinalHistoryPolicy();
+final class SimpleHistoryPolicy implements HistoryPolicy {
+    static final SimpleHistoryPolicy INSTANCE = new SimpleHistoryPolicy();
 
-    private FinalHistoryPolicy() {
+    private SimpleHistoryPolicy() {
     }
 
     @Override
@@ -125,6 +125,6 @@ final class FinalHistoryPolicy implements HistoryPolicy {
 
     @Override
     public String toString() {
-        return HistoryMode.FINAL.code();
+        return HistoryMode.SIMPLE.code();
     }
 }

@@ -31,7 +31,7 @@ import org.noear.solon.lang.Preview;
  * <p>与 {@link HistoryMode} 的区别：本枚举管「写」（这一轮记多少），模式管「读」（下一轮怎么回放）。
  * 内置模式要求的档位：</p>
  * <ul>
- *     <li>{@code final} → FINAL；{@code digest} → DIGEST；{@code full} → FULL</li>
+ *     <li>{@code simple} → FINAL；{@code digest} → DIGEST；{@code full} → FULL</li>
  *     <li>{@code tiered} → FULL（{@code fullRuns=0} 时 DIGEST；{@code fullRuns=0, digestRuns=0} 时 FINAL）</li>
  * </ul>
  *

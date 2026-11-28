@@ -511,7 +511,7 @@ final class ReadmeSamples {
         @Override
         public void prepare(RunPrep prep) {
             if (prep.run().isProgram() && prep.prompt() != null) {
-                prep.request().options(o -> o.historyPolicy(HistoryPolicies.finalOnly()));
+                prep.request().options(o -> o.historyPolicy(HistoryPolicies.simple()));
             }
         }
     }

@@ -115,7 +115,7 @@ public class ReActOptionsAmend extends ModelOptionsAmend<ReActOptionsAmend, ReAc
     }
 
     /**
-     * 设置本轮的会话历史策略（null 表示 finalOnly；只对新任务生效，续流不加载历史）
+     * 设置本轮的会话历史策略（null 表示 simple；只对新任务生效，续流不加载历史）
      *
      * @since 4.2.0
      */

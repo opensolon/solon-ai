@@ -39,7 +39,7 @@ public final class HistoryLoadContext {
 
     /**
      * @param session           会话
-     * @param sessionWindowSize 会话窗口（finalOnly 按条数截取时使用）
+     * @param sessionWindowSize 会话窗口（simple 按条数截取时使用）
      * @param style             当前工具调用风格（{@code ReActStyle} 的名字，如 NATIVE_TOOL / TEXT；与记录时不同的轮次不完整回放）
      * @param toolAvailable     当前工具集里是否有这个工具（null 表示不检查）
      * @param tokenThreshold    压缩阈值（模型上下文 × 压缩比例，与上下文压缩同口径；历史预算按它的百分比计算，最小 1）

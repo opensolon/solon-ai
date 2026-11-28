@@ -89,7 +89,7 @@ public final class HistoryRecorder implements Serializable {
     /**
      * 开始一轮：按本轮生效策略定档（会话不支持旁路日志时 FULL 降为 DIGEST）
      *
-     * @param policy  本轮生效的历史策略（null 视为 finalOnly）
+     * @param policy  本轮生效的历史策略（null 视为 simple）
      * @param session 会话
      */
     public static HistoryRecorder begin(@Nullable HistoryPolicy policy, @Nullable AgentSession session) {
