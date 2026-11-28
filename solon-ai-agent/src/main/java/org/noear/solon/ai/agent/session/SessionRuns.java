@@ -190,6 +190,20 @@ public final class SessionRuns {
     }
 
     /**
+     * 自给定代数以来是否发生过「认领停止」（{@link #claim}，即宿主的停止：收尾答复由停止方补写）。
+     *
+     * <p>用于区分停止的来源：{@link #claim} 是停止；{@link #cancelAll} / {@link #cancelActive} 是程序停流
+     * （如新输入顶掉旧轮次），不补收尾答复。</p>
+     *
+     * @param gen 流创建时取的 {@link #cancelCount(AgentSession)}
+     * @since 4.2.0
+     */
+    public static boolean isClaimedSince(AgentSession session, int gen) {
+        Runs runs = runsOf(session, false);
+        return runs != null && runs.claimGen > gen;
+    }
+
+    /**
      * 取消会话上全部运行流（推进取消代数）。
      *
      * <p>实现是「换槽 + 停旧槽」：先原子换成新的空 composite，再 dispose 旧的。
@@ -209,7 +223,7 @@ public final class SessionRuns {
      * @return true = 确有活跃流被停掉；false = 当时没有活跃流（但取消代数已推进）
      */
     public static boolean cancelAll(AgentSession session) {
-        Disposable.Composite claimed = cancel(session, true);
+        Disposable.Composite claimed = cancel(session, true, false);
         if (claimed == null) {
             return false;
         }
@@ -230,7 +244,7 @@ public final class SessionRuns {
      * @return 被认领的句柄集合；null = 当时没有活跃流（但取消代数已推进）
      */
     public static Claim claim(AgentSession session) {
-        Disposable.Composite claimed = cancel(session, true);
+        Disposable.Composite claimed = cancel(session, true, true);
         return claimed == null ? null : new Claim(claimed);
     }
 
@@ -269,7 +283,7 @@ public final class SessionRuns {
      * @return true = 确有活跃流被停掉
      */
     public static boolean cancelActive(AgentSession session) {
-        Disposable.Composite claimed = cancel(session, false);
+        Disposable.Composite claimed = cancel(session, false, false);
         if (claimed == null) {
             return false;
         }
@@ -277,7 +291,7 @@ public final class SessionRuns {
         return true;
     }
 
-    private static Disposable.Composite cancel(AgentSession session, boolean advanceGen) {
+    private static Disposable.Composite cancel(AgentSession session, boolean advanceGen, boolean claim) {
         Runs runs = runsOf(session, true);
         if (runs == null) {
             return null;
@@ -288,6 +302,10 @@ public final class SessionRuns {
         synchronized (runs) {
             if (advanceGen) {
                 runs.cancels.incrementAndGet();
+            }
+            if (claim) {
+                //先于 dispose 记下：句柄被停时据此判定是「停止」还是程序停流
+                runs.claimGen = runs.cancels.get();
             }
 
             hadActive = runs.actives.isEmpty() == false;
@@ -355,5 +373,7 @@ public final class SessionRuns {
         final CopyOnWriteArrayList<Disposable> actives = new CopyOnWriteArrayList<>();
         /** 取消代数：每次 cancelAll 自增 */
         final AtomicInteger cancels = new AtomicInteger();
+        /** 最近一次认领停止（claim）时的取消代数 */
+        volatile int claimGen;
     }
 }

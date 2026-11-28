@@ -48,6 +48,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SessionInterruptTest {
 
     /** 核心一步式中断（= 认领 + 提交，不含插件参与；引擎入口另有 onSessionInterrupt 回调） */
+    /** 已有一轮记录的会话（trace 已在）：取消消息归属到这一轮；还没有 trace 时停止方不写（见 SessionInterruptTest） */
+    private static AgentSession runningSession() {
+        AgentSession session = InMemoryAgentSession.of();
+        session.getContext().put(TraceUtil.TRACE_KEY_MAIN, new ReActTrace());
+        return session;
+    }
+
     private static boolean interrupt(AgentSession session) {
         org.noear.solon.ai.harness.InterruptPlan plan = HarnessInterrupts.claim(session);
         return plan != null && plan.commit();
@@ -71,7 +78,7 @@ class SessionInterruptTest {
     @Test
     void interruptsFrameworkRegisteredRunWithoutHostAttrs() {
         // 新路径：宿主（CLI/Web/桌面）完全不写 attrs，句柄由 ReActRequest 自行登记
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         AtomicInteger disposed = new AtomicInteger();
         SessionRuns.attach(session, countingDisposable(disposed));
 
@@ -88,7 +95,7 @@ class SessionInterruptTest {
 
     @Test
     void noRunningTaskReturnsFalseAndWritesNothing() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
 
         assertFalse(interrupt(session));
         assertTrue(session.getMessages().isEmpty(), "无任务中断不得写取消消息");
@@ -96,7 +103,7 @@ class SessionInterruptTest {
 
     @Test
     void disposesExactlyOnceAndAppendsCancelMessage() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         AtomicInteger disposed = new AtomicInteger();
         SessionRuns.attach(session, countingDisposable(disposed));
 
@@ -104,12 +111,12 @@ class SessionInterruptTest {
         assertEquals(1, disposed.get());
         assertEquals(1, session.getMessages().size());
         assertTrue(session.getMessages().get(0) instanceof AssistantMessage);
-        assertEquals("用户已取消任务.", session.getMessages().get(0).getContent());
+        assertEquals("已停止。", session.getMessages().get(0).getContent());
     }
 
     @Test
     void cancelMessageCarriesRunIdWhenTraceExists() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         // runId 惰性生成：trace 只需放入 __main 即可被 TraceUtil 取到
         ReActTrace trace = new ReActTrace();
         session.getContext().put(TraceUtil.TRACE_KEY_MAIN, trace);
@@ -124,12 +131,24 @@ class SessionInterruptTest {
 
     @Test
     void repeatedInterruptDoesNotDuplicateMessage() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         SessionRuns.attach(session, countingDisposable(new AtomicInteger()));
 
         assertTrue(interrupt(session));
         // 第二次：句柄已被移除 → 无任务分支，不得再写消息
         assertFalse(interrupt(session));
         assertEquals(1, session.getMessages().size());
+    }
+
+    @Test
+    void runWithoutTraceWritesNoCancelMessage() {
+        // 本轮还没有任何记录（如新会话首次发送后立即停止）：照常停流，但不写无主的取消消息（由执行线程退出时自己补）
+        AgentSession session = InMemoryAgentSession.of();
+        AtomicInteger disposed = new AtomicInteger();
+        SessionRuns.attach(session, countingDisposable(disposed));
+
+        assertTrue(interrupt(session));
+        assertEquals(1, disposed.get());
+        assertTrue(session.getMessages().isEmpty(), String.valueOf(session.getMessages()));
     }
 }

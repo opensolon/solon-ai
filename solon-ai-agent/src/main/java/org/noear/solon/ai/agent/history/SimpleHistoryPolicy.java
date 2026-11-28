@@ -77,6 +77,14 @@ final class SimpleHistoryPolicy implements HistoryPolicy {
 
         List<ChatMessage> out = new ArrayList<>(latest.size());
         for (ChatMessage message : latest) {
+            if (HistoryRecorder.isInterrupted(message)) {
+                //被中断的一轮：不回放取消文案（半截文本保留），补一条中断标记
+                if (HistoryRecorder.isPartial(message)) {
+                    out.add(sanitize(message));
+                }
+                out.add(HistoryRecorder.interruptedMarker(message));
+                continue;
+            }
             out.add(sanitize(message));
         }
         return out;

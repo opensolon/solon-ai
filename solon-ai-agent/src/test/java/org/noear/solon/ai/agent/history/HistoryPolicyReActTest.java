@@ -11,6 +11,9 @@ import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.react.ReActAgent;
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.chat.message.ToolMessage;
+import org.noear.solon.ai.agent.session.SessionRuns;
+import org.noear.solon.ai.agent.react.task.ActionTask;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.session.FileAgentSession;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
@@ -29,6 +32,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -390,6 +396,226 @@ public class HistoryPolicyReActTest {
         //孤立日志还在，但主消息流里没有它的提交标记，不会被回放
         assertFalse(session.getRunJournal().load(firstRunId).isEmpty());
         assertEquals(Arrays.asList("system", "user"), roles(lastRequestMessages()));
+    }
+
+    @Test
+    public void cancelDuringToolsRecordsUnknownAndNotExecutedResults() throws Throwable {
+        //同一批两个调用：第一个执行中被停止，第二个不再执行；两者都要有结果，且不再发起推理、不写最终答复
+        CountDownLatch entered = new CountDownLatch(1);
+        SlowTools slow = new SlowTools(entered);
+        ReActAgent agent = ReActAgent.of(ChatModel.of(apiUrl).apiKey("sk-test").model("gpt-test").build())
+                .name("history_agent")
+                .sessionWindowSize(12)
+                .defaultToolAdd(slow)
+                .historyPolicy(HistoryPolicies.full())
+                .build();
+        InMemoryAgentSession session = InMemoryAgentSession.of("cx");
+
+        replies.add("{\"id\":\"x\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,"
+                + "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"slow_op\",\"arguments\":\"{\\\"n\\\":1}\"}},"
+                + "{\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"slow_op\",\"arguments\":\"{\\\"n\\\":2}\"}}]},"
+                + "\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}");
+
+        CountDownLatch ended = new CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try {
+                agent.prompt("跑两个慢操作").session(session).call();
+            } catch (Throwable ignored) {
+            } finally {
+                ended.countDown();
+            }
+        });
+        worker.start();
+
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "工具未进入");
+        int requestsBefore = requests.size();
+        assertTrue(SessionRuns.cancelAll(session));
+        assertTrue(ended.await(10, TimeUnit.SECONDS), "取消后未结束");
+
+        assertEquals(1, slow.calls.get(), "第二个调用不应执行");
+        assertEquals(requestsBefore, requests.size(), "取消后不应再发起推理");
+        //主消息流：只有提问（收尾答复由中断方写）
+        assertEquals(1, session.getMessages().size(), String.valueOf(session.getMessages()));
+
+        String runId = session.getMessages().get(0).getMetadata().get(AgentTrace.META_RUN_ID).toString();
+        List<ChatMessage> journal = session.getRunJournal().load(runId);
+        List<String> results = new ArrayList<>();
+        for (ChatMessage m : journal) {
+            if (m instanceof ToolMessage) {
+                results.add(m.getContent());
+            }
+        }
+        assertEquals(2, results.size(), String.valueOf(journal));
+        assertTrue(results.get(0).contains(ActionTask.TOOL_INTERRUPTED), results.get(0));
+        assertEquals(ActionTask.TOOL_NOT_EXECUTED, results.get(1));
+    }
+
+    private ReActAgent slowAgent(AbsToolProvider tools) {
+        return ReActAgent.of(ChatModel.of(apiUrl).apiKey("sk-test").model("gpt-test").build())
+                .name("history_agent")
+                .sessionWindowSize(12)
+                .defaultToolAdd(tools)
+                .historyPolicy(HistoryPolicies.full())
+                .build();
+    }
+
+    private static Thread runAsync(ReActAgent agent, AgentSession session, String prompt, CountDownLatch ended) {
+        Thread worker = new Thread(() -> {
+            try {
+                agent.prompt(prompt).session(session).call();
+            } catch (Throwable ignored) {
+            } finally {
+                ended.countDown();
+            }
+        });
+        worker.start();
+        return worker;
+    }
+
+    @Test
+    public void claimWithoutHostClosingWritesClosingAtExit() throws Throwable {
+        //宿主停止（claim）却没有补收尾答复（停止时本轮尚未开始，宿主不会把它写到上一轮）：执行线程退出时自己补
+        CountDownLatch entered = new CountDownLatch(1);
+        SlowTools slow = new SlowTools(entered);
+        ReActAgent agent = slowAgent(slow);
+        InMemoryAgentSession session = InMemoryAgentSession.of("cl");
+        replies.add("{\"id\":\"x\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,"
+                + "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"slow_op\",\"arguments\":\"{\\\"n\\\":1}\"}},"
+                + "{\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"slow_op\",\"arguments\":\"{\\\"n\\\":2}\"}}]},"
+                + "\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}");
+
+        CountDownLatch ended = new CountDownLatch(1);
+        runAsync(agent, session, "跑两个慢操作", ended);
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "工具未进入");
+        SessionRuns.Claim claim = SessionRuns.claim(session);
+        assertNotNull(claim);
+        claim.dispose();
+        assertTrue(ended.await(10, TimeUnit.SECONDS), "停止后未结束");
+
+        assertEquals(2, session.getMessages().size(), String.valueOf(session.getMessages()));
+        ChatMessage closing = session.getMessages().get(1);
+        assertTrue(closing instanceof AssistantMessage);
+        assertTrue(HistoryRecorder.isInterrupted(closing));
+        assertEquals(session.getMessages().get(0).getMetadata().get(AgentTrace.META_RUN_ID),
+                closing.getMetadata().get(AgentTrace.META_RUN_ID));
+
+        //下一轮：回放被中断那轮的两个调用与结果，中断标记并进了本轮的提问（不出现连续两条用户消息）
+        replies.add(text("好的"));
+        agent.prompt("先别管了，说点别的").session(session).call();
+        List<String> roles = roles(lastRequestMessages());
+        assertEquals(Arrays.asList("system", "user", "assistant", "tool", "tool", "user"), roles, allText(lastRequestMessages()));
+        ONode last = lastRequestMessages().get(roles.size() - 1);
+        assertTrue(last.get("content").getString().startsWith(HistoryRecorder.INTERRUPTED_MARKER + "\n\n"), last.toJson());
+        assertTrue(last.get("content").getString().endsWith("先别管了，说点别的"), last.toJson());
+    }
+
+    @Test
+    public void hostClosingWrittenBeforeFirstBatchIsResealedAtExit() throws Throwable {
+        //宿主在停线程之前写收尾答复：那时第一批工具还没落盘，工具记录是空的；执行线程退出时按最终状态重新打标记
+        CountDownLatch entered = new CountDownLatch(1);
+        SlowTools slow = new SlowTools(entered);
+        ReActAgent agent = slowAgent(slow);
+        InMemoryAgentSession session = InMemoryAgentSession.of("rs");
+        replies.add("{\"id\":\"x\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,"
+                + "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"slow_op\",\"arguments\":\"{\\\"n\\\":1}\"}},"
+                + "{\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"slow_op\",\"arguments\":\"{\\\"n\\\":2}\"}}]},"
+                + "\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}");
+
+        CountDownLatch ended = new CountDownLatch(1);
+        runAsync(agent, session, "跑两个慢操作", ended);
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "工具未进入");
+
+        ReActTrace trace = agent.getTrace(session);
+        AssistantMessage hostClosing = ChatMessage.ofAssistant("已停止。");
+        hostClosing.addMetadata(AgentTrace.META_RUN_ID, trace.getRunId());
+        trace.sealHistory(hostClosing);
+        assertNull(hostClosing.getMetadata().get(HistoryRecorder.META_DIGEST), "写入时本批尚未完成");
+        session.addMessage(hostClosing);
+        SessionRuns.claim(session).dispose();
+        assertTrue(ended.await(10, TimeUnit.SECONDS), "停止后未结束");
+
+        assertEquals(2, session.getMessages().size(), String.valueOf(session.getMessages()));
+        ChatMessage closing = session.getMessages().get(1);
+        assertTrue(HistoryRecorder.isInterrupted(closing));
+        assertEquals("已停止。", closing.getContent());
+        Object digest = closing.getMetadata().get(HistoryRecorder.META_DIGEST);
+        assertNotNull(digest, String.valueOf(closing.getMetadata()));
+        assertTrue(digest.toString().contains("slow_op"), digest.toString());
+    }
+
+    @Test
+    public void takenOverRunLeavesNewRunUntouched() throws Throwable {
+        //程序停流后会话立即空闲，新一轮开始；旧线程的工具吞掉中断、晚于新一轮才返回：不得再推理，也不得写新一轮的记录
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        StubbornTools tools = new StubbornTools(entered, release);
+        ReActAgent agent = slowAgent(tools);
+        InMemoryAgentSession session = InMemoryAgentSession.of("tk");
+        replies.add(toolCall("c1", "stubborn_op", "{\"n\":1}"));
+
+        CountDownLatch ended = new CountDownLatch(1);
+        runAsync(agent, session, "跑一个顽固操作", ended);
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "工具未进入");
+        assertTrue(SessionRuns.cancelAll(session));
+        assertFalse(SessionRuns.isBusy(session), "停止后会话应立即空闲");
+
+        replies.add(text("新一轮的答复"));
+        agent.prompt("新问题").session(session).call();
+        int requestsAfterNewRun = requests.size();
+        List<ChatMessage> afterNewRun = new ArrayList<>(session.getMessages());
+        String newRunId = agent.getTrace(session).getRunId();
+        int wmAfterNewRun = agent.getTrace(session).getWorkingMemory().getMessages().size();
+
+        release.countDown();
+        assertTrue(ended.await(10, TimeUnit.SECONDS), "旧线程未结束");
+
+        assertEquals(requestsAfterNewRun, requests.size(), "旧线程不应再发起推理");
+        assertEquals(afterNewRun, session.getMessages(), "旧线程不应再写会话");
+        assertEquals(wmAfterNewRun, agent.getTrace(session).getWorkingMemory().getMessages().size(), "旧线程不应写新一轮的工作记忆");
+        assertTrue(session.getRunJournal().load(newRunId).isEmpty(), "旧线程的批次不应记到新一轮");
+        assertEquals("新一轮的答复", session.getMessages().get(session.getMessages().size() - 1).getContent());
+    }
+
+    public static class StubbornTools extends AbsToolProvider {
+        final CountDownLatch entered;
+        final CountDownLatch release;
+
+        public StubbornTools(CountDownLatch entered, CountDownLatch release) {
+            this.entered = entered;
+            this.release = release;
+        }
+
+        @ToolMapping(description = "一个吞掉中断的慢操作")
+        public String stubborn_op(@Param(description = "序号") int n) {
+            entered.countDown();
+            while (true) {
+                try {
+                    if (release.await(10, TimeUnit.SECONDS)) {
+                        return "done " + n;
+                    }
+                    return "timeout " + n;
+                } catch (InterruptedException ignored) {
+                    //吞掉中断（模拟不响应中断的工具）
+                }
+            }
+        }
+    }
+
+    public static class SlowTools extends AbsToolProvider {
+        final CountDownLatch entered;
+        final AtomicInteger calls = new AtomicInteger();
+
+        public SlowTools(CountDownLatch entered) {
+            this.entered = entered;
+        }
+
+        @ToolMapping(description = "一个很慢的操作")
+        public String slow_op(@Param(description = "序号") int n) throws InterruptedException {
+            calls.incrementAndGet();
+            entered.countDown();
+            new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+            return "done " + n;
+        }
     }
 
     public static class WeatherTools extends AbsToolProvider {

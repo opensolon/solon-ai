@@ -29,9 +29,9 @@ task.error.no_response: |-
 task.error.failed: |-
   任务执行失败: {error}
 task.stopped.cancelled: |-
-  任务未完成（主流程已取消，未等待）
+  任务已随主流程停止而中断，已执行的部分保留，可能已部分生效；如需继续，用同一 task_id 续跑
 task.stopped.interrupted: |-
-  任务未完成（已中断，未等待）
+  任务已中断，已执行的部分保留，可能已部分生效；如需继续，用同一 task_id 续跑
 task.not_started.cancelled: |-
   主流程已取消，任务未启动
 task.not_started.interrupted: |-
@@ -157,7 +157,7 @@ command.continue.none: |-
 command.interrupt.description: |-
   中断当前正在执行的任务
 command.interrupt.done: |-
-  用户已取消任务（或中断）
+  已停止
 command.interrupt.idle: |-
   当前没有正在执行的任务
 command.model.description: |-
@@ -215,7 +215,7 @@ input.attachment: |-
 input.attachments_default: |-
   请帮我处理这些附件
 run.cancelled: |-
-  用户已取消任务.
+  已停止。
 
 # ---- 项目规范（AGENTS.md）----
 project_rules.description: |-

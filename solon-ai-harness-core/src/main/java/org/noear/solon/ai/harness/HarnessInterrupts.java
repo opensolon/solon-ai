@@ -17,6 +17,7 @@ package org.noear.solon.ai.harness;
 
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.AgentTrace;
+import org.noear.solon.ai.agent.history.HistoryRecorder;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.session.SessionRuns;
 import org.noear.solon.ai.agent.session.SessionRuns.Claim;
@@ -176,30 +177,57 @@ final class HarnessInterrupts {
     /**
      * 补取消消息与快照（幂等：同一 runId 已有取消消息时不再重复写入）。
      *
-     * <p>取消消息就是被中断的一轮的最终答复：写入前按该轮记录档位补上历史标记，
-     * 否则分层 / 完整等历史模式下，这一轮已完成的工具过程（如委派出去的任务 id）不会回放给下一轮。</p>
+     * <p>取消消息就是被中断的一轮的最终答复：写入前打上中断标记与历史标记。中断标记让加载历史时不把取消文案交给模型（改为补一条中断标记），
+     * 界面据此显示「已停止」；历史标记让这一轮已完成的工具过程（如委派出去的任务 id）能回放给下一轮。
+     * 已流出半截正文时，用它做正文（{@link AgentTrace#META_PARTIAL}），下一轮模型能看到自己写到哪里。</p>
      */
     private static void writeCancelMessage(AgentSession session) {
         ReActTrace trace = TraceUtil.getCurrentTrace(session);
-        String runId = trace == null ? null : trace.getRunId();
-
-        AssistantMessage assistantMessage = ChatMessage.ofAssistant(InterruptPlan.cancelText(session));
-        if (runId != null) {
-            assistantMessage.addMetadata(AgentTrace.META_RUN_ID, runId);
+        if (trace == null) {
+            // 会话还没有任何一轮的记录（如新会话首次发送后立即停止）：本轮什么都还没写进会话，
+            // 无从归属；若这一轮随后开始，由执行线程退出时自己补收尾答复（见 ReActTrace#closeInterrupted）。
+            // 快照照常写（与其它跳过分支一致：宿主以「持久化完成」为取消回执的时机）
+            session.updateSnapshot();
+            return;
         }
 
-        // 幂等：避免重复中断又补一条取消消息
+        // 与执行线程写最终答复互斥：判定「本轮已有结论 / 已有收尾答复」与写入之间不会被对方插进来
+        trace.withClosingLock(() -> writeCancelMessage(session, trace));
+    }
+
+    private static void writeCancelMessage(AgentSession session, ReActTrace trace) {
+        String runId = trace.getRunId();
+
+        // 幂等：避免重复中断又补一条取消消息（新数据看中断标记；旧会话没有标记，退回按文案识别）
         for (ChatMessage message : session.getMessages()) {
-            if (InterruptPlan.isCancelText(message.getContent())
-                    && Objects.equals(runId, message.getMetadata().get(AgentTrace.META_RUN_ID))) {
+            boolean cancelMessage = Boolean.TRUE.equals(message.getMetadata().get(AgentTrace.META_INTERRUPTED))
+                    || InterruptPlan.isCancelText(message.getContent());
+            if (cancelMessage && Objects.equals(runId, message.getMetadata().get(AgentTrace.META_RUN_ID))) {
+                session.updateSnapshot();
+                return;
+            }
+
+            // 这一轮已经有结论（刚好跑完，或 trace 还是上一轮的：新一轮尚未开始），不补：否则会顶掉真实结论；
+            // 新一轮若随后开始又被停下，由执行线程退出时自己补收尾答复（见 ReActTrace#closeInterrupted）
+            if (runId != null && HistoryRecorder.isSettledFinal(message)
+                    && runId.equals(String.valueOf(message.getMetadata().get(AgentTrace.META_RUN_ID)))) {
                 session.updateSnapshot();
                 return;
             }
         }
 
-        if (trace != null) {
-            trace.sealHistory(assistantMessage); //历史标记（元数据不会发给模型）
+        String partial = trace.getPartialText();
+        boolean hasPartial = partial != null && partial.trim().isEmpty() == false;
+
+        AssistantMessage assistantMessage = ChatMessage.ofAssistant(hasPartial ? partial : InterruptPlan.cancelText(session));
+        if (runId != null) {
+            assistantMessage.addMetadata(AgentTrace.META_RUN_ID, runId);
         }
+        if (hasPartial) {
+            assistantMessage.addMetadata(AgentTrace.META_PARTIAL, true);
+        }
+
+        trace.sealHistory(assistantMessage); //中断标记与历史标记（元数据不会发给模型）
         session.addMessage(assistantMessage);
         session.updateSnapshot();
     }

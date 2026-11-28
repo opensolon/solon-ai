@@ -7,6 +7,7 @@ import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -674,16 +675,104 @@ public class HistoryPoliciesTest {
         session.addMessage(cancel);
 
         assertNull(cancel.getMetadata().get(HistoryRecorder.META_KIND));
+        assertEquals(Boolean.TRUE, cancel.getMetadata().get(AgentTrace.META_INTERRUPTED));
         List<ChatMessage> out = HistoryPolicies.tiered().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, null));
-        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "TOOL", "ASSISTANT"), roles(out));
+        //取消文案不交给模型，过程之后是一条中断标记（用户消息）
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "TOOL", "USER"), roles(out));
         assertEquals("task_id=task-1", out.get(2).getContent());
-        assertEquals("cancelled", out.get(3).getContent());
+        assertEquals(HistoryRecorder.INTERRUPTED_MARKER, out.get(3).getContent());
+        assertEquals("r0", out.get(3).getMetadata().get(AgentTrace.META_RUN_ID));
+        assertFalse(textOf(out).contains("cancelled"));
 
-        //精简档位不记过程：什么都不打
+        //精简档位不记过程：只打中断标记
         AssistantMessage simple = ChatMessage.ofAssistant("cancelled");
         HistoryRecorder.begin(HistoryPolicies.simple(), session).sealInterrupted(simple);
         assertFalse(simple.getMetadata().containsKey(HistoryRecorder.META_DIGEST));
         assertFalse(simple.getMetadata().containsKey(HistoryRecorder.META_JOURNAL));
+        assertEquals(Boolean.TRUE, simple.getMetadata().get(AgentTrace.META_INTERRUPTED));
+    }
+
+    private static String textOf(List<ChatMessage> list) {
+        StringBuilder buf = new StringBuilder();
+        for (ChatMessage m : list) {
+            buf.append(m.getContent()).append('\n');
+        }
+        return buf.toString();
+    }
+
+    /** 一轮被中断的会话：取消消息先打标记，之后才写入第一批工具（取消消息先于停止执行线程） */
+    private static InMemoryAgentSession sealedBeforeFirstBatch(HistoryPolicy policy, String cancelText, boolean partial) {
+        InMemoryAgentSession session = InMemoryAgentSession.of("sb", 0);
+        HistoryRecorder recorder = HistoryRecorder.begin(policy, session);
+        ChatMessage u = ChatMessage.ofUser("q0");
+        u.addMetadata(AgentTrace.META_RUN_ID, "r0");
+        session.addMessage(u);
+
+        AssistantMessage cancel = ChatMessage.ofAssistant(cancelText);
+        cancel.addMetadata(AgentTrace.META_RUN_ID, "r0");
+        if (partial) {
+            cancel.addMetadata(AgentTrace.META_PARTIAL, true);
+        }
+        recorder.sealInterrupted(cancel);
+        session.addMessage(cancel);
+
+        AssistantMessage call = new AssistantMessage("", "", java.util.Collections.singletonList(
+                new org.noear.solon.ai.chat.tool.ToolCall("0", "c1", "tool_x", "{}", null)), null);
+        recorder.onBatch(session, "r0", "NATIVE_TOOL", call,
+                java.util.Collections.singletonList(ChatMessage.ofTool("ok-late", "tool_x", "c1")));
+        return session;
+    }
+
+    @Test
+    public void interruptedRunReplaysBatchWrittenAfterSeal() {
+        //第一批工具在取消消息打标记之后才写进旁路日志：提交标记至少为 1，仍能完整回放
+        InMemoryAgentSession session = sealedBeforeFirstBatch(HistoryPolicies.tiered(), "cancelled", false);
+        List<ChatMessage> out = HistoryPolicies.tiered().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "TOOL", "USER"), roles(out));
+        assertEquals("ok-late", out.get(2).getContent());
+        assertEquals(HistoryRecorder.INTERRUPTED_MARKER, out.get(3).getContent());
+
+        //日志实际为空：降档，只剩提问与中断标记（仍不含取消文案）
+        InMemoryAgentSession empty = InMemoryAgentSession.of("se", 0);
+        empty.addMessage(session.getMessages().get(0));
+        empty.addMessage(session.getMessages().get(1));
+        List<ChatMessage> out2 = HistoryPolicies.tiered().load(new HistoryLoadContext(empty, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "USER"), roles(out2));
+        assertEquals(HistoryRecorder.INTERRUPTED_MARKER, out2.get(1).getContent());
+    }
+
+    @Test
+    public void interruptedRunKeepsPartialTextAndMarksAllModes() {
+        //半截文本：作为助手消息保留，再接中断标记
+        InMemoryAgentSession session = sealedBeforeFirstBatch(HistoryPolicies.tiered(), "half an ans", true);
+        List<ChatMessage> full = HistoryPolicies.tiered().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "TOOL", "ASSISTANT", "USER"), roles(full));
+        assertEquals("half an ans", full.get(3).getContent());
+
+        //摘要档：结论位是半截文本（无工具记录时）+ 中断标记
+        InMemoryAgentSession digest = sealedBeforeFirstBatch(HistoryPolicies.digest(), "half an ans", true);
+        List<ChatMessage> d = HistoryPolicies.digest().load(new HistoryLoadContext(digest, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "USER"), roles(d));
+        assertTrue(d.get(1).getContent().startsWith("half an ans"));
+
+        //精简：没有半截文本时取消文案换成中断标记（一换一），有时保留半截文本再接标记
+        InMemoryAgentSession s1 = sealedBeforeFirstBatch(HistoryPolicies.simple(), "cancelled", false);
+        List<ChatMessage> o1 = HistoryPolicies.simple().load(new HistoryLoadContext(s1, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "USER"), roles(o1));
+        assertEquals(HistoryRecorder.INTERRUPTED_MARKER, o1.get(1).getContent());
+
+        InMemoryAgentSession s2 = sealedBeforeFirstBatch(HistoryPolicies.simple(), "half an ans", true);
+        List<ChatMessage> o2 = HistoryPolicies.simple().load(new HistoryLoadContext(s2, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "USER"), roles(o2));
+        assertEquals("half an ans", o2.get(1).getContent());
+
+        //旧会话（没有中断标记）不变：原文回放
+        InMemoryAgentSession legacy = InMemoryAgentSession.of("lg", 0);
+        ChatMessage u = ChatMessage.ofUser("q0");
+        legacy.addMessage(u);
+        legacy.addMessage(ChatMessage.ofAssistant("用户已取消任务."));
+        List<ChatMessage> o3 = HistoryPolicies.simple().load(new HistoryLoadContext(legacy, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT"), roles(o3));
     }
 
     @Test
@@ -717,5 +806,30 @@ public class HistoryPoliciesTest {
         List<String> out = load(HistoryPolicies.full(), session);
         assertEquals(4, out.size());
         assertEquals("a1", out.get(3));
+    }
+
+    @Test
+    public void foldInterruptedMarkersMergesIntoFollowingUser() {
+        ChatMessage closing = ChatMessage.ofAssistant("");
+        closing.addMetadata(AgentTrace.META_RUN_ID, "r1");
+        ChatMessage marker = HistoryRecorder.interruptedMarker(closing);
+        ChatMessage next = ChatMessage.ofUser("新问题");
+        next.addMetadata(AgentTrace.META_RUN_ID, "r2");
+
+        List<ChatMessage> in = Arrays.asList(ChatMessage.ofUser("旧问题"), marker, next);
+        List<ChatMessage> out = HistoryRecorder.foldInterruptedMarkers(in);
+        assertEquals(2, out.size());
+        assertEquals(HistoryRecorder.INTERRUPTED_MARKER + "\n\n新问题", out.get(1).getContent());
+        assertEquals("r2", out.get(1).getMetadata().get(AgentTrace.META_RUN_ID));
+        //会话里的原消息不变
+        assertEquals("新问题", next.getContent());
+
+        //标记在最后（后面没有用户消息）：原样保留
+        List<ChatMessage> tail = Arrays.asList(ChatMessage.ofUser("旧问题"), marker);
+        assertSame(tail, HistoryRecorder.foldInterruptedMarkers(tail));
+
+        //没有标记：原样返回同一个列表
+        List<ChatMessage> plain = Arrays.asList(ChatMessage.ofUser("a"), ChatMessage.ofUser("b"));
+        assertSame(plain, HistoryRecorder.foldInterruptedMarkers(plain));
     }
 }

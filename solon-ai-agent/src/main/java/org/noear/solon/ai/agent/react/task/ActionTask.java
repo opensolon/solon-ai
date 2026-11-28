@@ -150,6 +150,10 @@ public class ActionTask {
             // HITL reject/skip 等会预填 exchanger.toolResult；有预填则跳过真实执行
             if (exchanger.getToolResult() == null) {
                 result = executeTool(trace, exchanger);
+                if (trace.isCancelled()) {
+                    //执行中被用户停止：结果不可信，告诉模型这次调用的结果未知
+                    result = interruptedResult(result);
+                }
             } else {
                 result = exchanger.getToolResult();
             }
@@ -260,9 +264,31 @@ public class ActionTask {
         }
 
         List<ChatMessage> toolResults = new ArrayList<>();
+        Throwable cancelledFailure = null;
 
         for (ToolExchanger exchanger : toolExchangerMap.values()) {
-            ToolResult result = doAction(trace, exchanger, toolResults);
+            if (cancelledFailure != null || trace.isCancelled()) {
+                //用户已停止：同批剩余的调用不再执行，但要有结果（成套，模型下一轮才知道它没执行）
+                toolResults.add(notExecutedMessage(exchanger.getToolCall()));
+                continue;
+            }
+
+            int before = toolResults.size();
+            ToolResult result;
+            try {
+                result = doAction(trace, exchanger, toolResults);
+            } catch (Throwable e) {
+                if (trace.isCancelled() == false) {
+                    throw e;
+                }
+                //取消引起的异常：补齐结果、记下本批后再抛出
+                cancelledFailure = e;
+                if (toolResults.size() == before) {
+                    toolResults.add(notExecutedMessage(exchanger.getToolCall()));
+                }
+                continue;
+            }
+
             if (result == null) {
                 // pending / critical：不写不完整的成套 WM，交给上层
                 return;
@@ -273,6 +299,14 @@ public class ActionTask {
             }
         }
 
+        if (trace.isTakenOver()) {
+            //已被新一轮接管：工作记忆、历史与路由都属于新一轮，本批丢弃（旧轮的收尾由停止方完成）
+            if (cancelledFailure != null) {
+                throw cancelledFailure;
+            }
+            return;
+        }
+
         if (toolResults.size() > 0) {
             //确保“成套”出现，避免错位
             trace.getWorkingMemory().addMessage(lastReason);
@@ -281,8 +315,47 @@ public class ActionTask {
             trace.recordHistoryBatch(lastReason, toolResults);
         }
 
+        if (cancelledFailure != null) {
+            //停在结束态：/continue 从推理点接着做（不会重放本批调用）
+            trace.setRoute(Agent.ID_END);
+            throw cancelledFailure;
+        }
+
         // 本轮全部 returnDirect 且成功时直接结束（对齐 Chat 层）
         applyReturnDirectIfEligible(trace, toolExchangerMap.values());
+    }
+
+    /**
+     * 执行中被停止的工具调用的结果（发给模型，固定英文；停止可能来自宿主的停止，也可能是程序停流，措辞不指明来源）
+     */
+    public static final String TOOL_INTERRUPTED = "Interrupted while running: the run was stopped before this call finished. The outcome is unknown and the call may have partially taken effect. "
+            + "Retry only if it is read-only or idempotent; otherwise check the current state first.";
+
+    /**
+     * 同批里因停止而没有执行的工具调用的结果（发给模型，固定英文）
+     */
+    public static final String TOOL_NOT_EXECUTED = "Not executed: the run was stopped before this call started.";
+
+    /**
+     * 执行中被停止：正常完成的结果原样保留；失败或无结果的附上「结果未知」说明（保留原文，如子任务的 task_id）
+     */
+    static ToolResult interruptedResult(ToolResult result) {
+        if (result != null && result.isError() == false) {
+            return result;
+        }
+
+        String prev = result == null ? null : result.getContent();
+        return ToolResult.error(Assert.isEmpty(prev) ? TOOL_INTERRUPTED : prev + "\n\n" + TOOL_INTERRUPTED);
+    }
+
+    /**
+     * 没有执行的调用的结果消息（原生模式为工具消息，文本模式为 Observation）
+     */
+    private static ChatMessage notExecutedMessage(ToolCall call) {
+        if (call == null) {
+            return ChatMessage.ofUser("Observation: " + TOOL_NOT_EXECUTED);
+        }
+        return ChatMessage.ofTool(ToolResult.error(TOOL_NOT_EXECUTED), call.getName(), call.getId(), false);
     }
 
     /**
@@ -376,8 +449,28 @@ public class ActionTask {
             trace.pushAgentEvent(new ActionStartEvent(trace, toolExchangerMap.values()));
         }
 
+        Throwable cancelledFailure = null;
         for (ToolExchanger exchanger : toolExchangerMap.values()) {
-            ToolResult result = doAction(trace, exchanger, toolResults);
+            if (cancelledFailure != null || trace.isCancelled()) {
+                toolResults.add(notExecutedMessage(null));
+                continue;
+            }
+
+            int before = toolResults.size();
+            ToolResult result;
+            try {
+                result = doAction(trace, exchanger, toolResults);
+            } catch (Throwable e) {
+                if (trace.isCancelled() == false) {
+                    throw e;
+                }
+                cancelledFailure = e;
+                if (toolResults.size() == before) {
+                    toolResults.add(notExecutedMessage(null));
+                }
+                continue;
+            }
+
             if (result == null) {
                 return;
             }
@@ -386,11 +479,25 @@ public class ActionTask {
             }
         }
 
+        if (trace.isTakenOver()) {
+            //已被新一轮接管：本批丢弃（见原生模式同一处）
+            if (cancelledFailure != null) {
+                throw cancelledFailure;
+            }
+            return;
+        }
+
         if (toolResults.size() > 0) {
             //确保“成套”出现，避免错位
             trace.getWorkingMemory().addMessage(lastReason);
             trace.getWorkingMemory().addMessage(toolResults);
             trace.recordHistoryBatch(lastReason, toolResults);
+        }
+
+        if (cancelledFailure != null) {
+            //停在结束态：/continue 从推理点接着做（不会重放本批调用）
+            trace.setRoute(Agent.ID_END);
+            throw cancelledFailure;
         }
 
         applyReturnDirectIfEligible(trace, toolExchangerMap.values());

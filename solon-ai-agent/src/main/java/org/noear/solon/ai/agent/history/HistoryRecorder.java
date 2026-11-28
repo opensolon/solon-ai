@@ -166,26 +166,32 @@ public final class HistoryRecorder implements Serializable {
     }
 
     /**
-     * 给中断时补写的收尾答复（如宿主写入的取消消息）打历史标记：工具记录、旁路日志提交标记。
+     * 给中断时补写的收尾答复（如宿主写入的取消消息）打标记：中断标记、工具记录、旁路日志提交标记。
      *
-     * <p>被中断的一轮不会走到 {@link #seal}，收尾答复由宿主补写；不打标记的话，加载时只会回放这句收尾，
-     * 本轮已完成的工具过程（如委派出去的任务 id）就丢了。与 {@link #seal} 的区别：不看会话的挂起状态
-     * （收尾答复不是挂起占位，标成挂起会让加载时跳过它）。</p>
+     * <p>被中断的一轮不会走到 {@link #seal}，收尾答复由宿主补写。中断标记（{@link AgentTrace#META_INTERRUPTED}）
+     * 任何档位都打：加载时据此不回放收尾文案，改为在该轮过程之后补一条 {@link #INTERRUPTED_MARKER}。
+     * 与 {@link #seal} 的区别：不看会话的挂起状态（收尾答复不是挂起占位，标成挂起会让加载时跳过它）。</p>
      *
-     * <p>可在执行线程之外调用，只读记录器的当前状态；之后执行线程再完成的批次照样写进旁路日志，
-     * 加载时按 runId 整轮读取，一并回放。标记失败只告警，不影响收尾答复的写入。</p>
+     * <p>可在执行线程之外调用，只读记录器的当前状态。完整档位下旁路日志提交标记至少为 1：它表示「本轮日志已提交」，
+     * 取消消息先于停止执行线程写入，之后才完成的批次（如被打断的那批工具）照样写进旁路日志，加载时按 runId 整轮读取；
+     * 日志实际为空时加载会自动降档。标记失败只告警，不影响收尾答复的写入。</p>
      *
      * @since 4.2.0
      */
     public void sealInterrupted(AssistantMessage message) {
         try {
-            mark(message);
+            message.addMetadata(AgentTrace.META_INTERRUPTED, true);
+            mark(message, true);
         } catch (Throwable e) {
             LOG.warn("Seal interrupted history failed: {}", e.toString());
         }
     }
 
     private void mark(AssistantMessage finalMessage) {
+        mark(finalMessage, false);
+    }
+
+    private void mark(AssistantMessage finalMessage, boolean interrupted) {
         HistoryLevel level = getLevel();
         if (level == HistoryLevel.FINAL) {
             return;
@@ -197,9 +203,131 @@ public final class HistoryRecorder implements Serializable {
         }
 
         long tokens = journalTokens;
+        if (level == HistoryLevel.FULL && interrupted) {
+            tokens = Math.max(1L, tokens);
+        }
         if (level == HistoryLevel.FULL && tokens > 0) {
             finalMessage.addMetadata(META_JOURNAL, tokens);
         }
+    }
+
+    /**
+     * 加载历史时在被中断的一轮之后补的用户消息（只在组装请求时生成，不存进会话；固定英文）
+     */
+    static final String INTERRUPTED_MARKER = "[Request interrupted by user]";
+
+    /**
+     * 中断标记消息的元数据（值为 true；只在组装请求时存在）
+     */
+    static final String META_MARKER = "_interruptedMarker";
+
+    /**
+     * 是否为被中断一轮的收尾答复
+     *
+     * @since 4.2.0
+     */
+    public static boolean isInterrupted(ChatMessage msg) {
+        return msg != null && Boolean.TRUE.equals(asBool(msg.getMetadata().get(AgentTrace.META_INTERRUPTED)));
+    }
+
+    /**
+     * 收尾答复的正文是否为中断前已流出的半截文本
+     */
+    public static boolean isPartial(ChatMessage msg) {
+        return msg != null && Boolean.TRUE.equals(asBool(msg.getMetadata().get(AgentTrace.META_PARTIAL)));
+    }
+
+    /**
+     * 中断标记对应的用户消息（带该轮 runId，界面按它区分往轮与本轮）
+     */
+    static ChatMessage interruptedMarker(ChatMessage src) {
+        ChatMessage marker = ChatMessage.ofUser(INTERRUPTED_MARKER);
+        Object rid = src == null ? null : src.getMetadata().get(AgentTrace.META_RUN_ID);
+        if (rid != null) {
+            marker.addMetadata(AgentTrace.META_RUN_ID, rid);
+        }
+        marker.addMetadata(META_MARKER, true);
+        return marker;
+    }
+
+    /**
+     * 是否为一轮已经落定的最终答复（助手消息，不是挂起占位，也不是被中断一轮的收尾答复）。
+     *
+     * <p>停止方据此判定「这一轮已经有结论」，不再补写收尾答复（否则会顶掉真实结论）。</p>
+     *
+     * @since 4.2.0
+     */
+    public static boolean isSettledFinal(ChatMessage msg) {
+        return msg instanceof AssistantMessage
+                && KIND_PENDING.equals(msg.getMetadata().get(META_KIND)) == false
+                && isInterrupted(msg) == false;
+    }
+
+    /**
+     * 把中断标记并进紧跟它的用户消息（只作用于发给模型的请求副本，不改会话）。
+     *
+     * <p>中断标记是用户消息，后面总是下一轮的用户消息；有的服务要求角色严格交替，连续两条用户消息会被拒。
+     * 并成一条：标记在前、空行分隔，保留后一条的媒体与元数据。规则固定，前缀缓存不受影响。
+     * 没有可并的标记时原样返回。</p>
+     *
+     * @since 4.2.0
+     */
+    public static List<ChatMessage> foldInterruptedMarkers(List<ChatMessage> messages) {
+        if (messages == null || messages.size() < 2) {
+            return messages;
+        }
+
+        List<ChatMessage> out = null;
+        for (int i = 0; i < messages.size(); i++) {
+            ChatMessage m = messages.get(i);
+            ChatMessage next = (i + 1 < messages.size()) ? messages.get(i + 1) : null;
+
+            if (isMarker(m) && next instanceof UserMessage && isMarker(next) == false) {
+                if (out == null) {
+                    out = new ArrayList<>(messages.subList(0, i));
+                }
+                out.add(prefixUser((UserMessage) next, m.getContent()));
+                i++; //后一条已并入
+                continue;
+            }
+
+            if (out != null) {
+                out.add(m);
+            }
+        }
+
+        return out == null ? messages : out;
+    }
+
+    private static boolean isMarker(ChatMessage msg) {
+        return msg instanceof UserMessage
+                && Boolean.TRUE.equals(asBool(msg.getMetadata().get(META_MARKER)));
+    }
+
+    private static ChatMessage prefixUser(UserMessage user, String prefix) {
+        List<ContentBlock> blocks = user.getBlocks();
+        String text = user.getContent();
+        String merged = (text == null || text.isEmpty()) ? prefix : prefix + "\n\n" + text;
+
+        List<ContentBlock> medias = new ArrayList<>();
+        if (blocks != null) {
+            for (ContentBlock b : blocks) {
+                if ((b instanceof TextBlock) == false) {
+                    medias.add(b);
+                }
+            }
+        }
+
+        UserMessage copy = medias.isEmpty() ? ChatMessage.ofUser(merged) : ChatMessage.ofUser(merged, medias);
+        copy.addMetadata(new LinkedHashMap<>(user.getMetadata()));
+        return copy;
+    }
+
+    private static Boolean asBool(Object v) {
+        if (v instanceof Boolean) {
+            return (Boolean) v;
+        }
+        return v == null ? null : Boolean.valueOf(String.valueOf(v));
     }
 
     /**

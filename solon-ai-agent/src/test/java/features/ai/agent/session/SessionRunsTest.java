@@ -298,4 +298,18 @@ class SessionRunsTest {
             assertEquals(1, winners.get(), "并发认领必须只有一个成功");
         }
     }
+
+    @Test
+    public void claimIsDistinguishedFromProgramCancel() {
+        AgentSession session = InMemoryAgentSession.of("claimed");
+        int gen = SessionRuns.cancelCount(session);
+        SessionRuns.cancelAll(session);
+        SessionRuns.cancelActive(session);
+        assertFalse(SessionRuns.isClaimedSince(session, gen), "程序停流不算停止");
+
+        SessionRuns.claim(session);
+        assertTrue(SessionRuns.isClaimedSince(session, gen));
+        //停止之后才开始的运行不受影响
+        assertFalse(SessionRuns.isClaimedSince(session, SessionRuns.cancelCount(session)));
+    }
 }

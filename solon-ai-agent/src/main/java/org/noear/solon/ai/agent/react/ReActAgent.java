@@ -221,6 +221,17 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
 
         trace.prepare(config, options, session, protocol, config.getName());
 
+        //把本次运行绑到执行线程：停止后会话立即空闲，新一轮会换掉 trace 的 options，旧线程据此仍认得自己的取消状态
+        trace.bindRun(options);
+        try {
+            return callBound(prompt, session, options, context, protocol, parentTeamTrace, trace);
+        } finally {
+            trace.unbindRun();
+        }
+    }
+
+    private AssistantMessage callBound(Prompt prompt, AgentSession session, ReActOptions options, FlowContext context,
+                                       TeamProtocol protocol, TeamTrace parentTeamTrace, ReActTrace trace) throws Throwable {
 
         if (protocol != null) {
             protocol.injectAgentTools(session.getContext(), this, trace::addProtocolTool);
@@ -313,6 +324,12 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
                 context.with(KEY_CURRENT_UNIT_TRACE_KEY, config.getTraceKey(), () -> {
                     evalDo(trace, context);
                 });
+            } catch (Throwable e) {
+                //取消引起的异常（如动作节点补齐本批结果后抛出）不是失败：照常收尾
+                if (trace.isCancelled() == false) {
+                    throw e;
+                }
+                LOG.debug("ReActAgent [{}] cancelled: {}", config.getName(), e.toString());
             } finally {
                 // 累计本次活跃执行片段的性能指标（不包含任务挂起等待时间）
                 long duration = System.currentTimeMillis() - startTime;
@@ -336,6 +353,11 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
             }
         }
 
+        if (trace.isTakenOver()) {
+            //已被新一轮接管：trace 与会话都属于新一轮，不再收尾
+            return ChatMessage.ofAssistant("");
+        }
+
         String result = trace.getFinalAnswer();
 
         // 结果回填
@@ -344,15 +366,28 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         }
 
         // 终态保留 media（生图 / media-only / returnDirect 工具产出），避免 finalAnswer 纯字符串把图丢掉
-        AssistantMessage assistantMessage = buildFinalAssistantMessage(result, trace);
+        final AssistantMessage assistantMessage = buildFinalAssistantMessage(result, trace);
         assistantMessage.addMetadata(AgentTrace.META_RUN_ID, trace.getRunId());
         trace.getHistoryRecorder().seal(assistantMessage, session); //历史标记（元数据不会发给模型）
 
-        // media-only 时 result 可能为空，仍需落 Session / WorkingMemory
-        if (Assert.isNotEmpty(result) || assistantMessage.hasMedia()) {
-            if (parentTeamTrace == null) {
-                session.addMessage(assistantMessage);
-            }
+        if (parentTeamTrace == null) {
+            // 与停止方写取消消息互斥：「是否已停止」只判一次，判定与写入之间不会被对方插进来
+            // （否则同一轮会出现结论与收尾答复并存）
+            trace.withClosingLock(() -> {
+                // 被停止：停止方已写下本轮的收尾答复（它先写消息、后停流），或取消来自停止；
+                // 程序停流不算：已得到的答复照常写入（与改动前一致）
+                boolean stopped = trace.isClaimed() || trace.findClosing(session) != null;
+                if (stopped) {
+                    // 收尾答复由停止方写；这里只补齐或重新标记（停止之后才完成的工具批次、更完整的半截文本）
+                    trace.closeInterrupted(session, result);
+                } else if (Assert.isNotEmpty(result) || assistantMessage.hasMedia()) {
+                    // media-only 时 result 可能为空，仍需落 Session / WorkingMemory
+                    session.addMessage(assistantMessage);
+                    trace.getWorkingMemory().addMessage(assistantMessage);
+                }
+            });
+        } else if ((Assert.isNotEmpty(result) || assistantMessage.hasMedia()) && trace.isCancelled() == false) {
+            // 团队成员不写会话，也没有收尾答复
             trace.getWorkingMemory().addMessage(assistantMessage);
         }
 
@@ -486,7 +521,7 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
 
 
         while (true) {
-            if (trace.getSession().isPending()) {
+            if (trace.getSession().isPending() || trace.isTakenOver()) {
                 break;
             }
 

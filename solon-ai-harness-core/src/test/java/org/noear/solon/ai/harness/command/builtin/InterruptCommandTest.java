@@ -111,20 +111,17 @@ class InterruptCommandTest {
         command.execute(engine, ctx.in(InputOrigin.NONE), ctx);
 
         assertEquals(1, disposed.get());
-        assertTrue(ctx.output().contains("用户已取消任务（或中断）"));
+        assertTrue(ctx.output().contains("已停止"));
 
-        // 无 trace：取消消息照常追加，但无 runId 元数据
+        // 无 trace（本轮还没有任何记录）：不写无主的取消消息（由执行线程退出时自己补）
         List<ChatMessage> messages = session.getMessages();
-        assertEquals(1, messages.size());
-        assertTrue(messages.get(0) instanceof AssistantMessage);
-        assertEquals("用户已取消任务.", messages.get(0).getContent());
-        assertNull(((AssistantMessage) messages.get(0)).getMetadataAs(AgentTrace.META_RUN_ID));
+        assertTrue(messages.isEmpty(), String.valueOf(messages));
 
         // 句柄已被取消：重复执行进入「无任务」分支（只回执，不追加消息、不重复 dispose）
         Fakes.StubContext ctx2 = new Fakes.StubContext(session, new ArrayList<>());
         command.execute(engine, ctx2.in(InputOrigin.NONE), ctx2);
         assertEquals(1, disposed.get());
-        assertEquals(1, session.getMessages().size());
+        assertTrue(session.getMessages().isEmpty());
         assertTrue(ctx2.output().contains("当前没有正在执行的任务"));
     }
 

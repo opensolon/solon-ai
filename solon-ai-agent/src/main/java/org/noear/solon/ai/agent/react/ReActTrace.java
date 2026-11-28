@@ -18,6 +18,7 @@ package org.noear.solon.ai.agent.react;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.Agent;
 import org.noear.solon.ai.agent.AgentEvent;
+import reactor.core.publisher.FluxSink;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.AgentTrace;
@@ -215,6 +216,7 @@ public class ReActTrace implements AgentTrace {
         //空响应计数器按“本次执行”隔离：它计的是连续空响应，续跑（HITL 恢复、无 prompt 恢复）
         //不走 reset(prompt)，若沿用上次的历史值，会让本次首个偶发空响应直接跨过重试上限而误熔断
         this.emptyRetryCounter.set(0);
+        clearPartialText();
 
         //每次执行重置中断状态
         session.pending(false, null);
@@ -537,13 +539,265 @@ public class ReActTrace implements AgentTrace {
     }
 
     /**
-     * 给本轮中断时补写的收尾答复（如取消消息）打历史标记，使被中断的一轮仍能按本轮记录档位回放已完成的工具过程
+     * 给本轮中断时补写的收尾答复（如取消消息）打中断标记与历史标记，使被中断的一轮仍能按本轮记录档位回放已完成的工具过程
      * （由宿主在写入会话前调用；答复应带本轮 runId；可在执行线程之外调用，标记失败只告警）
      *
      * @since 4.2.0
      */
     public void sealHistory(AssistantMessage message) {
         getHistoryRecorder().sealInterrupted(message);
+    }
+
+    /**
+     * 本次执行已中断的半截文本（当前这次推理已流出的正文，不含思考内容）
+     */
+    private final transient StringBuilder partialText = new StringBuilder();
+
+    /**
+     * 追加当前这次推理流出的正文（推理节点调用）
+     */
+    public void appendPartialText(String text) {
+        //注：流式增量回调跑在连接线程上，取不到执行线程的运行绑定，这里不做接管判断（判了也不生效）；
+        //旧线程被打断后会断开它的流，新一轮每次物理请求开始时也会清空本缓冲
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        synchronized (partialText) {
+            partialText.append(text);
+        }
+    }
+
+    /**
+     * 清空半截文本（每次物理请求开始、一次推理完整结束时）
+     */
+    public void clearPartialText() {
+        synchronized (partialText) {
+            partialText.setLength(0);
+        }
+    }
+
+    /**
+     * 当前这次推理已流出、尚未完成的正文（中断时由宿主在其它线程读取，作为被中断一轮的收尾正文；没有时返回空串）
+     *
+     * @since 4.2.0
+     */
+    public String getPartialText() {
+        synchronized (partialText) {
+            return partialText.toString();
+        }
+    }
+
+    /**
+     * 本次执行是否已被取消（请求的取消句柄已触发，或流式订阅已取消）
+     *
+     * <p>与 {@link #isStreamCancelled()} 的区别：没有流式 sink 时不视为取消。</p>
+     *
+     * @since 4.2.0
+     */
+    public boolean isCancelled() {
+        ReActOptions o = runOptions();
+        if (o == null) {
+            return false;
+        }
+        if (o.isCancelled()) {
+            return true;
+        }
+        FluxSink<AgentEvent> sink = o.getStreamSink();
+        return sink != null && sink.isCancelled();
+    }
+
+    /**
+     * 本次执行是否被宿主停止（收尾答复由停止方补写；程序停流不算）
+     *
+     * @since 4.2.0
+     */
+    public boolean isClaimed() {
+        ReActOptions o = runOptions();
+        return o != null && o.isClaimed();
+    }
+
+    /**
+     * 执行线程绑定的本次运行（停止后会话立即空闲，新一轮会换掉本对象的 options；
+     * 旧线程据此仍看到自己那次的取消状态，并能判定「已被接管」）
+     */
+    private static final ThreadLocal<RunBinding> BOUND = new ThreadLocal<>();
+
+    private static final class RunBinding {
+        final ReActTrace trace;
+        final ReActOptions options;
+        final RunBinding prev;
+
+        RunBinding(ReActTrace trace, ReActOptions options, RunBinding prev) {
+            this.trace = trace;
+            this.options = options;
+            this.prev = prev;
+        }
+    }
+
+    /**
+     * 把本次运行绑到当前线程（智能体执行入口调用，须与 {@link #unbindRun()} 成对）
+     */
+    protected void bindRun(ReActOptions options) {
+        BOUND.set(new RunBinding(this, options, BOUND.get()));
+    }
+
+    protected void unbindRun() {
+        RunBinding b = BOUND.get();
+        if (b == null) {
+            return;
+        }
+        if (b.prev == null) {
+            BOUND.remove();
+        } else {
+            BOUND.set(b.prev);
+        }
+    }
+
+    private ReActOptions runOptions() {
+        RunBinding b = BOUND.get();
+        if (b != null && b.trace == this) {
+            return b.options;
+        }
+        return options;
+    }
+
+    /**
+     * 当前线程上的这次运行是否已被新一轮接管（本对象已换成了新一轮的 options）。
+     *
+     * <p>被接管后，旧线程不得再写本对象的路由、工作记忆、历史记录与事件（都已属于新一轮）。</p>
+     *
+     * @since 4.2.0
+     */
+    public boolean isTakenOver() {
+        RunBinding b = BOUND.get();
+        return b != null && b.trace == this && b.options != options;
+    }
+
+    /**
+     * 收尾锁（懒建：本对象可能经快照恢复，字段初始化不一定执行）
+     */
+    private transient volatile Object closingLock;
+
+    /**
+     * 在收尾锁内执行：执行线程「判定是否已停止 + 写最终答复 / 收尾答复」与停止方「判定 + 写取消消息」互斥，
+     * 两边各自的「先判断、再写入」不会被对方插进来（否则同一轮会出现结论与收尾答复并存）。
+     *
+     * <p>锁内只做会话读写，不要回调宿主或等待别的线程。</p>
+     *
+     * @since 4.2.0
+     */
+    public void withClosingLock(Runnable action) {
+        Object lock = closingLock;
+        if (lock == null) {
+            synchronized (this) {
+                lock = closingLock;
+                if (lock == null) {
+                    lock = closingLock = new Object();
+                }
+            }
+        }
+
+        synchronized (lock) {
+            action.run();
+        }
+    }
+
+    /**
+     * 会话里本轮的收尾答复（停止方补写的，带中断标记）；没有时返回 null
+     */
+    protected AssistantMessage findClosing(AgentSession session) {
+        List<ChatMessage> messages = session.getMessages();
+        int i = closingIndex(messages);
+        return i < 0 ? null : (AssistantMessage) messages.get(i);
+    }
+
+    private int closingIndex(List<ChatMessage> messages) {
+        final String rid = getRunId();
+        if (rid == null || messages == null) {
+            return -1;
+        }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ChatMessage m = messages.get(i);
+            if (m instanceof AssistantMessage
+                    && rid.equals(String.valueOf(m.getMetadata().get(AgentTrace.META_RUN_ID)))
+                    && HistoryRecorder.isInterrupted(m)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 被取消的一轮在执行线程退出时收尾（智能体在收尾锁内调用；已被接管时不应调用）：
+     * <ul>
+     *     <li>停止方已补写本轮收尾答复、且它仍是会话最后一条：按本轮最终状态重新打标记（补上停止之后才完成的工具记录、更完整的半截文本）</li>
+     *     <li>被宿主停止却没有本轮的收尾答复（停止时本轮尚未开始，或停止方没取到本轮记录）：补一条（正文为半截文本或空）</li>
+     *     <li>程序停流：不补（与宿主的约定一致）</li>
+     * </ul>
+     * 收尾失败只告警。
+     *
+     * @param answer 本轮已得到、但因停止没有写入的答复（停止恰好落在答复生成之后；没有时为 null），没有半截文本时用它做正文
+     */
+    protected void closeInterrupted(AgentSession session, String answer) {
+        try {
+            closeInterrupted0(session, answer);
+        } catch (Throwable e) {
+            LOG.warn("Close interrupted run failed, runId={}: {}", runId, e.toString());
+        }
+    }
+
+    private void closeInterrupted0(AgentSession session, String answer) {
+        final String rid = getRunId();
+        final List<ChatMessage> messages = session.getMessages();
+
+        final int closingAt = closingIndex(messages);
+        final AssistantMessage closing = closingAt < 0 ? null : (AssistantMessage) messages.get(closingAt);
+        final boolean closingIsLast = closingAt >= 0 && closingAt == messages.size() - 1;
+
+        String text = getPartialText();
+        if (text.trim().isEmpty() && answer != null) {
+            text = answer;
+        }
+        final String partial = text;
+        final boolean hasPartial = partial.trim().isEmpty() == false;
+
+        if (closing == null) {
+            if (isClaimed() == false) {
+                return;
+            }
+
+            AssistantMessage msg = ChatMessage.ofAssistant(hasPartial ? partial : "");
+            msg.addMetadata(AgentTrace.META_RUN_ID, rid);
+            if (hasPartial) {
+                msg.addMetadata(AgentTrace.META_PARTIAL, true);
+            }
+            sealHistory(msg);
+            session.addMessage(msg);
+            return;
+        }
+
+        if (closingIsLast == false) {
+            //之后已有别的消息：不重写（会话是追加写的，中间的消息改不了）
+            return;
+        }
+
+        final String content = closing.getContent() == null ? "" : closing.getContent();
+        final boolean wasPartial = HistoryRecorder.isPartial(closing);
+        final boolean usePartial = hasPartial && (wasPartial == false || partial.length() > content.length());
+
+        AssistantMessage rebuilt = ChatMessage.ofAssistant(usePartial ? partial : content);
+        rebuilt.addMetadata(new LinkedHashMap<>(closing.getMetadata()));
+        if (usePartial) {
+            rebuilt.addMetadata(AgentTrace.META_PARTIAL, true);
+        }
+        sealHistory(rebuilt);
+
+        if (rebuilt.getContent().equals(content) && rebuilt.getMetadata().equals(closing.getMetadata())) {
+            return; //没有变化，不重写
+        }
+
+        session.removeLatestMessage(1);
+        session.addMessage(rebuilt);
     }
 
     /**
@@ -671,7 +925,8 @@ public class ReActTrace implements AgentTrace {
      */
     public void pushAgentEvent(AgentEvent event) {
         try {
-            if (isStreamCancelled()) {
+            if (isStreamCancelled() || isTakenOver()) {
+                //已被新一轮接管：sink 已属于新一轮，旧线程的事件不得混进去
                 return;
             }
 

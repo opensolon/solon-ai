@@ -356,11 +356,17 @@ final class HistoryLoader {
             return out;
         }
 
+        final boolean interrupted = HistoryRecorder.isInterrupted(fin);
+
         if (level == Replay.FULL || level == Replay.TRIMMED) {
             List<ChatMessage> process = journalOf(run, level == Replay.TRIMMED);
             if (process != null) {
                 out.addAll(process);
-                out.add(finalOf(fin, null));
+                if (interrupted) {
+                    addInterrupted(out, fin, null);
+                } else {
+                    out.add(finalOf(fin, null));
+                }
                 return out;
             }
 
@@ -368,17 +374,45 @@ final class HistoryLoader {
             level = digestOf(fin) == null ? Replay.FINAL : Replay.DIGEST;
         }
 
-        out.add(finalOf(fin, level == Replay.DIGEST ? digestOf(fin) : null));
+        String digest = level == Replay.DIGEST ? digestOf(fin) : null;
+        if (interrupted) {
+            addInterrupted(out, fin, digest);
+        } else {
+            out.add(finalOf(fin, digest));
+        }
         return out;
+    }
+
+    /**
+     * 被中断一轮的收尾：不回放取消文案；有半截文本（或工具记录）时作为助手消息保留，最后补一条中断标记
+     */
+    private static void addInterrupted(List<ChatMessage> out, AssistantMessage fin, String digest) {
+        boolean partial = HistoryRecorder.isPartial(fin);
+        boolean hasDigest = digest != null && digest.isEmpty() == false;
+        if (partial || hasDigest) {
+            ChatMessage msg = finalOf(fin, digest, partial == false);
+            if (msg.getContent() != null && msg.getContent().trim().isEmpty() == false) {
+                out.add(msg);
+            }
+        }
+        out.add(HistoryRecorder.interruptedMarker(fin));
     }
 
     /**
      * 历史里的最终答复：只保留文本与媒体，保留原始 runId（界面按它区分往轮与本轮）
      */
     private static ChatMessage finalOf(AssistantMessage src, String digest) {
-        String text = src.getText() == null ? "" : src.getText();
+        return finalOf(src, digest, false);
+    }
+
+    /**
+     * @param dropText 不要原正文（被中断一轮的取消文案）
+     */
+    private static ChatMessage finalOf(AssistantMessage src, String digest, boolean dropText) {
+        String text = (dropText || src.getText() == null) ? "" : src.getText();
         if (digest != null && digest.isEmpty() == false) {
-            text = text + "\n\n" + DIGEST_OPEN + "\n" + digest + "\n" + DIGEST_CLOSE;
+            //旧行为保持逐字节不变（前缀缓存）；只有丢弃正文时才不带空行前缀
+            text = (dropText ? "" : text + "\n\n") + DIGEST_OPEN + "\n" + digest + "\n" + DIGEST_CLOSE;
         }
 
         List<ContentBlock> blocks = null;

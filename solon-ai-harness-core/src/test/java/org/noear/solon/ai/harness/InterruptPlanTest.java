@@ -17,9 +17,11 @@ package org.noear.solon.ai.harness;
 
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.agent.session.SessionRuns;
 import org.noear.solon.ai.chat.message.AssistantMessage;
+import org.noear.solon.ai.harness.util.TraceUtil;
 import reactor.core.Disposable;
 
 import java.util.concurrent.CountDownLatch;
@@ -45,6 +47,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class InterruptPlanTest {
 
+    /** 已有一轮记录的会话（trace 已在）：取消消息归属到这一轮；还没有 trace 时停止方不写（见 SessionInterruptTest） */
+    private static AgentSession runningSession() {
+        AgentSession session = InMemoryAgentSession.of();
+        session.getContext().put(TraceUtil.TRACE_KEY_MAIN, new ReActTrace());
+        return session;
+    }
+
     private static Disposable countingDisposable(AtomicInteger counter) {
         return new Disposable() {
             @Override
@@ -61,7 +70,7 @@ class InterruptPlanTest {
 
     @Test
     void prepareThenCommitMatchesOneStepInterrupt() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         AtomicInteger disposed = new AtomicInteger();
         SessionRuns.attach(session, countingDisposable(disposed));
 
@@ -80,7 +89,7 @@ class InterruptPlanTest {
 
     @Test
     void concurrentPrepareYieldsExactlyOneActiveRun() throws InterruptedException {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         SessionRuns.attach(session, countingDisposable(new AtomicInteger()));
 
         CountDownLatch ready = new CountDownLatch(2);
@@ -118,7 +127,7 @@ class InterruptPlanTest {
 
     @Test
     void commitIsIdempotent() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         AtomicInteger disposed = new AtomicInteger();
         SessionRuns.attach(session, countingDisposable(disposed));
 
@@ -135,7 +144,7 @@ class InterruptPlanTest {
 
     @Test
     void closeIsFallbackCommit() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         AtomicInteger disposed = new AtomicInteger();
         SessionRuns.attach(session, countingDisposable(disposed));
 
@@ -150,7 +159,7 @@ class InterruptPlanTest {
 
     @Test
     void noActiveRunPlanGoesEmptyPath() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
 
         InterruptPlan plan = HarnessInterrupts.claim(session);
 
@@ -168,7 +177,7 @@ class InterruptPlanTest {
     @Test
     void tryWithResourcesClosesWithoutDuplication() {
         // 回归锁：try-with-resources 闭合与一步式等价，取消消息无重复副作用
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         SessionRuns.attach(session, countingDisposable(new AtomicInteger()));
 
         try (InterruptPlan plan = HarnessInterrupts.claim(session)) {
@@ -177,13 +186,13 @@ class InterruptPlanTest {
 
         assertEquals(1, session.getMessages().size());
         assertTrue(session.getMessages().get(0) instanceof AssistantMessage);
-        assertEquals("用户已取消任务.", session.getMessages().get(0).getContent());
+        assertEquals("已停止。", session.getMessages().get(0).getContent());
     }
 
     @Test
     void writeCancelEarlyIsIdempotentAndCommitSkipsIt() {
         // 回归锁：Web 端在编排窗口内提前落库时，commit 不得再写一次（一次中断只落盘一次）
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         AtomicInteger disposed = new AtomicInteger();
         SessionRuns.attach(session, countingDisposable(disposed));
 
@@ -199,7 +208,7 @@ class InterruptPlanTest {
 
     @Test
     void writeCancelEarlyIsNoopWithoutActiveRun() {
-        AgentSession session = InMemoryAgentSession.of();
+        AgentSession session = runningSession();
         InterruptPlan plan = HarnessInterrupts.claim(session);
 
         assertFalse(plan.writeCancelEarly(), "无活跃流不得写取消消息（空会话不被污染）");

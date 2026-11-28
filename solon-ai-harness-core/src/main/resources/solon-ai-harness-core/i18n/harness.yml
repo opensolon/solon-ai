@@ -29,9 +29,9 @@ task.error.no_response: |-
 task.error.failed: |-
   Task execution failed: {error}
 task.stopped.cancelled: |-
-  Task not completed (the main flow was cancelled; not waited for)
+  Interrupted because the main run was stopped. Work already done is kept and may have partially taken effect; to continue, resume with the same task_id
 task.stopped.interrupted: |-
-  Task not completed (interrupted; not waited for)
+  Interrupted. Work already done is kept and may have partially taken effect; to continue, resume with the same task_id
 task.not_started.cancelled: |-
   The main flow was cancelled; the task was not started
 task.not_started.interrupted: |-
@@ -157,7 +157,7 @@ command.continue.none: |-
 command.interrupt.description: |-
   Interrupt the running task
 command.interrupt.done: |-
-  The task was cancelled by the user (or interrupted)
+  Stopped
 command.interrupt.idle: |-
   There is no running task
 command.model.description: |-
@@ -215,7 +215,7 @@ input.attachment: |-
 input.attachments_default: |-
   Please help me with these attachments
 run.cancelled: |-
-  The task was cancelled by the user.
+  Stopped.
 
 # ---- Project instructions (AGENTS.md) ----
 project_rules.description: |-

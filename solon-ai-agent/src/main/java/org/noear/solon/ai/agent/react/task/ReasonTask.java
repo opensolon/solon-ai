@@ -20,6 +20,7 @@ import org.noear.solon.ai.agent.Agent;
 import org.noear.solon.ai.agent.exception.LlmNoReturnException;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
+import org.noear.solon.ai.agent.history.HistoryRecorder;
 import org.noear.solon.ai.agent.react.*;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
@@ -69,6 +70,15 @@ public class ReasonTask {
     public void run(ReActTrace trace, FlowContext context) throws Throwable {
         if(Agent.ID_END.equals(trace.getRoute())){
             //有可能在 action 的拦截里，要求终止
+            return;
+        }
+
+        if (trace.isCancelled()) {
+            //已被取消（工具可能吞掉了中断位）：不再发起推理，也不写最终答案（收尾答复由中断方写）；
+            //已被新一轮接管时路由属于新一轮，不能改（调度循环据接管状态退出）
+            if (trace.isTakenOver() == false) {
+                trace.setRoute(Agent.ID_END);
+            }
             return;
         }
 
@@ -384,9 +394,13 @@ public class ReasonTask {
                         }
                     })
                     .callWithRetry(() -> {
+                        //半截文本只记当前这次物理请求流出的正文（文本模式下正文夹着半截 Action 指令，不保留）
+                        trace.clearPartialText();
+                        final boolean keepPartial = trace.getConfig().getStyle() == ReActStyle.NATIVE_TOOL;
                         List<ChatMessage> messages = new ArrayList<>();
                         messages.add(ChatMessage.ofSystem(systemPrompt));
-                        messages.addAll(trace.getWorkingMemory().getMessages());
+                        //中断标记并进紧跟它的用户消息（有的服务要求角色严格交替；只改请求副本）
+                        messages.addAll(HistoryRecorder.foldInterruptedMarkers(trace.getWorkingMemory().getMessages()));
 
                         // 每次物理请求都重新渲染计划状态，避免重试拦截器修改计划后使用旧看板。
                         String planContext = PlanContextRenderer.render(trace);
@@ -398,10 +412,14 @@ public class ReasonTask {
                         final ChatResponse response;
                         if (trace.hasStreamSink()) {
                             response = req.stream()
-                                    .takeUntil(e -> trace.isStreamCancelled())
+                                    .takeUntil(e -> trace.isStreamCancelled() || trace.isCancelled())
                                     .doOnNext(e -> {
                                         if (isRetryUnsafeOutput(e)) {
                                             streamEmitted.set(true);
+                                        }
+
+                                        if (e.is(ChatEventType.TEXT_DELTA) && keepPartial) {
+                                            trace.appendPartialText(e.getText());
                                         }
 
                                         if (e.is(ChatEventType.TEXT_START, ChatEventType.TEXT_DELTA, ChatEventType.TEXT_END,
@@ -423,16 +441,22 @@ public class ReasonTask {
                             //这不是模型故障——重试同样会被立即取消，只会白花调用，
                             //所以直接返回 null，由 run() 以 END 收尾（不写兜底错误文案）。
                             //注意：非流式路径下 isStreamCancelled() 恒为 true（无 sink），必须先判 hasStreamSink()。
-                            if (trace.hasStreamSink() && trace.isStreamCancelled()) {
+                            if (trace.isCancelled() || (trace.hasStreamSink() && trace.isStreamCancelled())) {
                                 return null;
                             }
 
                             throw new LlmNoReturnException("The LLM did not return");
                         }
 
+                        if (trace.isCancelled()) {
+                            //响应到了但本次已被取消：不再采用（半截文本保留给中断方）
+                            return null;
+                        }
+
                         if (response.isEmpty()) {
                             throw new LlmNoReturnException("The LLM did not return");
                         }
+                        trace.clearPartialText();
                         return response;
                     });
         } catch (Throwable e) {
@@ -484,8 +508,9 @@ public class ReasonTask {
 
     private ChatResponse handleLastException(ReActTrace trace, Throwable lastException) {
         // 1. 深度优先判断中断信号
-        if (findCause(lastException, InterruptedException.class) != null) {
-            LOG.debug("InterruptedException caught, agent execution aborted.");
+        if (findCause(lastException, InterruptedException.class) != null || trace.isCancelled()) {
+            //取消引起的异常（中断位可能已被底层吃掉，如连接被关闭）不是模型故障：不写错误文案
+            LOG.debug("Agent execution cancelled or interrupted, aborted.");
             return null;
         }
 

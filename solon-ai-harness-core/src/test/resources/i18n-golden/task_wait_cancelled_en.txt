@@ -1,1 +1,1 @@
-ERROR: Task not completed (the main flow was cancelled; not waited for)
+ERROR: Interrupted because the main run was stopped. Work already done is kept and may have partially taken effect; to continue, resume with the same task_id

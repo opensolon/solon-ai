@@ -232,7 +232,7 @@ AiI18n.setDefaultLocale(Locale.ENGLISH);
 | 续流（`decide`、`resume(true)`、`/continue`） | 沿用原来那一轮的语言（会话重新加载后也一样）；续流输入显式带了语言时以输入为准 |
 | goal / loop 后台轮次、插件门面 | 引擎实例的语言 `engine.getLocale()` |
 | 命令 | `input.getLocale()`（即本次输入的生效语言），`description(Locale)` / `examples(Locale)` 按它输出 |
-| 自己要按会话出文案 | `engine.localeOf(session)`；取消回执用 `InterruptPlan.cancelText(session)`（当前文案：`用户已取消任务.`） |
+| 自己要按会话出文案 | `engine.localeOf(session)`；取消回执用 `InterruptPlan.cancelText(session)`（当前文案：`已停止。`；它只给界面与渠道看，带 `_interrupted` 标记，加载历史时不交给模型，改为补一条 `[Request interrupted by user]`） |
 
 > 才能（Talent）不保存语言，需要时从请求里取：指令用 `prompt.locale()`，工具返回文案用工具方法末尾的 `String __locale` 参数（框架注入，不进 schema；直接调用工具方法时传 `null` 表示默认语言）。
 > 工具描述与参数说明只给模型看，不做国际化。

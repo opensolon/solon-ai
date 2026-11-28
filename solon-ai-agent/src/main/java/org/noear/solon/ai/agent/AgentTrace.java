@@ -38,6 +38,19 @@ import org.noear.solon.lang.Preview;
 public interface AgentTrace {
     public final static String META_RUN_ID = "_runId"; //跟踪ID
     public final static String META_FIRST = "_first"; //初心标记
+    /**
+     * 被用户中断的一轮的收尾答复（值为 true）：界面据此显示「已停止」，加载历史时不回放它的文案，
+     * 改为在该轮过程之后补一条中断标记
+     *
+     * @since 4.2.0
+     */
+    public final static String META_INTERRUPTED = "_interrupted";
+    /**
+     * 收尾答复的正文是中断前已流出的半截文本（值为 true；只与 {@link #META_INTERRUPTED} 同时出现）
+     *
+     * @since 4.2.0
+     */
+    public final static String META_PARTIAL = "_partial";
 
     /**
      * 获取运行 Id

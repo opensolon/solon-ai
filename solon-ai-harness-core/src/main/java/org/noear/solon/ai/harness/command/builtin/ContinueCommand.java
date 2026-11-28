@@ -18,6 +18,7 @@ package org.noear.solon.ai.harness.command.builtin;
 import org.noear.solon.ai.harness.i18n.HarnessI18n;
 import org.noear.solon.ai.harness.i18n.HarnessI18nKeys;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
@@ -82,6 +83,8 @@ public class ContinueCommand extends AbsCommand {
         }
 
         // 结束态回到思考点（顺带清掉上次的模型错误类型），再撤掉末尾那条 ai 回复让它重新生成
+        // 注意：这里直接用内部列表引用，使 size 在 removeLatestMessage 后实时更新
+        List<ChatMessage> messageList = session.getMessages();
         if (TraceUtil.reopen(trace)) {
             ChatMessage workMessage = trace.getWorkingMemory().getLastMessage();
             if (workMessage instanceof AssistantMessage) {
@@ -89,9 +92,14 @@ public class ContinueCommand extends AbsCommand {
             }
 
             // 回退一条 ai 消息（要重新生成）
-            // 注意：这里直接用内部列表引用，使 size 在 removeLatestMessage 后实时更新
-            List<ChatMessage> messageList = session.getMessages();
             while (!messageList.isEmpty() && messageList.get(messageList.size() - 1) instanceof AssistantMessage) {
+                session.removeLatestMessage(1);
+            }
+        } else {
+            // 未到结束态就被中断（如停在工具执行中）：只撤掉中断时补写的收尾答复，
+            // 否则续跑结束后同一轮会有两条最终答复（收尾答复在前，回放与界面都会错位）
+            while (!messageList.isEmpty()
+                    && Boolean.TRUE.equals(messageList.get(messageList.size() - 1).getMetadata().get(AgentTrace.META_INTERRUPTED))) {
                 session.removeLatestMessage(1);
             }
         }

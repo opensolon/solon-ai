@@ -16,6 +16,7 @@
 package org.noear.solon.ai.agent.react;
 
 import org.noear.solon.ai.agent.AgentEvent;
+import org.noear.solon.ai.agent.session.SessionRuns;
 import org.noear.solon.ai.agent.AgentSystemPrompt;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.noear.solon.ai.agent.history.HistoryPolicy;
@@ -178,6 +179,53 @@ public class ReActOptions implements NonSerializable {
 
     protected void setStreamSink(FluxSink<AgentEvent> streamSink) {
         this.streamSink = streamSink;
+    }
+
+    /**
+     * 本次请求已被取消（运行时状态，不参与拷贝与持久化）
+     */
+    private transient volatile boolean cancelled;
+    /**
+     * 取消来自宿主的「停止」（{@link SessionRuns#claim}）：收尾答复由停止方补写
+     */
+    private transient volatile boolean claimed;
+
+    /**
+     * 标记本次请求已被取消（由请求的取消句柄调用）
+     *
+     * @param claimed 是否为宿主的停止（否则是程序停流，如新输入顶掉旧轮次）
+     */
+    protected void markCancelled(boolean claimed) {
+        if (claimed) {
+            this.claimed = true;
+        }
+        this.cancelled = true;
+    }
+
+    /**
+     * 清掉取消状态（同一请求再次订阅前调用：取消属于一次执行，不带到下一次）
+     */
+    protected void clearCancelled() {
+        this.cancelled = false;
+        this.claimed = false;
+    }
+
+    /**
+     * 本次请求是否被宿主停止（已取消且来源是 {@link SessionRuns#claim}）
+     *
+     * @since 4.2.0
+     */
+    public boolean isClaimed() {
+        return cancelled && claimed;
+    }
+
+    /**
+     * 本次请求是否已被取消（取消只打断执行线程，工具可能吞掉中断位，推理与动作节点以此为准）
+     *
+     * @since 4.2.0
+     */
+    public boolean isCancelled() {
+        return cancelled;
     }
 
     public FluxSink<AgentEvent> getStreamSink() {

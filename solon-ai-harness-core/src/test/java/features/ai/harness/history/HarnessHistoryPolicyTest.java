@@ -15,11 +15,17 @@ import org.noear.solon.ai.agent.react.ReActInterceptor;
 import org.noear.solon.ai.agent.react.ReActOptionsAmend;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
+import reactor.core.Disposables;
+import reactor.core.Disposable;
+import org.noear.solon.ai.agent.session.SessionRuns;
 import org.noear.solon.ai.chat.ChatConfig;
+import org.noear.solon.ai.chat.ChatResponse;
+import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
 import org.noear.solon.ai.harness.InterruptMode;
+import org.noear.solon.ai.harness.InterruptPlan;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOutcome;
@@ -36,6 +42,7 @@ import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -236,17 +243,82 @@ public class HarnessHistoryPolicyTest {
         List<ChatMessage> messages = session.getMessages();
         assertEquals(2, messages.size(), String.valueOf(messages));
         ChatMessage cancel = messages.get(1);
-        assertEquals("用户已取消任务.", cancel.getContent());
+        assertEquals("已停止。", cancel.getContent());
         assertEquals(messages.get(0).getMetadata().get(AgentTrace.META_RUN_ID), cancel.getMetadata().get(AgentTrace.META_RUN_ID));
 
-        //下一轮（如「继续」）能看到上一轮已完成的工具调用与结果
+        assertEquals(Boolean.TRUE, cancel.getMetadata().get(AgentTrace.META_INTERRUPTED));
+
+        //下一轮（如「继续」）能看到上一轮已完成的工具调用与结果，取消文案不交给模型，改为一条中断标记
         replies.add(text("好的"));
         run(engine, HarnessInput.of(session, "继续"));
-        assertEquals(Arrays.asList("system", "user", "assistant", "tool", "assistant", "user"), lastRoles());
+        //中断标记并进本轮的提问（不出现连续两条用户消息）
+        assertEquals(Arrays.asList("system", "user", "assistant", "tool", "user"), lastRoles());
         ONode replay = requests.get(requests.size() - 1).get("messages");
         assertEquals("call_1", replay.get(2).get("tool_calls").get(0).get("id").getString());
         assertEquals("call_1", replay.get(3).get("tool_call_id").getString());
         assertTrue(replay.get(3).get("content").getString().contains("a.txt"), replay.toJson());
+        assertEquals("[Request interrupted by user]\n\n继续", replay.get(4).get("content").getString());
+        assertFalse(replay.toJson().contains("已停止"), replay.toJson());
+    }
+
+    @Test
+    public void continueAfterInterruptResumesWithoutCancelMessage() throws Throwable {
+        //中断后 /continue：撤掉取消消息，接着工作记忆续跑（不重放已执行的工具），同一轮只留一条最终答复
+        CountDownLatch blocked = new CountDownLatch(1);
+        AtomicInteger reasons = new AtomicInteger();
+        ReActInterceptor blocker = new ReActInterceptor() {
+            @Override
+            public void onReasonStart(ReActTrace trace, StringBuilder systemPromptBuf) {
+                if (reasons.incrementAndGet() == 2) {
+                    blocked.countDown();
+                    try {
+                        new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException("interrupted", e);
+                    }
+                }
+            }
+        };
+
+        HarnessEngine engine = engine(builder().historyPolicy(HistoryPolicies.tiered())
+                .commandAdd(new org.noear.solon.ai.harness.command.builtin.ContinueCommand())
+                .extensionAdd(new HarnessExtension() {
+                    @Override
+                    public void onRequestAssemble(HarnessEngine e, String agentName, boolean isDelegated, ReActOptionsAmend o) {
+                        o.interceptorAdd(blocker);
+                    }
+                }));
+        AgentSession session = engine.getSession("s6");
+
+        Files.write(workspace.resolve("a.txt"), "hello".getBytes(StandardCharsets.UTF_8));
+        replies.add(toolCall("call_1", "ls", "{\"path\":\".\"}"));
+        InputOutcome outcome = engine.handle(HarnessInput.of(session, "看看目录"));
+        CountDownLatch ended = new CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try {
+                outcome.getRequest().call();
+            } catch (Throwable ignored) {
+            } finally {
+                ended.countDown();
+            }
+        });
+        worker.start();
+        assertTrue(blocked.await(10, TimeUnit.SECONDS));
+        assertTrue(engine.interrupt(session, InterruptMode.INTERRUPT_ALL).getValue());
+        assertTrue(ended.await(10, TimeUnit.SECONDS));
+        assertEquals(2, session.getMessages().size());
+
+        replies.add(text("目录里有 a.txt"));
+        int before = requests.size();
+        run(engine, HarnessInput.of(session, "/continue"));
+        assertEquals(before + 1, requests.size());
+        //续跑接着工作记忆：工具结果在、没有取消文案，也不重放 ls
+        assertEquals(Arrays.asList("system", "user", "assistant", "tool"), lastRoles());
+
+        List<ChatMessage> messages = session.getMessages();
+        assertEquals(2, messages.size(), String.valueOf(messages));
+        assertEquals("目录里有 a.txt", messages.get(1).getContent());
+        assertNull(messages.get(1).getMetadata().get(AgentTrace.META_INTERRUPTED));
     }
 
     @Test
@@ -265,5 +337,90 @@ public class HarnessHistoryPolicyTest {
         replies.add(text("好的"));
         run(engine, HarnessInput.of(session, "继续"));
         assertTrue(lastRoles().contains("tool"), "扩展覆盖为 full 应回放: " + lastRoles());
+    }
+
+    @Test
+    public void stopBeforeNewRunStartsLeavesFinishedRunIntact() throws Throwable {
+        //上一轮已经跑完，新一轮的运行句柄已登记、但还没开始（trace 仍是上一轮）时停止：
+        //不能把收尾答复写到上一轮（会顶掉它的真实结论）
+        HarnessEngine engine = engine(builder().historyPolicy(HistoryPolicies.full()));
+        AgentSession session = engine.getSession("s-stale");
+        firstRound(engine, session, HarnessInput.of(session, "看看目录"));
+        List<ChatMessage> before = new ArrayList<>(session.getMessages());
+        assertEquals(2, before.size(), String.valueOf(before));
+
+        Disposable pending = Disposables.single();
+        assertTrue(SessionRuns.attach(session, pending));
+        assertTrue(engine.interrupt(session, InterruptMode.INTERRUPT_ALL).getValue());
+        assertTrue(pending.isDisposed());
+
+        assertEquals(before, session.getMessages(), "上一轮不应被补收尾答复");
+        replies.add(text("好的"));
+        run(engine, HarnessInput.of(session, "再看看"));
+        //上一轮的结论照常回放
+        assertTrue(requests.get(requests.size() - 1).get("messages").toJson().contains("目录里有 a.txt"));
+    }
+
+    @Test
+    public void stopRightAfterAnswerLeavesSingleClosing() throws Throwable {
+        //答复已生成、执行线程还没写入时，停止方先写下了取消消息（它先写消息、后停流）：
+        //同一轮只能有一条收尾答复，已得到的答复做它的正文，不再另写一条最终答复
+        AtomicReference<InterruptPlan> planRef =
+                new AtomicReference<>();
+        AtomicReference<HarnessEngine> engineRef = new AtomicReference<>();
+        ReActInterceptor stopper = new ReActInterceptor() {
+            @Override
+            public void onReasonEnd(ReActTrace trace, ChatResponse resp,
+                                    AssistantMessage message, long durationMs) {
+                InterruptPlan plan = engineRef.get().prepareInterrupt(trace.getSession());
+                planRef.set(plan);
+                assertTrue(plan.hasActiveRun());
+                assertTrue(plan.writeCancelEarly());
+            }
+        };
+
+        HarnessEngine engine = engine(builder().historyPolicy(HistoryPolicies.tiered()).extensionAdd(new HarnessExtension() {
+            @Override
+            public void onRequestAssemble(HarnessEngine e, String agentName, boolean isDelegated, ReActOptionsAmend o) {
+                o.interceptorAdd(stopper);
+            }
+        }));
+        engineRef.set(engine);
+        AgentSession session = engine.getSession("s-race");
+
+        replies.add(text("答复正文"));
+        InputOutcome outcome = engine.handle(HarnessInput.of(session, "问题"));
+        assertEquals(InputOutcome.Kind.TASK, outcome.getKind(), String.valueOf(outcome));
+        Thread worker = new Thread(() -> {
+            try {
+                outcome.getRequest().call();
+            } catch (Throwable ignored) {
+            }
+        });
+        worker.start();
+        worker.join(10_000);
+        assertFalse(worker.isAlive());
+        planRef.get().commit();
+
+        List<ChatMessage> messages = session.getMessages();
+        assertEquals(2, messages.size(), String.valueOf(messages));
+        ChatMessage closing = messages.get(1);
+        assertEquals(Boolean.TRUE, closing.getMetadata().get(AgentTrace.META_INTERRUPTED));
+        assertEquals(Boolean.TRUE, closing.getMetadata().get(AgentTrace.META_PARTIAL));
+        assertEquals("答复正文", closing.getContent());
+    }
+
+    @Test
+    public void stopOnFreshSessionWritesNothing() throws Throwable {
+        //新会话首次发送后立即停止（还没有任何一轮的记录）：不写无主的取消消息
+        HarnessEngine engine = engine(builder().historyPolicy(HistoryPolicies.tiered()));
+        AgentSession session = engine.getSession("s-fresh");
+
+        Disposable pending = Disposables.single();
+        assertTrue(SessionRuns.attach(session, pending));
+        assertTrue(engine.interrupt(session, InterruptMode.INTERRUPT_ALL).getValue());
+        assertTrue(pending.isDisposed());
+
+        assertTrue(session.getMessages().isEmpty(), String.valueOf(session.getMessages()));
     }
 }

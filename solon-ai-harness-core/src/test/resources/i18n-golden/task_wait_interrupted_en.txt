@@ -1,1 +1,1 @@
-ERROR: Task not completed (interrupted; not waited for)
+ERROR: Interrupted. Work already done is kept and may have partially taken effect; to continue, resume with the same task_id

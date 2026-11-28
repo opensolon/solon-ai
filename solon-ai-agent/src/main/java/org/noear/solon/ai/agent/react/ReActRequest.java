@@ -133,10 +133,15 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
         // 与 stream() 一致：只负责“让任务停下来”，不在这里做任何收尾（收尾归 agent.call）。
         final AtomicBoolean disposed = new AtomicBoolean(false);
         final Thread worker = Thread.currentThread();
+        final ReActOptions runOptions = options;
+        final AgentSession runSession = session;
+        final int runGen = SessionRuns.cancelCount(session);
+        runOptions.clearCancelled();
         final Disposable run = new Disposable() {
             @Override
             public void dispose() {
                 if (disposed.compareAndSet(false, true)) {
+                    runOptions.markCancelled(SessionRuns.isClaimedSince(runSession, runGen));
                     worker.interrupt();
                 }
             }
@@ -244,11 +249,17 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
             .doOnSubscribe(subscription -> {
                 // 句柄语义要与使用侧一致：幂等的 dispose + 可信的 isDisposed
                 final AtomicBoolean disposed = new AtomicBoolean(false);
+                final ReActOptions runOptions = options;
+                final AgentSession runSession = session;
+                runOptions.clearCancelled();
                 Disposable run = new Disposable() {
                     @Override
                     public void dispose() {
                         if (disposed.compareAndSet(false, true)) {
                             cancelRequested.set(true);
+                            //推理与动作节点据此收尾（工具可能吞掉中断位，只靠线程中断停不下来）；
+                            //区分停止与程序停流：停止由停止方补写收尾答复
+                            runOptions.markCancelled(SessionRuns.isClaimedSince(runSession, cancelGen));
 
                             // 只打断执行线程，**不** cancel 上游：
                             // call() 返回后 sink.complete() 仍会执行，下游 doFinally 才能收到终止信号。

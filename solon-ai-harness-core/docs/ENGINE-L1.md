@@ -956,7 +956,7 @@ try (InterruptPlan plan = engine.prepareInterrupt(session)) {
   早期手工编排会在窗口内写一次、`commit` 再写一次，导致 `updateSnapshot()` 被调两次——已修。
 - **必须闭合**：认领意味着句柄已从登记表上摘下，忘记 `commit` 会留下一条再也无法取消的孤儿流。
   接口继承 `AutoCloseable`，`close()` 等价 `commit()` 且幂等，用 try-with-resources 兜底。
-- **取消文案取 `InterruptPlan.CANCEL_TEXT`**：它是门面契约（「用户已取消任务.」）。
+- **取消文案取 `InterruptPlan.CANCEL_TEXT`**：它是门面契约（「已停止。」；消息带 `_interrupted` 中断标记，加载历史时不回放该文案）。
   中断实现类已收为包内可见（`HarnessInterrupts`），对外只有 `InterruptPlan`、`InterruptMode` 与引擎的 `interrupt(session, mode)` / `prepareInterrupt`。
 
 只停流不停队列的两种方式（`CANCEL_STREAM` / `PREEMPT_STREAM`）走同一个 `interrupt(session, mode)`，
