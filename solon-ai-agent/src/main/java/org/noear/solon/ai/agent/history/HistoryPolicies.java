@@ -41,7 +41,7 @@ public final class HistoryPolicies {
      * 只带结论（缺省；{@code final} 是 Java 关键字，所以叫 finalOnly）
      */
     public static HistoryPolicy finalOnly() {
-        return HistoryPolicies.finalOnly();
+        return FinalHistoryPolicy.INSTANCE;
     }
 
     /**
