@@ -15,6 +15,8 @@
  */
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.agent.history.HistoryPolicies;
+import org.noear.solon.ai.agent.history.HistoryPolicy;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
 import org.noear.solon.ai.agent.AgentSession;
 import java.util.concurrent.ExecutorService;
@@ -91,6 +93,8 @@ class HarnessOptions implements NonSerializable {
 
     // ========== 会话与压缩 ==========
     private volatile int sessionWindowSize = 12;
+    /** 会话历史策略（null 表示 finalOnly） */
+    private volatile HistoryPolicy historyPolicy;
     private volatile int compressionMaxMessages = 100;
     private volatile double compressionMaxContextRatio = 0.75D;
     private volatile long compressionDefaultContextLength = 128_000L; //128k
@@ -356,6 +360,14 @@ class HarnessOptions implements NonSerializable {
         if (sessionWindowSize != null) {
             this.sessionWindowSize = sessionWindowSize;
         }
+    }
+
+    HistoryPolicy getHistoryPolicy() {
+        return historyPolicy == null ? HistoryPolicies.finalOnly() : historyPolicy;
+    }
+
+    void setHistoryPolicy(HistoryPolicy historyPolicy) {
+        this.historyPolicy = historyPolicy;
     }
 
     int getCompressionMaxMessages() {

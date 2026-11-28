@@ -17,6 +17,8 @@ package org.noear.solon.ai.agent.react;
 
 import org.noear.solon.ai.agent.AgentEvent;
 import org.noear.solon.ai.agent.AgentSystemPrompt;
+import org.noear.solon.ai.agent.history.HistoryPolicies;
+import org.noear.solon.ai.agent.history.HistoryPolicy;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatModel;
@@ -112,6 +114,10 @@ public class ReActOptions implements NonSerializable {
      */
     private int sessionWindowSize = 8;
     /**
+     * 会话历史策略（null 表示 finalOnly，即旧行为）
+     */
+    private HistoryPolicy historyPolicy;
+    /**
      * 输出格式约束 (JSON Schema)
      */
     private String outputSchema;
@@ -156,6 +162,7 @@ public class ReActOptions implements NonSerializable {
         tmp.maxRetries = maxRetries;
         tmp.retryDelayMs = retryDelayMs;
         tmp.sessionWindowSize = sessionWindowSize;
+        tmp.historyPolicy = historyPolicy;
         tmp.outputSchema = outputSchema;
 
         tmp.feedbackMode = feedbackMode;
@@ -218,6 +225,15 @@ public class ReActOptions implements NonSerializable {
      */
     protected void setSessionWindowSize(int sessionWindowSize) {
         this.sessionWindowSize = Math.max(0, sessionWindowSize);
+    }
+
+    /**
+     * 设置会话历史策略（null 表示 finalOnly）
+     *
+     * @since 4.2.0
+     */
+    protected void setHistoryPolicy(HistoryPolicy historyPolicy) {
+        this.historyPolicy = historyPolicy;
     }
 
     protected void setMaxTurns(int val) {
@@ -394,6 +410,15 @@ public class ReActOptions implements NonSerializable {
 
     public int getSessionWindowSize() {
         return sessionWindowSize;
+    }
+
+    /**
+     * 会话历史策略（不为 null；未设置时为 finalOnly）
+     *
+     * @since 4.2.0
+     */
+    public HistoryPolicy getHistoryPolicy() {
+        return historyPolicy == null ? HistoryPolicies.finalOnly() : historyPolicy;
     }
 
     public String getOutputSchema() {

@@ -110,7 +110,10 @@ Profile 是 Agent 的“身份证”，用于结构化地定义智能体的行�
 管理智能体的短期与长期记忆，支持不同维度的持久化。：
 
 * InMemoryAgentSession - 快速原型开发（默认）。
+* FileAgentSession - 本地文件持久化（消息流 + 快照）。
 * RedisAgentSession - 分布式生产环境的状态保持。
+
+新一轮开始时带哪些历史、以什么形态带，由会话历史策略决定（见第六章）。
 
 
 ### 协议 (Protocol)
@@ -299,7 +302,114 @@ public class AgentSessoinConfig {
 ```
 
 
-## 六、国际化（语言）
+## 六、会话历史策略
+
+> 4.2.0 新增，标注 `@Preview("4.2.0")`，4.2.x 内可能还有调整。只对 `ReActAgent` 生效。
+
+缺省情况下，新一轮只带往轮的「用户消息 + 最终答复」，上一轮调过哪些工具、看到了什么结果都不带，所以「接着改刚才那个文件」这类追问容易丢上下文。历史策略决定新一轮开始时把会话里的哪些历史、以什么形态交给模型。
+
+### 6.1 四种内置策略
+
+| 策略 | 往轮回放什么 | 需要记录到 | 适用 |
+|---|---|---|---|
+| `HistoryPolicies.finalOnly()`（缺省） | 用户消息 + 最终答复，按 `sessionWindowSize` 条数截取 | `FINAL` | 问答类；与旧版本逐字节一致 |
+| `HistoryPolicies.digest()` | 最终答复后附一段工具记录（每个工具一行：参数与结果摘要） | `DIGEST` | 想要连续性、又不想多花 token |
+| `HistoryPolicies.full()` | 完整的工具调用与结果 | `FULL` | 追问依赖细节，token 充足 |
+| `HistoryPolicies.tiered()` | 最近 3 轮完整、之后 10 轮附工具记录、更早只留结论 | `FULL` | 编码等长会话（推荐） |
+
+```java
+ReActAgent agent = ReActAgent.of(chatModel)
+    .sessionWindowSize(12)                                   // 只对 finalOnly 有效；0 表示所有策略都不带历史
+    .historyPolicy(HistoryPolicies.tiered().fullRuns(3).digestRuns(10))
+    .build();
+
+// 单次请求覆盖：只对新任务生效，下一轮回到智能体的缺省策略
+agent.prompt("接着改刚才那个文件")
+    .session(session)
+    .options(o -> o.historyPolicy(HistoryPolicies.full()))
+    .call();
+```
+
+`digest()`、`full()`、`tiered()` 都返回 `TieredHistoryPolicy`（不可变，每个设置方法返回新实例），参数如下：
+
+| 参数 | `digest` / `full` / `tiered` 缺省 | 说明 |
+|---|---|---|
+| `fullRuns(int)` | `0` / 全部 / `3` | 最近几轮完整回放（`TieredHistoryPolicy.UNLIMITED` 表示全部） |
+| `digestRuns(int)` | 全部 / `0` / `10` | 完整回放之后，再往前几轮按「结论 + 工具记录」回放 |
+| `maxRuns(int)` | `50` | 最多回放的轮数 |
+| `maxTokensPercent(int)` | `30` | 历史最多占压缩阈值的百分比，`[1, 100]` |
+| `oldToolResultMaxChars(int)` | `2000` | 超预算时，较早轮次先把单个工具结果截到这个长度；`0` 跳过这一级 |
+| `alignStep(int)` | `4` | 分层与丢弃边界每几轮跳动一次，`1` 表示每轮移动 |
+
+所属模式按参数推导，不按创建方式：`full().fullRuns(3)` 就是一个 tiered 策略。
+
+### 6.2 记录：主消息流不变，工具过程另存
+
+一轮记录到什么程度，由这一轮生效策略的 `requiredLevel()` 决定（`HistoryLevel`）：
+
+| 档位 | 记录内容 |
+|---|---|
+| `FINAL` | 只记最终答复（与旧版本一致） |
+| `DIGEST` | 另在最终答复的元数据里附一段工具记录（元数据不会发给模型），任何会话实现都能用 |
+| `FULL` | 在 DIGEST 基础上，把完整的工具调用与结果写进会话的旁路日志 `RunJournal` |
+
+所有档位下，会话主消息流的格式都不变（只有用户消息与最终答复），所以回滚到旧版本、`SimpleAgent` / `TeamAgent` 共用会话、界面按主消息流回放，都不受影响。旁路日志由会话实现提供（`AgentSession#getRunJournal()`）：
+
+| 会话实现 | 旁路日志位置 |
+|---|---|
+| `InMemoryAgentSession` | 内存，随对象回收 |
+| `FileAgentSession` | `<dir>/<sessionId>.journal/<runId>.ndjson`，每轮一个文件 |
+| `RedisAgentSession` | 每轮一个列表 `<sessionId>:journal:<runId>`，外加索引列表 `<sessionId>:journal:index` |
+| 自定义实现 | 缺省返回 null（不支持）：需要 `FULL` 时自动降为 `DIGEST` |
+
+- 三个内置实现的 `clear()` 会连带清空旁路日志。
+- 分叉会话时，在复制主消息流之后调 `FileAgentSession.copyRunJournal(srcDir, srcId, dstDir, dstId)` 复制旁路日志；不复制也不会出错，只是分叉出的会话在往轮只能回放到工具记录。
+- 记录档位在一轮开始时定下，随轨迹快照保存：HITL 挂起后（哪怕进程重启）恢复执行，仍按原档位继续记录。
+- 团队成员（作为 `TeamAgent` 的成员运行）不写会话，只记结论。
+- `FULL` 会把工具输出持久化到会话存储里，涉及敏感数据时请评估后再开启。
+
+### 6.3 回放规则
+
+- **按实际记录降级**：每一轮能回放到什么程度，以它当时实际记录的内容为上限（没有旁路日志就回放工具记录，没有工具记录就只回放结论），存量会话无需迁移即可切换策略。
+- **只认已完成的轮次**：旁路日志只有在主消息流里有该轮的最终答复时才会被回放，崩溃、中断、回退（删掉了最终答复）留下的孤立日志会被自动忽略。
+- **清洗**：历史里的助手消息去掉推理内容与方言协议状态；记录时的工具调用风格与当前不同，或用到的工具已不在当前工具集里，这一轮改为文本形式的工具记录；HITL 挂起时写下的占位答复不回放。
+- **预算**：历史总量不超过压缩阈值 × `maxTokensPercent`%。压缩阈值与上下文压缩同口径：挂了 `ContextCompressionInterceptor` 时取它的 `getTokenThreshold(model)`（模型上下文长度 × 压缩比例），没挂时按它的缺省口径。超出时从最旧的一块开始逐级降档：完整 → 截断工具结果 → 结论 + 工具记录 → 只留结论 → 丢弃。没超预算时什么都不截断。
+- **缓存友好**：边界按 `alignStep` 轮跳动，同一块内的历史前缀只追加不改写，便于命中模型的前缀缓存。
+- **容错**：非缺省策略在工具就绪后才加载（仍放在本轮用户消息之前，打初心标记）；加载出错时告警并退回 `finalOnly`，不影响本轮执行。续流（HITL 恢复等）不重新加载历史。
+
+### 6.4 持久化模式名与自定义策略
+
+宿主要把「用户选了哪种策略」存进配置或会话时，用 `HistoryMode` 存名字：
+
+```java
+String code = HistoryMode.TIERED.code();                       // "tiered"（final | digest | full | tiered）
+HistoryMode mode = HistoryMode.of("Tiered");                    // 不区分大小写，finalOnly / final_only 是 final 的别名；无法识别返回 null
+HistoryPolicy policy = HistoryPolicies.of(mode);                // 模式的缺省策略
+HistoryMode back = HistoryPolicies.modeOf(policy);              // 内置策略所属的模式（自定义策略返回 null）
+```
+
+自定义策略实现 `HistoryPolicy`（必须不可变、线程安全），通常包一层内置策略：
+
+```java
+HistoryPolicy base = HistoryPolicies.tiered();
+HistoryPolicy custom = new HistoryPolicy() {
+    @Override
+    public HistoryLevel requiredLevel() {
+        return base.requiredLevel();                               // 记录档位转发给内置策略
+    }
+
+    @Override
+    public List<ChatMessage> load(HistoryLoadContext ctx) {
+        List<ChatMessage> list = base.load(ctx);                   // 在内置结果上过滤或补充
+        return list;
+    }
+};
+```
+
+`HistoryLoadContext` 提供会话、`sessionWindowSize`、当前工具调用风格、`isToolAvailable(name)`、压缩阈值和本轮 runId。
+
+
+## 七、国际化（语言）
 
 智能体面向模型和用户的文案（主提示词、团队协议、运行时提示、上下文压缩等）内置中文和英文，不配置时为中文。
 
@@ -331,7 +441,7 @@ AgentI18n.setDefaultLocale(Locale.ENGLISH);
 
 资源包位置、扩展新语言（如加 `react_ja.yml`）、覆盖个别文案、跨语言识别的标记与测试，见 [docs/I18n.md](docs/I18n.md)。
 
-## 七、监控与调试
+## 八、监控与调试
 
 
 ### 性能监控

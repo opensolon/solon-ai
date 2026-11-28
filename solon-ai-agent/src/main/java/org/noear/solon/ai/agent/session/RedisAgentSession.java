@@ -20,6 +20,7 @@ import org.noear.redisx.plus.RedisList;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.Agent;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.history.RunJournal;
 import org.noear.solon.ai.chat.ChatRole;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.flow.FlowContext;
@@ -44,6 +45,7 @@ public class RedisAgentSession implements AgentSession {
     private final String messagesKey;
     private final String snapshotKey;
     private final RedisClient redisClient;
+    private final RedisRunJournal runJournal;
     private final ReentrantLock locker = new ReentrantLock();
 
     // 内存缓存层
@@ -57,6 +59,7 @@ public class RedisAgentSession implements AgentSession {
         this.messagesKey = sessionId + ":messages";
         this.snapshotKey = sessionId + ":snapshot";
         this.redisClient = redisClient;
+        this.runJournal = new RedisRunJournal(sessionId, redisClient);
 
         // --- 1. 严格遵循原逻辑加载快照 (使用 instanceId 读取) ---
         FlowContext snapshot = null;
@@ -160,6 +163,15 @@ public class RedisAgentSession implements AgentSession {
         // 物理清理按照原逻辑涉及的 key
         redisClient.getBucket().remove(sessionId);
         redisClient.getBucket().remove(snapshotKey);
+        runJournal.clear();
+    }
+
+    /**
+     * @since 4.2.0
+     */
+    @Override
+    public RunJournal getRunJournal() {
+        return runJournal;
     }
 
     @Override

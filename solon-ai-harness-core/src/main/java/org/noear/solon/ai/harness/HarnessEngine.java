@@ -26,6 +26,8 @@ import org.noear.solon.ai.harness.scope.InputScope;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.AgentSessionProvider;
+import org.noear.solon.ai.agent.history.HistoryPolicies;
+import org.noear.solon.ai.agent.history.HistoryPolicy;
 import org.noear.solon.ai.agent.react.ReActAgent;
 import org.noear.solon.ai.agent.react.ReActRequest;
 import org.noear.solon.ai.agent.react.intercept.HITLInterceptor;
@@ -916,6 +918,18 @@ public class HarnessEngine {
         return options.getSessionWindowSize();
     }
 
+    /**
+     * 引擎缺省的会话历史策略（不为 null；缺省 finalOnly）
+     *
+     * <p>这是引擎级配置，框架不提供会话级选择。要按轮次覆盖时，扩展在 {@code onRequestAssemble} 里写，
+     * 或宿主在 {@code RunPrep.request().options(...)} 里写（后写覆盖）。</p>
+     *
+     * @since 4.2.0
+     */
+    public HistoryPolicy getHistoryPolicy() {
+        return options.getHistoryPolicy();
+    }
+
     public int getCompressionMaxMessages() {
         return options.getCompressionMaxMessages();
     }
@@ -1282,6 +1296,15 @@ public class HarnessEngine {
 
     public void setSessionWindowSize(Integer sessionWindowSize) {
         options.setSessionWindowSize(sessionWindowSize);
+    }
+
+    /**
+     * 设置引擎缺省的会话历史策略（null 表示 finalOnly；下一轮新消息生效，无需重建代理）
+     *
+     * @since 4.2.0
+     */
+    public void setHistoryPolicy(@Nullable HistoryPolicy historyPolicy) {
+        options.setHistoryPolicy(historyPolicy);
     }
 
     public void setCompressionThreshold(Integer maxMessages, Double maxContextRatio) {
@@ -2248,6 +2271,7 @@ public class HarnessEngine {
                     o.retryConfig(options.getModelRetries());
                     o.maxTurns(options.getMaxTurns());
                     o.sessionWindowSize(options.getSessionWindowSize());
+                    o.historyPolicy(options.getHistoryPolicy());
 
                     for (HarnessExtension extension : getExtensions()) {
                         if (extension.isEnabled()) {
@@ -2588,6 +2612,16 @@ public class HarnessEngine {
 
         public Builder sessionWindowSize(Integer sessionWindowSize) {
             options.setSessionWindowSize(sessionWindowSize);
+            return this;
+        }
+
+        /**
+         * 引擎缺省的会话历史策略（缺省 finalOnly；见 {@link HistoryPolicies}）
+         *
+         * @since 4.2.0
+         */
+        public Builder historyPolicy(HistoryPolicy historyPolicy) {
+            options.setHistoryPolicy(historyPolicy);
             return this;
         }
 

@@ -16,7 +16,7 @@ solon-ai harness 的**宿主骨架（L0）**：把「受理 → 开流 → 终�
 1. [先选对层、先认识哪几个类型](#1-先选对层先认识哪几个类型)
 2. [依赖与装配](#2-依赖与装配)
 3. [四种时态](#3-四种时态)
-4. [使用态：用户在对话里输入](#4-使用态用户在对话里输入)（一问一答 / SSE / IM / Web 推送 / 审批 / 停止 / 忙时策略 / 补充输入）
+4. [使用态：用户在对话里输入](#4-使用态用户在对话里输入)（一问一答 / SSE / IM / Web 推送 / 审批 / 停止 / 忙时策略 / 补充输入 / 历史模式）
 5. [管理态：用户在界面上操作](#5-管理态用户在界面上操作)
 6. [后台态：goal / loop 自己跑](#6-后台态goal--loop-自己跑)
 7. [运维态：启动、会话生命周期、多节点](#7-运维态启动会话生命周期多节点)
@@ -616,6 +616,30 @@ host.submit(tenant, sid, HarnessInput.of(text), new RunSink() {
 ```
 
 写进 `attr` 的宿主属性随输入带回：`HostInput.getAttr(key)`；队列续发时是排队时保存的值。用户这次的选择（`getSelectedModel()` / `getSelectedAgent()`）要不要持久化成会话级选择，由宿主在 `admitted` 里决定（`isBesideRunning()` 为 true 时不要改写，那属于正在运行的任务）。
+
+### 4.9 历史模式：新一轮带多少往轮过程
+
+缺省新一轮只带往轮的「用户消息 + 最终答复」。历史策略可以让它带上往轮的工具过程（`final` / `digest` / `full` / `tiered` 四种模式，语义与参数见 [core README](../solon-ai-harness-core/README.md) §1.7）。它是引擎级配置，骨架本身不增加配置项：
+
+| 层级 | 写在哪里 | 说明 |
+|---|---|---|
+| 引擎缺省 | 引擎池工厂里的 `HarnessEngine.Builder.historyPolicy(...)`；运行期 `engine.setHistoryPolicy(...)` | 可以按租户套餐给不同缺省；设置页保存时调 setter，下一条新消息生效 |
+| 单轮覆盖 | `RunSink#prepare` 里 `prep.request().options(o -> o.historyPolicy(...))` | 优先级最高；只对新消息有意义（`prep.prompt()` 为 null 的续流不加载历史） |
+
+```java
+// 单轮覆盖：后台轮次只带结论，避免循环任务不断放大上下文
+final class HistoryAwareRun implements RunSink {
+    @Override
+    public void prepare(RunPrep prep) {
+        if (prep.run().isProgram() && prep.prompt() != null) {
+            prep.request().options(o -> o.historyPolicy(HistoryPolicies.finalOnly()));
+        }
+    }
+}
+```
+
+- 框架不提供会话级选择：每一轮记录多少由当时生效的策略决定，会话中途切换要过几轮才见效，放在对话区容易被误解。确实需要时，宿主自己存选择，在上面的 `prepare` 里按会话覆盖。
+- 分叉会话时要把完整的工具过程一起带走，在复制主消息流之后调 `FileAgentSession.copyRunJournal(...)`（内存 / Redis 会话由宿主自行复制或放弃，放弃时往轮只回放到工具记录）。
 
 ---
 

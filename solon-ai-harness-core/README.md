@@ -24,6 +24,7 @@
 |---|---|
 | 先把引擎跑起来 | 第一章（1.1 依赖 → 1.2 构建 → 1.3 跑第一轮） |
 | 让代理遵守项目约定（AGENTS.md） | §1.6 |
+| 让新一轮带上往轮的工具过程（历史策略） | §1.7 |
 | 搞清楚一份输入能装什么 | 第二章（input 的装配能力） |
 | 接一个真产品（自己处理流、审批、停止） | 第三章（二段处理的完整示例） |
 | 照着场景抄代码 | 第四章（CLI / Web SSE / IM / 同步问答 / 多模态 / 子代理 / 命令任务 / 排队 / 程序轮次 / 多租户） |
@@ -94,7 +95,8 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | HTTP | `httpCustomizeSet(Consumer<HttpUtils>)` | — | 同上，但替换既有钩子 |
 | 推理 | `maxTurns(Integer)` | `20` | 最大推理-行动轮次 |
 | 推理 | `autoRethink(Boolean)` | `true` | 失败后自动重试 |
-| 历史 | `sessionWindowSize(Integer)` | `12` | 保留最近 N 轮消息 |
+| 历史 | `sessionWindowSize(Integer)` | `12` | 带最近 N 条历史消息（只对 `finalOnly` 策略有效；`0` 表示所有策略都不带历史） |
+| 历史 | `historyPolicy(HistoryPolicy)` | `finalOnly` | 引擎缺省的会话历史策略（§1.7） |
 | 历史 | `compressionThreshold(maxMessages, maxContextRatio)` | `100` / `0.75` | 触发历史压缩的阈值 |
 | 历史 | `compressionDefaultContextLength(Long)` | `128000` | 未知上下文长度时按此估算 |
 | 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor` |
@@ -261,7 +263,44 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 - **只管项目各层这一通用约定**：用户级规范（如 `~/.xxx/AGENTS.md`）、工具专属目录里的规范、配置里的 instructions 等位置因产品而异，框架不读，由宿主自行读取后并入 `systemPrompt`。
 - 这里的「规范」指项目说明（Project rules），与权限规则（`permissionRuleAdd`）无关，关闭它不影响权限判定。
 
-### 1.7 运行时目录
+### 1.7 会话历史策略
+
+缺省（`finalOnly`）新一轮只带往轮的「用户消息 + 最终答复」，与之前的版本逐字节一致。历史策略可以让新一轮带上往轮的工具过程：`digest`（结论后附工具记录）、`full`（完整回放）、`tiered`（最近几轮完整、较早摘要、更早只留结论，编码场景推荐）。策略本身、参数、记录与回放规则在 solon-ai-agent（[README](../solon-ai-agent/READMD.md) 第六章），这里只讲引擎怎么配。
+
+```java
+// 引擎缺省
+HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
+        .historyPolicy(HistoryPolicies.tiered().fullRuns(3).digestRuns(10))
+        /* ... */
+        .build();
+
+engine.setHistoryPolicy(HistoryPolicies.digest());                 // 运行期改缺省：下一条新消息生效，不重建代理
+
+// 宿主把「用户选了哪种模式」存进配置时只存名字，启动或保存时还原成策略
+HistoryMode mode = HistoryMode.of(settings.getHistoryMode());       // 无法识别返回 null
+engine.setHistoryPolicy(mode == null ? null : HistoryPolicies.of(mode));
+
+// 单轮覆盖：在装配好的请求上再写 options（累加语义，后写覆盖）
+InputOutcome outcome = engine.handle(HarnessInput.of(session, "跑一下健康检查"));
+if (outcome.getKind() == InputOutcome.Kind.TASK) {
+    outcome.getRequest().options(o -> o.historyPolicy(HistoryPolicies.finalOnly()));
+}
+```
+
+| 规则 | 说明 |
+|---|---|
+| 优先级 | 单轮覆盖（请求上的 options）> 扩展在 `onRequestAssemble` 里写的值 > 引擎缺省 |
+| 没有会话级选择 | 记录多少由每一轮当时生效的策略决定，会话中途切到更高的模式，之前的轮次也回放不了过程，效果不直观，故框架只给引擎级配置。确实要按会话或按轮次区分时，用上面两个覆盖入口自行实现 |
+| 生效范围 | 只对新消息；续流（HITL 审批、`resume(true)`、`/continue`）不加载历史。主代理与顶层选中的子代理都按上面的优先级；`task` / `task_start` 委派的子代理保持 `finalOnly`，要改在 `onRequestAssemble(isDelegated=true)` 里写 |
+| 存储 | 完整的工具过程存在会话的旁路日志里（`AgentSession#getRunJournal()`），不进主消息流。`InMemoryAgentSession` / `FileAgentSession` / `RedisAgentSession` 内置支持；会话提供者返回的自定义会话不支持时，`full` / `tiered` 只能记到工具记录 |
+| 分叉与删除 | 宿主分叉会话时，在复制主消息流之后调 `FileAgentSession.copyRunJournal(...)`；会话的 `clear()` 连带清空旁路日志。回退不用处理：被删掉的轮次留下的日志会被忽略 |
+| 预算 | 与上下文压缩同口径：按引擎的压缩拦截器（`compressionThreshold` 的比例、`compressionDefaultContextLength`）算压缩阈值，历史最多占它的 `maxTokensPercent`% |
+| 没有内置命令 | 历史策略属于配置，放配置文件或设置页，引擎只提供 `historyPolicy` / `get/setHistoryPolicy` |
+| 与其它配置的关系 | `sessionWindowSize` 只在 `finalOnly` 下按消息条数截取；其它模式下只当开关（0 = 不带历史），回放多少由策略参数与预算决定。`compressionThreshold` 的消息数管本轮工作记忆（加载的历史不计入），比例同时决定历史预算 |
+
+> `full` / `tiered` 会增加每轮的 token，并把工具输出持久化到会话存储里。多租户服务端请评估数据留存要求后再开启。
+
+### 1.8 运行时目录
 
 ```
 {harnessHome}/          # 默认 .solon/
@@ -279,7 +318,7 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 > 会话快照的存放位置由 `sessionProvider` 决定。`protectedStatePaths`（缺省 `sessions, memory, channels, tasks.json, loop, goal`，
 > 相对 harnessHome）对模型的文件工具与 bash 不可读写。
 
-### 1.8 生命周期
+### 1.9 生命周期
 
 ```java
 engine.addMcpServer("slack", mcpServerParams);       // 运行期加资源
@@ -353,7 +392,7 @@ InputOutcome outcome = engine.handle(input);
 | 技能视野 | `selectedSkill` | `engine.setSessionSkills` | 定义里的 `skills` | 不限制（全量目录） |
 | MCP 视野 | `selectedMcp` | `engine.setSessionMcps` | 定义里的 `mcpServers` | 不限制（全部已注册服务） |
 
-会话级的三个选择随快照持久化，之后该会话每条新消息自动回退到它：
+会话级的三个选择随快照持久化，之后该会话每条新消息自动回退到它（会话级的历史模式同样如此，见 §1.7）：
 
 ```java
 engine.setSessionModel(session, "gpt-4o");
@@ -1732,7 +1771,8 @@ org.noear.solon.ai.harness
 22. **子会话不会自己消失**——引擎不删 `task-*` 子会话，`removeSession` 也不通知会话提供者；要么按 `parentSessionId` 存在父会话之下一并删，要么按过期清理。判断子会话用 `TaskTalent.isTaskId(id)`，不要只比前缀。
 23. **`AGENTS.md` 缺省就会注入**——主代理与所有子代理都带，只读工作区内各层、不读 `CLAUDE.md` 与用户级规范；不想要用 `projectRulesEnabled(false)`，用户级规范由宿主并入 `systemPrompt`（§1.6）。
 24. **子代理对话没有单独的持久化开关**——跟 `sessionProvider` 走：内存提供者重启即丢（接着做报「不存在或已过期」）；自建存储要连快照一起存，工具调用过程只在快照里（§6.3）。
-25. **插件相关的坑在各插件 README 的「注意事项」**——goal 执行器注册时机、queue 续发、steer 拦截器与「interrupt 之后不要再 steer」、job 名前缀、没有「只关命令」的开关等。
+25. **`sessionWindowSize` 只管 `finalOnly`**——换成 `digest` / `full` / `tiered` 后，带多少历史由轮数与 token 预算决定，调大窗口不起作用（设为 `0` 仍表示不带历史）；会话级模式写完要 `session.updateSnapshot()`，否则重启后丢失（§1.7）。
+26. **插件相关的坑在各插件 README 的「注意事项」**——goal 执行器注册时机、queue 续发、steer 拦截器与「interrupt 之后不要再 steer」、job 名前缀、没有「只关命令」的开关等。
 
 ---
 

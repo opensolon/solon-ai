@@ -17,6 +17,8 @@ package org.noear.solon.ai.agent.react;
 
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.*;
+import org.noear.solon.ai.agent.history.*;
+import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.task.*;
 import org.noear.solon.ai.agent.team.TeamProtocol;
 import org.noear.solon.ai.agent.team.TeamTrace;
@@ -72,6 +74,8 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
     public final static String ID_ACTION = "action";
 
     private static final Logger LOG = LoggerFactory.getLogger(ReActAgent.class);
+    /** 没有挂上下文压缩时，历史预算按压缩的缺省口径计算 */
+    private static final ContextCompressionInterceptor DEFAULT_COMPRESSION = new ContextCompressionInterceptor();
 
     private final ReActAgentConfig config;
 
@@ -223,6 +227,9 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         }
 
 
+        final HistoryPolicy historyPolicy = options.getHistoryPolicy();
+        boolean historyDeferred = false;
+
         if (Prompt.isEmpty(prompt)) {
             // 可能是恢复执行（之前中断的）
             prompt = trace.getOriginalPrompt();
@@ -236,15 +243,26 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
             trace.reset(prompt);
             prompt.attrs().computeIfAbsent(ChatSession.ATTR_SESSIONID, (k) -> session.getSessionId());
 
+            // 本轮记录到什么程度（团队成员不写会话，只记结论）
+            trace.setHistoryRecorder(parentTeamTrace == null
+                    ? HistoryRecorder.begin(historyPolicy, session)
+                    : new HistoryRecorder());
+
             // 1. 加载历史上下文（短期记忆）
             if (trace.getWorkingMemory().isEmpty() && options.getSessionWindowSize() > 0) {
                 if (parentTeamTrace == null) {
-                    Collection<ChatMessage> history = session.getLatestMessages(options.getSessionWindowSize());
-                    for (ChatMessage message : history) {
-                        ChatMessage cleanMessage = sanitizeHistoryMessage(message);
+                    if (HistoryPolicies.isFinalOnly(historyPolicy)) {
+                        //缺省策略：保持原有加载方式（请求逐字节不变）
+                        Collection<ChatMessage> history = session.getLatestMessages(options.getSessionWindowSize());
+                        for (ChatMessage message : history) {
+                            ChatMessage cleanMessage = sanitizeHistoryMessage(message);
 
-                        cleanMessage.addMetadata(AgentTrace.META_FIRST, 1); //初心
-                        trace.getWorkingMemory().addMessage(cleanMessage);
+                            cleanMessage.addMetadata(AgentTrace.META_FIRST, 1); //初心
+                            trace.getWorkingMemory().addMessage(cleanMessage);
+                        }
+                    } else {
+                        //其它策略要按当前工具集清洗历史，等技能激活、工具就位后再加载（仍在本轮用户消息之前）
+                        historyDeferred = true;
                     }
                 }
             }
@@ -280,6 +298,10 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
                     trace.getOptions().getLocale()));
         }
 
+
+        if (historyDeferred) {
+            loadHistory(trace, session, historyPolicy);
+        }
 
         // 拦截器：任务开始事件
         for (RankEntity<ReActInterceptor> item : options.getInterceptors()) {
@@ -337,6 +359,7 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         // 终态保留 media（生图 / media-only / returnDirect 工具产出），避免 finalAnswer 纯字符串把图丢掉
         AssistantMessage assistantMessage = buildFinalAssistantMessage(result, trace);
         assistantMessage.addMetadata(AgentTrace.META_RUN_ID, trace.getRunId());
+        trace.getHistoryRecorder().seal(assistantMessage, session); //历史标记（元数据不会发给模型）
 
         // media-only 时 result 可能为空，仍需落 Session / WorkingMemory
         if (Assert.isNotEmpty(result) || assistantMessage.hasMedia()) {
@@ -381,6 +404,57 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         } else {
             return message;
         }
+    }
+
+    /**
+     * 按历史策略加载历史，放到工作记忆最前面（本轮用户消息之前）
+     *
+     * <p>策略加载失败时告警并退回 finalOnly，不影响本轮执行。</p>
+     */
+    private void loadHistory(ReActTrace trace, AgentSession session, HistoryPolicy policy) {
+        ReActOptions options = trace.getOptions();
+
+        Set<String> toolNames = new HashSet<>();
+        for (FunctionTool tool : options.getTools()) {
+            toolNames.add(tool.name());
+        }
+        for (FunctionTool tool : trace.getProtocolTools()) {
+            toolNames.add(tool.name());
+        }
+
+        //历史预算与上下文压缩同口径（压缩比例、缺省上下文长度都按实际挂上的压缩拦截器）
+        ContextCompressionInterceptor compression = DEFAULT_COMPRESSION;
+        for (RankEntity<ReActInterceptor> item : options.getInterceptors()) {
+            if (item.target instanceof ContextCompressionInterceptor && item.target.isEnabled()) {
+                compression = (ContextCompressionInterceptor) item.target;
+                break;
+            }
+        }
+
+        HistoryLoadContext ctx = new HistoryLoadContext(session, options.getSessionWindowSize(),
+                config.getStyle().name(), toolNames::contains,
+                compression.getTokenThreshold(options.getChatModel()), trace.getRunId());
+
+        List<ChatMessage> history;
+        try {
+            history = policy.load(ctx);
+        } catch (Throwable e) {
+            LOG.warn("ReActAgent [{}] load history failed by policy {}, fallback to finalOnly: {}",
+                    config.getName(), policy, e.toString());
+            history = HistoryPolicies.finalOnly().load(ctx);
+        }
+
+        if (Assert.isEmpty(history)) {
+            return;
+        }
+
+        List<ChatMessage> messages = new ArrayList<>(history.size() + trace.getWorkingMemory().getMessages().size());
+        for (ChatMessage message : history) {
+            message.addMetadata(AgentTrace.META_FIRST, 1); //初心
+            messages.add(message);
+        }
+        messages.addAll(trace.getWorkingMemory().getMessages());
+        trace.getWorkingMemory().replaceMessages(messages);
     }
 
     /**
@@ -569,6 +643,16 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
 
         public Builder sessionWindowSize(int val) {
             config.getDefaultOptions().setSessionWindowSize(val);
+            return this;
+        }
+
+        /**
+         * 会话历史策略（缺省 finalOnly；见 {@link HistoryPolicies}）
+         *
+         * @since 4.2.0
+         */
+        public Builder historyPolicy(HistoryPolicy val) {
+            config.getDefaultOptions().setHistoryPolicy(val);
             return this;
         }
 

@@ -16,6 +16,7 @@
 package org.noear.solon.ai.agent.react;
 
 import org.noear.solon.ai.agent.AgentSystemPrompt;
+import org.noear.solon.ai.agent.history.HistoryPolicy;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ModelOptionsAmend;
 import org.noear.solon.core.util.Assert;
@@ -110,6 +111,16 @@ public class ReActOptionsAmend extends ModelOptionsAmend<ReActOptionsAmend, ReAc
      */
     public ReActOptionsAmend sessionWindowSize(int sessionWindowSize) {
         options.setSessionWindowSize(sessionWindowSize);
+        return this;
+    }
+
+    /**
+     * 设置本轮的会话历史策略（null 表示 finalOnly；只对新任务生效，续流不加载历史）
+     *
+     * @since 4.2.0
+     */
+    public ReActOptionsAmend historyPolicy(HistoryPolicy historyPolicy) {
+        options.setHistoryPolicy(historyPolicy);
         return this;
     }
 

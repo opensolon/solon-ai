@@ -15,10 +15,13 @@
  */
 package org.noear.solon.ai.agent;
 
+import org.noear.solon.ai.agent.history.HistoryLevel;
+import org.noear.solon.ai.agent.history.RunJournal;
 import org.noear.solon.ai.chat.ChatSession;
 import org.noear.solon.flow.FlowContext;
 import org.noear.solon.flow.FlowContextInternal;
 import org.noear.solon.lang.NonSerializable;
+import org.noear.solon.lang.Nullable;
 import org.noear.solon.lang.Preview;
 
 /**
@@ -46,6 +49,17 @@ public interface AgentSession extends ChatSession, NonSerializable {
      */
     default FlowContext getSnapshot() {
         return getContext();
+    }
+
+    /**
+     * 获取旁路日志（保存每轮完整的工具调用与结果，供完整 / 分层历史回放）
+     *
+     * <p>返回 null 表示不支持：需要完整记录时自动降为只记工具记录（见 {@link HistoryLevel}）。</p>
+     *
+     * @since 4.2.0
+     */
+    default @Nullable RunJournal getRunJournal() {
+        return null;
     }
 
     //----------------

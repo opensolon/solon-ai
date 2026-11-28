@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.AgentSession;
@@ -144,6 +145,8 @@ class HarnessEngineAccessorTest {
 
         e.setSessionWindowSize(8);
         assertEquals(8, e.getSessionWindowSize());
+        e.setHistoryPolicy(HistoryPolicies.full());
+        assertEquals(HistoryPolicies.full(), e.getHistoryPolicy());
         e.setCompressionThreshold(40, 0.5d);
         assertEquals(40, e.getCompressionMaxMessages());
         assertEquals(0.5d, e.getCompressionMaxContextRatio(), 1e-9);
@@ -612,6 +615,7 @@ class HarnessEngineAccessorTest {
             "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount", "setMemorySummaryLength",
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict",
             "setHitlEnabled", "setSubagentEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
+            "setHistoryPolicy",
             "setCompressionThreshold", "setCompressionDefaultContextLength", "setSystemPrompt",
             "setCacheControl", "setHttpProxy", "setHttpCustomize", "addHttpCustomize",
             "setDefaultModel", "addModel", "removeModel",

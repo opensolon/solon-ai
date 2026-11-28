@@ -277,6 +277,8 @@ public class ActionTask {
             //确保“成套”出现，避免错位
             trace.getWorkingMemory().addMessage(lastReason);
             trace.getWorkingMemory().addMessage(toolResults);
+            //会话历史：按本轮记录档位记工具记录 / 旁路日志（与工作记忆同一成套边界）
+            trace.recordHistoryBatch(lastReason, toolResults);
         }
 
         // 本轮全部 returnDirect 且成功时直接结束（对齐 Chat 层）
@@ -388,6 +390,7 @@ public class ActionTask {
             //确保“成套”出现，避免错位
             trace.getWorkingMemory().addMessage(lastReason);
             trace.getWorkingMemory().addMessage(toolResults);
+            trace.recordHistoryBatch(lastReason, toolResults);
         }
 
         applyReturnDirectIfEligible(trace, toolExchangerMap.values());

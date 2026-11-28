@@ -105,6 +105,11 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
         //请求显式指定的语言在下方 optionsAdjustor 中最后生效
         options.setLocale(agent.runLocaleOf(trace, prompt));
 
+        //历史策略属于一轮：新任务回到智能体的缺省策略，不沿用上一轮按请求覆盖的值（请求显式指定的在下方生效）
+        if (Prompt.isEmpty(prompt) == false) {
+            options.setHistoryPolicy(agent.getConfig().getDefaultOptions().getHistoryPolicy());
+        }
+
         if (optionsAdjustor != null) {
             optionsAdjustor.accept(new ReActOptionsAmend(options));
         }

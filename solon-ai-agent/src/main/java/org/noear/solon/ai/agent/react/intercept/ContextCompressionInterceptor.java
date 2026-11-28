@@ -249,12 +249,15 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     }
 
     /**
-     * 计算最终 Token 阈值为上下文压缩提供依据。
+     * 压缩的 Token 阈值，为上下文压缩提供依据。
      *
      * <p>优先使用模型配置的 {@code contextLength} 与 {@link #maxContextLengthRatio}
-     * 的乘积；当模型未提供 contextLength 时，回退到 {@link #defaultContextLength}。</p>
+     * 的乘积；当模型未提供 contextLength 时，回退到 {@link #defaultContextLength}。
+     * 会话历史策略按它计算历史预算，与压缩同口径。</p>
+     *
+     * @since 4.2.0
      */
-    private int finalTokenThreshold(ChatModel model) {
+    public int getTokenThreshold(ChatModel model) {
         long contextLength = finalContextLength(model);
 
         double threshold = Math.floor(contextLength * maxContextLengthRatio);
@@ -331,7 +334,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         List<ChatMessage> originalMessages = trace.getWorkingMemory().getMessages();
 
         // ⭐ 最终 Token 阈值，同时用于单消息守卫、触发判断和压缩目标预算。
-        int compressionTokenThreshold = finalTokenThreshold(chatModel);
+        int compressionTokenThreshold = getTokenThreshold(chatModel);
         List<ChatMessage> messages = enforcePerMessageCap(trace, originalMessages, compressionTokenThreshold);
         boolean microCompacted = messages != originalMessages;
 

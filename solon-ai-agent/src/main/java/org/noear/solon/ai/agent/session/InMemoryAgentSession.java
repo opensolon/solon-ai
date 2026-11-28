@@ -18,6 +18,7 @@ package org.noear.solon.ai.agent.session;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.Agent;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.history.RunJournal;
 import org.noear.solon.ai.chat.ChatRole;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.session.InMemoryChatSession;
@@ -35,6 +36,7 @@ import java.util.*;
 @Preview("3.8.1")
 public class InMemoryAgentSession extends InMemoryChatSession implements AgentSession {
     private volatile FlowContext snapshot;
+    private final InMemoryRunJournal runJournal = new InMemoryRunJournal();
 
     public static InMemoryAgentSession of() {
         return new InMemoryAgentSession("tmp");
@@ -89,6 +91,20 @@ public class InMemoryAgentSession extends InMemoryChatSession implements AgentSe
 
     @Override
     public void updateSnapshot() {
+    }
+
+    /**
+     * @since 4.2.0
+     */
+    @Override
+    public RunJournal getRunJournal() {
+        return runJournal;
+    }
+
+    @Override
+    public void clear() {
+        super.clear();
+        runJournal.clear();
     }
 
     @Override

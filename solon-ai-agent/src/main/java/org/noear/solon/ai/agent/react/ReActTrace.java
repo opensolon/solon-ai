@@ -21,6 +21,7 @@ import org.noear.solon.ai.agent.AgentEvent;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.AgentTrace;
+import org.noear.solon.ai.agent.history.HistoryRecorder;
 import org.noear.solon.ai.agent.team.TeamProtocol;
 import org.noear.solon.ai.agent.trace.Metrics;
 import org.noear.solon.ai.chat.content.ContentBlock;
@@ -160,6 +161,9 @@ public class ReActTrace implements AgentTrace {
 
     private final Map<String, Object> extras = new ConcurrentHashMap<>();
 
+    /** 本轮的会话历史记录器（一轮开始时创建，续流沿用） */
+    private HistoryRecorder historyRecorder;
+
     public Map<String, Object> getExtras() {
         return extras;
     }
@@ -252,6 +256,7 @@ public class ReActTrace implements AgentTrace {
         planIndex = 0;
         workingMemory.clear();
         extras.clear();
+        historyRecorder = null;
 
         // 4. 指标重置（确保单次 Prompt 的 Token 消耗和时长统计准确）
         metrics.reset();
@@ -503,6 +508,32 @@ public class ReActTrace implements AgentTrace {
             }
         }
         return sb.toString();
+    }
+
+    // --- 会话历史记录 ---
+
+    /**
+     * 本轮的会话历史记录器（未设置时只记结论）
+     */
+    HistoryRecorder getHistoryRecorder() {
+        if (historyRecorder == null) {
+            historyRecorder = new HistoryRecorder();
+        }
+        return historyRecorder;
+    }
+
+    void setHistoryRecorder(HistoryRecorder historyRecorder) {
+        this.historyRecorder = historyRecorder;
+    }
+
+    /**
+     * 记录一个已完成的工具调用批次（由动作节点在批次成套写入工作记忆后调用；记录失败只告警，不影响推理）
+     *
+     * @since 4.2.0
+     */
+    public void recordHistoryBatch(AssistantMessage reason, List<ChatMessage> results) {
+        String style = config == null ? null : config.getStyle().name();
+        getHistoryRecorder().onBatch(session, getRunId(), style, reason, results);
     }
 
     /**

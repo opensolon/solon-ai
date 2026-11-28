@@ -18,6 +18,7 @@ package org.noear.solon.ai.agent.session;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.Agent;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.history.RunJournal;
 import org.noear.solon.ai.chat.ChatRole;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.flow.FlowContext;
@@ -51,6 +52,7 @@ public class FileAgentSession implements AgentSession {
     private final File messagesFile;
     private final File snapshotFile;
     private final InMemoryAgentSession cache;
+    private final FileRunJournal runJournal;
     private final ReentrantLock locker = new ReentrantLock();
 
     public FileAgentSession(String sessionId, String dir) {
@@ -65,6 +67,7 @@ public class FileAgentSession implements AgentSession {
         this.sessionId = sessionId;
         this.messagesFile = new File(baseDir, sessionId + ".messages.ndjson");
         this.snapshotFile = new File(baseDir, sessionId + ".snapshot.json");
+        this.runJournal = new FileRunJournal(journalDirOf(baseDir, sessionId));
 
         // 清理上次崩溃遗留的临时文件（原子写残留）
         cleanupStaleTmp(baseDir);
@@ -299,9 +302,37 @@ public class FileAgentSession implements AgentSession {
         return cache.getContext();
     }
 
+    /**
+     * 旁路日志（{@code <dir>/<sessionId>.journal/}）
+     *
+     * @since 4.2.0
+     */
+    @Override
+    public RunJournal getRunJournal() {
+        return runJournal;
+    }
+
+    /**
+     * 复制会话的旁路日志（宿主分叉会话时在复制主消息流之后调用；源会话没有日志时什么都不做）
+     *
+     * @param srcDir 源会话目录（与构造参数 {@code dir} 同口径）
+     * @param srcId  源会话 id
+     * @param dstDir 目标会话目录
+     * @param dstId  目标会话 id
+     * @since 4.2.0
+     */
+    public static void copyRunJournal(String srcDir, String srcId, String dstDir, String dstId) throws IOException {
+        FileRunJournal.copy(journalDirOf(new File(srcDir), srcId), journalDirOf(new File(dstDir), dstId));
+    }
+
+    private static File journalDirOf(File dir, String sessionId) {
+        return new File(dir, sessionId + ".journal");
+    }
+
     public void clear() {
         cache.clear();
         if (messagesFile.exists()) messagesFile.delete();
         if (snapshotFile.exists()) snapshotFile.delete();
+        runJournal.clear();
     }
 }

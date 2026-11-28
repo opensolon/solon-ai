@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.harness.agent.TaskTalent;
@@ -122,6 +123,12 @@ class HarnessOptionsAccessorTest {
         o.setSessionWindowSize(30);
         o.setSessionWindowSize(null);
         assertEquals(30, o.getSessionWindowSize());
+
+        assertTrue(HistoryPolicies.isFinalOnly(o.getHistoryPolicy()), "缺省 finalOnly");
+        o.setHistoryPolicy(HistoryPolicies.tiered());
+        assertEquals(HistoryPolicies.tiered(), o.getHistoryPolicy());
+        o.setHistoryPolicy(null);
+        assertTrue(HistoryPolicies.isFinalOnly(o.getHistoryPolicy()), "null 回到 finalOnly");
 
         o.setCompressionMaxMessages(50);
         o.setCompressionMaxMessages(null);
@@ -454,6 +461,7 @@ class HarnessOptionsAccessorTest {
         List<String> covered = Arrays.asList(
                 "setSystemPrompt", "setUserAgent", "setHttpProxy", "setHttpCustomize",
                 "setMaxTurns", "setAdmissionTimeoutMs", "setAutoRethink", "setSessionWindowSize",
+                "setHistoryPolicy",
                 "setCompressionMaxMessages", "setCompressionMaxContextRatio",
                 "setCompressionDefaultContextLength",
                 "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount",

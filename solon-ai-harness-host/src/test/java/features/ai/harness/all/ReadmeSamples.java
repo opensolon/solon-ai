@@ -5,6 +5,7 @@ import org.noear.solon.ai.harness.input.BusyPolicy;
 import org.noear.solon.ai.harness.input.HarnessInput;
 
 import org.noear.solon.ai.agent.AgentEvent;
+import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.noear.solon.ai.agent.react.intercept.HITLAction;
 import org.noear.solon.ai.agent.react.task.ReasonDeltaEvent;
 import org.noear.solon.ai.agent.react.task.ToolCallEndEvent;
@@ -500,6 +501,18 @@ final class ReadmeSamples {
             }
             ctx.status(r.httpStatus());
             return Result.failure(r.httpStatus(), r.getReasonOrCode());
+        }
+    }
+
+    // ==================== §4.9 历史模式 ====================
+
+    /** 单轮覆盖：后台轮次只带结论，避免循环任务不断放大上下文 */
+    static final class HistoryAwareRun implements RunSink {
+        @Override
+        public void prepare(RunPrep prep) {
+            if (prep.run().isProgram() && prep.prompt() != null) {
+                prep.request().options(o -> o.historyPolicy(HistoryPolicies.finalOnly()));
+            }
         }
     }
 

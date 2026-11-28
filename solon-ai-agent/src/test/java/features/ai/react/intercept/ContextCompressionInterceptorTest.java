@@ -1941,11 +1941,8 @@ public class ContextCompressionInterceptorTest {
         return field.getLong(target);
     }
 
-    private int invokeFinalTokenThreshold(ContextCompressionInterceptor target, ChatModel model) throws Exception {
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
-                "finalTokenThreshold", ChatModel.class);
-        method.setAccessible(true);
-        return (int) method.invoke(target, model);
+    private int invokeFinalTokenThreshold(ContextCompressionInterceptor target, ChatModel model) {
+        return target.getTokenThreshold(model);
     }
 
     private String repeat(String value, int count) {
