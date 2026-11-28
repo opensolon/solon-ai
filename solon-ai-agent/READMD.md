@@ -308,14 +308,16 @@ public class AgentSessoinConfig {
 
 缺省情况下，新一轮只带往轮的「用户消息 + 最终答复」，上一轮调过哪些工具、看到了什么结果都不带，所以「接着改刚才那个文件」这类追问容易丢上下文。历史策略决定新一轮开始时把会话里的哪些历史、以什么形态交给模型。
 
+本章是概要；四种模式的逐项说明、选型、记录与回放的完整流程、宿主接入与常见问题见 [docs/HistoryMode.md](docs/HistoryMode.md)。
+
 ### 6.1 四种内置策略
 
 | 策略 | 往轮回放什么 | 需要记录到 | 适用 |
 |---|---|---|---|
 | `HistoryPolicies.simple()`（缺省） | 用户消息 + 最终答复，按 `sessionWindowSize` 条数截取（与 `session.getLatestMessages(n)` 同口径：起点退到用户消息） | `FINAL` | 问答类；与旧版本逐字节一致 |
 | `HistoryPolicies.digest()` | 最终答复后附一段工具记录（每个工具一行：参数与结果摘要） | `DIGEST` | 想要连续性、又不想多花 token |
-| `HistoryPolicies.full()` | 完整的工具调用与结果 | `FULL` | 追问依赖细节，token 充足 |
 | `HistoryPolicies.tiered()` | 最近 3 轮完整、之后 10 轮附工具记录、更早只留结论 | `FULL` | 编码等长会话（推荐） |
+| `HistoryPolicies.full()` | 完整的工具调用与结果 | `FULL` | 追问依赖细节，token 充足 |
 
 ```java
 ReActAgent agent = ReActAgent.of(chatModel)
@@ -330,12 +332,12 @@ agent.prompt("接着改刚才那个文件")
     .call();
 ```
 
-`digest()`、`full()`、`tiered()` 都返回 `TieredHistoryPolicy`（不可变，每个设置方法返回新实例），参数如下：
+`digest()`、`tiered()`、`full()` 都返回 `TieredHistoryPolicy`（不可变，每个设置方法返回新实例），参数如下：
 
-| 参数 | `digest` / `full` / `tiered` 缺省 | 说明 |
+| 参数 | `digest` / `tiered` / `full` 缺省 | 说明 |
 |---|---|---|
-| `fullRuns(int)` | `0` / 全部 / `3` | 最近几轮完整回放（`TieredHistoryPolicy.UNLIMITED` 表示全部） |
-| `digestRuns(int)` | 全部 / `0` / `10` | 完整回放之后，再往前几轮按「结论 + 工具记录」回放 |
+| `fullRuns(int)` | `0` / `3` / 全部 | 最近几轮完整回放（`TieredHistoryPolicy.UNLIMITED` 表示全部） |
+| `digestRuns(int)` | 全部 / `10` / `0` | 完整回放之后，再往前几轮按「结论 + 工具记录」回放 |
 | `maxRuns(int)` | `50` | 最多回放的轮数 |
 | `maxTokensPercent(int)` | `30` | 历史最多占压缩阈值的百分比，`[1, 100]` |
 | `oldToolResultMaxChars(int)` | `2000` | 超预算时，较早轮次先把单个工具结果截到这个长度；`0` 跳过这一级 |
@@ -383,7 +385,7 @@ agent.prompt("接着改刚才那个文件")
 宿主要把「用户选了哪种策略」存进配置或会话时，用 `HistoryMode` 存名字：
 
 ```java
-String code = HistoryMode.TIERED.code();                       // "tiered"（simple | digest | full | tiered）
+String code = HistoryMode.TIERED.code();                       // "tiered"（从简到繁：simple | digest | tiered | full）
 HistoryMode mode = HistoryMode.of("Tiered");                    // 不区分大小写；空或无法识别时为缺省的 SIMPLE（不返回 null）
 HistoryPolicy policy = HistoryPolicies.of(mode);                // 模式的缺省策略
 HistoryMode back = HistoryPolicies.modeOf(policy);              // 内置策略所属的模式（自定义策略返回 null）

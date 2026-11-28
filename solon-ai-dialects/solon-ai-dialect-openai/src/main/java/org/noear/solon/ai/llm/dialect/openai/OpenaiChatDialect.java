@@ -61,7 +61,7 @@ public class OpenaiChatDialect extends AbstractChatDialect {
     private static final String[] MISTRAL_FAMILIES = {"mistral", "devstral", "codestral", "pixtral", "mixtral"};
 
     /**
-     * Mistral 系列不允许 tool 消息后直接跟 user 消息（与 opencode 同口径，按模型名识别）。
+     * Mistral 系列不允许 tool 消息后直接跟 user 消息（按模型名识别）。
      *
      * @since 4.2.0
      */

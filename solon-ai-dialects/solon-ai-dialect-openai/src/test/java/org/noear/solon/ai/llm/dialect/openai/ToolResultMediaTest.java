@@ -240,7 +240,7 @@ public class ToolResultMediaTest {
 
     @Test
     void mistralGetsAssistantBridgeBeforeMovedMedia() {
-        // Mistral 不允许 tool 后直接跟 user：先插 assistant "Done."（opencode 同口径）
+        // Mistral 不允许 tool 后直接跟 user：先插 assistant "Done."
         ChatConfig config = chatConfig();
         config.setModel("mistral-large-latest");
         ONode msgs = buildChat(config, history()).get("messages");

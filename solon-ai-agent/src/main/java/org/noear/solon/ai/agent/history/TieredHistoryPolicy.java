@@ -70,11 +70,11 @@ public final class TieredHistoryPolicy implements HistoryPolicy {
             case DIGEST:
                 return new TieredHistoryPolicy(0, UNLIMITED, DEFAULT_MAX_RUNS,
                         DEFAULT_MAX_TOKENS_PERCENT, DEFAULT_OLD_TOOL_RESULT_MAX_CHARS, DEFAULT_ALIGN_STEP);
-            case FULL:
-                return new TieredHistoryPolicy(UNLIMITED, 0, DEFAULT_MAX_RUNS,
-                        DEFAULT_MAX_TOKENS_PERCENT, DEFAULT_OLD_TOOL_RESULT_MAX_CHARS, DEFAULT_ALIGN_STEP);
             case TIERED:
                 return new TieredHistoryPolicy(3, 10, DEFAULT_MAX_RUNS,
+                        DEFAULT_MAX_TOKENS_PERCENT, DEFAULT_OLD_TOOL_RESULT_MAX_CHARS, DEFAULT_ALIGN_STEP);
+            case FULL:
+                return new TieredHistoryPolicy(UNLIMITED, 0, DEFAULT_MAX_RUNS,
                         DEFAULT_MAX_TOKENS_PERCENT, DEFAULT_OLD_TOOL_RESULT_MAX_CHARS, DEFAULT_ALIGN_STEP);
             default:
                 throw new IllegalArgumentException("Not a tiered mode: " + mode);

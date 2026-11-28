@@ -52,7 +52,7 @@ public class AgentDefaultTest {
         assert explore.getMetadata().getTools().contains("list");
 
         assert general_purpose.getMetadata().getTools().contains("*");
-        //general 没有正文：走 ReAct 默认提示词（与 opencode 的 general 一致），不被整段替换掉核心规则
+        //general 没有正文：走 ReAct 默认提示词，不被整段替换掉核心规则
         Assertions.assertTrue(Assert.isEmpty(general_purpose.getSystemPrompt()));
         //"*" 只展开公有工具，mcp / memory 需显式声明
         assert general_purpose.getMetadata().getTools().contains("mcp");

@@ -1430,7 +1430,7 @@ public class TerminalTalent extends AbsTalent {
 
     // --- 3. 读取内容 ---
     /**
-     * 读取文件：按文件头分流（同 opencode），图片走 {@link #readImage}（说明文本加图片块），其余走 {@link #readText}。
+     * 读取文件：按文件头分流，图片走 {@link #readImage}（说明文本加图片块），其余走 {@link #readText}。
      *
      * <p>文件不存在、是二进制、起始行越界、图片超过上限或无法处理，以及虚拟来源的目录、超过上限返回
      * {@link ToolResult#error(String)}（本地目录读取直接抛 IO 异常，框架同样按失败处理）；空文件算成功。</p>

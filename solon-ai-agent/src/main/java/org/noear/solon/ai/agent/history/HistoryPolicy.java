@@ -27,8 +27,8 @@ import java.util.List;
  * <ul>
  *     <li>{@code simple}：只带往轮的用户消息与最终答复（缺省，与旧版本逐字节一致）</li>
  *     <li>{@code digest}：最终答复后附工具记录</li>
- *     <li>{@code full}：回放往轮完整的工具调用与结果（opencode 方式）</li>
  *     <li>{@code tiered}：最近几轮完整、较早的摘要、更早的只留结论</li>
+ *     <li>{@code full}：回放往轮完整的工具调用与结果</li>
  * </ul>
  *
  * <p>策略实例必须不可变、线程安全，可在多个会话间共享。自定义策略通常包一层内置策略：

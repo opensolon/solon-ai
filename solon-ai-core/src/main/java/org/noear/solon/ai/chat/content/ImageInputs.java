@@ -58,7 +58,7 @@ public final class ImageInputs {
     /** 发送给模型的单张图片上限（原始字节，base64 后约 5MB） */
     public static final int MAX_SEND_BYTES = 3_750_000;
     /**
-     * 超过这个大小的不透明 PNG 试转 JPEG，更小才换（原始字节，base64 后约 384KiB，同 opencode）：
+     * 超过这个大小的不透明 PNG 试转 JPEG，更小才换（原始字节，base64 后约 384KiB）：
      * 截图类 PNG 动辄几 MB，几张就占满请求的媒体总量
      */
     public static final int PNG_PASSTHROUGH_MAX_BYTES = 288 * 1024;
@@ -162,7 +162,7 @@ public final class ImageInputs {
     }
 
     /**
-     * 规范化工具结果里的 base64 图片（同 opencode 的 normalizeImages）：与 read 同一套缩放、转码规则。
+     * 规范化工具结果里的 base64 图片：与 read 同一套缩放、转码规则。
      * 解不了或缩不到上限以内的，换成一行说明文本，免得这张图留在历史里让之后每一轮请求都被拒；
      * 运行环境缺图像组件时原样返回。
      *
@@ -321,7 +321,7 @@ public final class ImageInputs {
     }
 
     /**
-     * 是否有明显的透明区域（同 opencode：64×64 网格采样，alpha &lt; 250 的点超过 5%）。
+     * 是否有明显的透明区域（64×64 网格采样，alpha &lt; 250 的点超过 5%）。
      * 带透明通道但全不透明的截图算不透明
      */
     private static boolean isTransparent(BufferedImage image) {

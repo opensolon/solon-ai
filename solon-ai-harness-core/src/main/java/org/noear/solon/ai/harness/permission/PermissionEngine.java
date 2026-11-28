@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  * 评估优先级：规则 priority 越大越优先；同 priority 下 DENY &gt; ALLOW &gt; ASK。</p>
  *
  * <p>glob 模式：{@code *} 匹配任意字符（含换行），{@code ?} 匹配单个字符，不区分大小写；
- * 结尾的 {@code " *"} 也匹配空（{@code git log *} 匹配 {@code git log}，与 opencode 一致）。</p>
+ * 结尾的 {@code " *"} 也匹配空（{@code git log *} 匹配 {@code git log}）。</p>
  *
  * <p>shell 命令（{@code bash} / {@code bash_start} 的 {@code command}）在配置了 glob 规则时按段判定
  * （见 {@link ShellCommandLine}）：每段各自取第一条命中的规则，任一段 DENY 即 DENY，任一段 ASK 即 ASK，

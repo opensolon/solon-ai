@@ -40,7 +40,10 @@ import org.noear.solon.lang.Preview;
  */
 @Preview("4.2.0")
 public enum HistoryLevel {
+    /** 只记最终答复（simple 所需） */
     FINAL,
+    /** 最终答复 + 元数据里的工具记录（digest 所需） */
     DIGEST,
+    /** 再加旁路日志里的完整工具过程（full、tiered 所需） */
     FULL
 }
