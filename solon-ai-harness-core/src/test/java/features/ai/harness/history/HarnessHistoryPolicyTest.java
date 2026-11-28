@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.snack4.ONode;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.history.HistoryMode;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.noear.solon.ai.agent.react.ReActOptionsAmend;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
@@ -133,7 +134,7 @@ public class HarnessHistoryPolicyTest {
     public void defaultsToFinalOnly() throws Throwable {
         HarnessEngine engine = engine(builder());
         AgentSession session = engine.getSession("s1");
-        assertTrue(HistoryPolicies.isFinalOnly(engine.getHistoryPolicy()));
+        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
 
         firstRound(engine, session, HarnessInput.of(session, "看看目录"));
         replies.add(text("好的"));
@@ -168,7 +169,7 @@ public class HarnessHistoryPolicyTest {
 
         //切回缺省：只带结论
         engine.setHistoryPolicy(null);
-        assertTrue(HistoryPolicies.isFinalOnly(engine.getHistoryPolicy()));
+        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
         replies.add(text("好的"));
         run(engine, HarnessInput.of(session, "再继续"));
         assertFalse(lastRoles().contains("tool"), "切回 final 后不回放: " + lastRoles());
@@ -184,7 +185,7 @@ public class HarnessHistoryPolicyTest {
             }
         }));
         AgentSession session = engine.getSession("s4");
-        assertTrue(HistoryPolicies.isFinalOnly(engine.getHistoryPolicy()));
+        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(engine.getHistoryPolicy()));
 
         firstRound(engine, session, HarnessInput.of(session, "看看目录"));
         replies.add(text("好的"));

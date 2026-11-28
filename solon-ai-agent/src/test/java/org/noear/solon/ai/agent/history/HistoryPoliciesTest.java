@@ -84,7 +84,7 @@ public class HistoryPoliciesTest {
         assertNull(HistoryMode.of("unknown"));
         assertNull(HistoryMode.of(null));
 
-        assertTrue(HistoryPolicies.isFinalOnly(HistoryPolicies.of(HistoryMode.FINAL)));
+        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(HistoryPolicies.of(HistoryMode.FINAL)));
         for (HistoryMode p : HistoryMode.values()) {
             assertEquals(p, HistoryPolicies.modeOf(HistoryPolicies.of(p)));
         }
@@ -210,13 +210,15 @@ public class HistoryPoliciesTest {
             session.addMessage(fin);
         }
 
-        //预算 75000 × 30% = 22500：从最旧开始逐级降档，r0、r1 丢弃，r2 降为只留结论，r3 完整回放
-        //（不截断，跳过截断档：没完整回放的轮次一律不读日志）
+        //预算 75000 × 30% = 22500：从最旧开始逐级降档，r0、r1 先降到丢弃，r2 降为只留结论后就放得下，r3 完整回放；
+        //余量足够，r0、r1 再按只留结论回填（不截断，跳过截断档：没完整回放的轮次一律不读日志）
         List<ChatMessage> out = HistoryPolicies.full().alignStep(1).oldToolResultMaxChars(0)
                 .load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 75000, null));
-        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "USER", "ASSISTANT", "TOOL", "ASSISTANT"), roles(out));
-        assertEquals("q2", out.get(0).getContent());
-        assertEquals("a2", out.get(1).getContent());
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "USER", "ASSISTANT", "USER", "ASSISTANT",
+                "USER", "ASSISTANT", "TOOL", "ASSISTANT"), roles(out));
+        assertEquals("a0", out.get(1).getContent());
+        assertEquals("a1", out.get(3).getContent());
+        assertEquals("a2", out.get(5).getContent());
         assertEquals(java.util.Collections.singletonList("r3"), loads, "只读最终完整回放的那一轮");
     }
 
@@ -303,7 +305,8 @@ public class HistoryPoliciesTest {
     @Test
     public void budgetDegradesWithinAlignedBlocks() {
         //步长 4：第 0 轮只有结论（最先降到丢弃），1~7 轮带完整日志。
-        //无论预算多少，第一块（0~3）没降完之前，第二块（4~7）都不能动——否则块边界每次降档都会挪动，打断前缀缓存
+        //无论预算多少，第一块（0~3）没降完之前，第二块（4~7）都不能动——否则块边界每次降档都会挪动，打断前缀缓存。
+        //回填也按整块：第二块动了时，第一块要么整块丢弃、要么整块只留结论；且始终越旧保真越低
         InMemoryAgentSession session = bigJournalSession(8, 5000);
         List<ChatMessage> msgs = new ArrayList<>(session.getMessages());
         InMemoryAgentSession s2 = InMemoryAgentSession.of("align", 0);
@@ -330,12 +333,239 @@ public class HistoryPoliciesTest {
             for (int i = 4; i < 8; i++) {
                 secondTouched |= st[i] != 3;
             }
+            String msg = "budget=" + budget + " states=" + java.util.Arrays.toString(st);
             if (secondTouched) {
-                for (int i = 0; i < 4; i++) {
-                    assertEquals(0, st[i], "budget=" + budget + " states=" + java.util.Arrays.toString(st));
+                assertTrue(st[0] <= 1, msg);
+                for (int i = 1; i < 4; i++) {
+                    assertEquals(st[0], st[i], msg);
                 }
             }
+            for (int i = 1; i < 8; i++) {
+                assertTrue(st[i - 1] <= st[i], msg);
+            }
         }
+    }
+
+    private static String rid(int i) {
+        return String.format("r%02d", i);
+    }
+
+    /**
+     * n 轮（编号定宽，各轮同样大小），每轮带工具记录与一条小日志；日志估算记为 journalTokens
+     * （预算按估算分配，实际日志很小，只测降档与回填）
+     */
+    private static InMemoryAgentSession runsSession(int n, int journalTokens) {
+        InMemoryAgentSession session = InMemoryAgentSession.of("runs", 0);
+        for (int i = 0; i < n; i++) {
+            String rid = rid(i);
+            ChatMessage u = ChatMessage.ofUser("q" + rid);
+            u.addMetadata(AgentTrace.META_RUN_ID, rid);
+            AssistantMessage call = new AssistantMessage("", "", java.util.Collections.singletonList(
+                    new org.noear.solon.ai.chat.tool.ToolCall("0", "c" + i, "tool_x", "{}", null)), null);
+            session.getRunJournal().append(rid, HistoryRecorder.journalBatch(rid, "NATIVE_TOOL", call,
+                    java.util.Collections.singletonList(ChatMessage.ofTool("ok", "tool_x", "c" + i))));
+            AssistantMessage fin = ChatMessage.ofAssistant("a" + rid);
+            fin.addMetadata(AgentTrace.META_RUN_ID, rid);
+            fin.addMetadata(HistoryRecorder.META_DIGEST, "- tool_x() -> ok");
+            fin.addMetadata(HistoryRecorder.META_JOURNAL, journalTokens);
+            session.addMessage(u);
+            session.addMessage(fin);
+        }
+        return session;
+    }
+
+    /** 各轮回放形态：- 丢弃、F 只留结论、D 结论 + 工具记录、T 截断、U 完整 */
+    private static String shapes(List<ChatMessage> out, int n) {
+        char[] s = new char[n];
+        java.util.Arrays.fill(s, '-');
+        for (ChatMessage m : out) {
+            int i = Integer.parseInt(String.valueOf(m.getMetadata().get(AgentTrace.META_RUN_ID)).substring(1));
+            if (m instanceof org.noear.solon.ai.chat.message.ToolMessage) {
+                s[i] = m.getContent().contains("[truncated in history") ? 'T' : 'U';
+            } else if (m instanceof AssistantMessage && m.getContent().contains("<tool-log")) {
+                s[i] = 'D';
+            } else if (s[i] == '-') {
+                s[i] = 'F';
+            }
+        }
+        return new String(s);
+    }
+
+    /** 各轮按某档（由策略决定，预算充足）投影后的估算 token，与加载器逐轮计费同口径 */
+    private static long[] costsOf(TieredHistoryPolicy policy, InMemoryAgentSession session, int n) {
+        List<List<ChatMessage>> byRun = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            byRun.add(new ArrayList<>());
+        }
+        for (ChatMessage m : policy.load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, Long.MAX_VALUE / 200, null))) {
+            byRun.get(Integer.parseInt(String.valueOf(m.getMetadata().get(AgentTrace.META_RUN_ID)).substring(1))).add(m);
+        }
+        long[] costs = new long[n];
+        for (int i = 0; i < n; i++) {
+            costs[i] = HistoryRecorder.estimateTokens(byRun.get(i));
+        }
+        return costs;
+    }
+
+    /** 按期望形态求和（F/D 按实测，U = 结论 + 日志估算） */
+    private static long budgetOf(String shapes, long[] fin, long[] digest, int journalTokens) {
+        long sum = 0;
+        for (int i = 0; i < shapes.length(); i++) {
+            char c = shapes.charAt(i);
+            if (c == 'F') {
+                sum += fin[i];
+            } else if (c == 'D') {
+                sum += digest[i];
+            } else if (c == 'U') {
+                sum += fin[i] + journalTokens;
+            }
+        }
+        return sum;
+    }
+
+    @Test
+    public void budgetRestoresConclusionsWithSlack() {
+        //完整模式 10 轮、步长 4：块 0~3 先降到丢弃，接着块 4~7 降到工具记录就放得下了；
+        //这时余量刚好容得下 0~3 的结论，应补回而不是白丢
+        int n = 10;
+        int journal = 8000;
+        InMemoryAgentSession session = runsSession(n, journal);
+        long[] fin = costsOf(HistoryPolicies.digest().digestRuns(0), session, n);
+        long[] digest = costsOf(HistoryPolicies.digest(), session, n);
+        TieredHistoryPolicy policy = HistoryPolicies.full().maxTokensPercent(100).oldToolResultMaxChars(0);
+
+        long budget = budgetOf("FFFFDDDDUU", fin, digest, journal);
+        assertEquals("FFFFDDDDUU", shapes(policy.load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, budget, null)), n));
+
+        //差 1 个 token 就放不下整块结论：整块不补（不会只补半块）
+        assertEquals("----DDDDUU", shapes(policy.load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, budget - 1, null)), n));
+    }
+
+    @Test
+    public void budgetKeepsRecentFullInTiered() {
+        //分层缺省参数、步长 4、50 轮：44~49 完整、36~43 工具记录、更早只留结论。
+        //超预算时仍是越旧越先让出：最近 2 轮保持完整，余量只用来补回最近丢弃的结论（从新到旧、按块）
+        int n = 50;
+        int journal = 8000;
+        InMemoryAgentSession session = runsSession(n, journal);
+        long[] fin = costsOf(HistoryPolicies.digest().digestRuns(0), session, n);
+        long[] digest = costsOf(HistoryPolicies.digest(), session, n);
+        TieredHistoryPolicy policy = HistoryPolicies.tiered().maxTokensPercent(100).oldToolResultMaxChars(0);
+
+        StringBuilder expect = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            expect.append(i < 28 ? '-' : i < 44 ? 'F' : i < 48 ? 'D' : 'U');
+        }
+        long budget = budgetOf(expect.toString(), fin, digest, journal);
+        assertEquals(expect.toString(), shapes(policy.load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, budget, null)), n));
+    }
+
+    @Test
+    public void backfillStopsAtMaxRuns() {
+        //maxRuns=4、步长 1：只在最近 4 轮里降档与回填，余量再大也不补 maxRuns 之外的轮次
+        int n = 8;
+        int journal = 8000;
+        InMemoryAgentSession session = runsSession(n, journal);
+        long[] fin = costsOf(HistoryPolicies.digest().digestRuns(0), session, n);
+        TieredHistoryPolicy policy = HistoryPolicies.full().maxRuns(4).alignStep(1).maxTokensPercent(100).oldToolResultMaxChars(0);
+
+        long budget = fin[7] + journal + 1000;
+        assertEquals("----FFDU", shapes(policy.load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, budget, null)), n));
+    }
+
+    @Test
+    public void zeroRunsTierIsEmptyAfterAlignment() {
+        //fullRuns=0 不能因为起点向下对齐而把最近 n%step 轮划进完整档：
+        //会话以前按完整记过日志，切到摘要后也只回放工具记录；fullRuns=digestRuns=0 全部只留结论
+        InMemoryAgentSession session = runsSession(10, 8000);
+        HistoryLoadContext ctx = new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 1_000_000, null);
+        assertEquals("DDDDDDDDDD", shapes(HistoryPolicies.digest().load(ctx), 10));
+        assertEquals("FFFFFFFFFF", shapes(HistoryPolicies.digest().digestRuns(0).load(ctx), 10));
+        assertEquals("FFFFFFFFDD", shapes(HistoryPolicies.tiered().fullRuns(0).digestRuns(1).load(ctx), 10));
+    }
+
+    @Test
+    public void finalOnlyExcludesCurrentRunBeforeWindow() {
+        //加载时本轮用户消息已写入会话：先排除本轮再取窗口，带满 N 条（与写入前加载一致）
+        InMemoryAgentSession session = sessionOf(3);
+        ChatMessage current = ChatMessage.ofUser("now");
+        current.addMetadata(AgentTrace.META_RUN_ID, "r9");
+        session.addMessage(current);
+
+        List<String> out = new ArrayList<>();
+        for (ChatMessage m : HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, 4, "NATIVE_TOOL", null, 96000, "r9"))) {
+            out.add(m.getContent());
+        }
+        assertEquals(java.util.Arrays.asList("q1", "a1", "q2", "a2"), out);
+    }
+
+    private static ChatMessage ofRun(ChatMessage m, String runId) {
+        m.addMetadata(AgentTrace.META_RUN_ID, runId);
+        return m;
+    }
+
+    /** 角色:内容（历史里的助手消息只留文本，按这个口径比较） */
+    private static List<String> shape(List<ChatMessage> list) {
+        List<String> out = new ArrayList<>();
+        for (ChatMessage m : list) {
+            out.add(m.getRole().name() + ":" + m.getContent());
+        }
+        return out;
+    }
+
+    private static void addCurrentRun(InMemoryAgentSession session) {
+        session.addMessage(ofRun(ChatMessage.ofUser("now"), "r9"));
+        session.addMessage(ofRun(ChatMessage.ofUser("and this"), "r9"));
+    }
+
+    @Test
+    public void finalMatchesLatestMessagesSafeTruncation() {
+        //与会话的安全截断同口径：窗口落在答复、工具链上都退到用户消息；本轮写入会话前后加载结果一致
+        InMemoryAgentSession session = InMemoryAgentSession.of("f", 0);
+        session.addMessage(ofRun(ChatMessage.ofUser("q0"), "r0"));
+        session.addMessage(ofRun(ChatMessage.ofAssistant("a0"), "r0"));
+        session.addMessage(ofRun(ChatMessage.ofUser("q1"), "r1"));
+        //其它智能体写入的工具链
+        session.addMessage(new AssistantMessage("", "", java.util.Collections.singletonList(
+                new org.noear.solon.ai.chat.tool.ToolCall("0", "c1", "tool_x", "{}", null)), null));
+        session.addMessage(ChatMessage.ofTool("ok", "tool_x", "c1"));
+        session.addMessage(ofRun(ChatMessage.ofAssistant("a1"), "r1"));
+        session.addMessage(ofRun(ChatMessage.ofUser("q2"), "r2"));
+        session.addMessage(ofRun(ChatMessage.ofAssistant("a2"), "r2"));
+
+        List<List<String>> before = new ArrayList<>();
+        for (int n = 1; n <= 9; n++) {
+            List<String> expected = shape(session.getLatestMessages(n));
+            List<String> got = shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
+            assertEquals(expected, got, "window=" + n);
+            before.add(got);
+        }
+        //窗口 1 / 3 / 5 落在答复或工具链上：都从用户消息开始
+        assertEquals("USER:q2", before.get(0).get(0));
+        assertEquals("USER:q1", before.get(2).get(0));
+        assertEquals("USER:q1", before.get(4).get(0));
+
+        addCurrentRun(session);
+        for (int n = 1; n <= 9; n++) {
+            List<String> got = shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
+            assertEquals(before.get(n - 1), got, "after write, window=" + n);
+        }
+    }
+
+    @Test
+    public void finalWithoutPriorUserMessage() {
+        //往轮没有用户消息：会话会向后找到本轮的用户消息，不能因此截成空
+        InMemoryAgentSession session = InMemoryAgentSession.of("nu", 0);
+        session.addMessage(ChatMessage.ofAssistant("x"));
+        session.addMessage(ChatMessage.ofAssistant("y"));
+        session.addMessage(ChatMessage.ofAssistant("z"));
+
+        List<String> before = shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9")));
+        assertEquals(shape(session.getLatestMessages(2)), before);
+        assertEquals(java.util.Arrays.asList("ASSISTANT:y", "ASSISTANT:z"), before);
+
+        addCurrentRun(session);
+        assertEquals(before, shape(HistoryPolicies.finalOnly().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9"))));
     }
 
     @Test

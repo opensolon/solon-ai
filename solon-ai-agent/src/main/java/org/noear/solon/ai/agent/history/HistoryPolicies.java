@@ -38,10 +38,10 @@ public final class HistoryPolicies {
     }
 
     /**
-     * 只带结论（缺省）
+     * 只带结论（缺省；{@code final} 是 Java 关键字，所以叫 finalOnly）
      */
     public static HistoryPolicy finalOnly() {
-        return FinalOnlyHistoryPolicy.INSTANCE;
+        return HistoryPolicies.finalOnly();
     }
 
     /**
@@ -70,14 +70,7 @@ public final class HistoryPolicies {
      */
     public static HistoryPolicy of(HistoryMode mode) {
         Objects.requireNonNull(mode, "mode");
-        return mode == HistoryMode.FINAL ? finalOnly() : TieredHistoryPolicy.of(mode);
-    }
-
-    /**
-     * 是否为 finalOnly（null 视为 finalOnly）
-     */
-    public static boolean isFinalOnly(@Nullable HistoryPolicy policy) {
-        return policy == null || policy instanceof FinalOnlyHistoryPolicy;
+        return mode == HistoryMode.FINAL ? HistoryPolicies.finalOnly() : TieredHistoryPolicy.of(mode);
     }
 
     /**
@@ -85,9 +78,11 @@ public final class HistoryPolicies {
      *
      * <p>{@link TieredHistoryPolicy} 按参数推导：{@code fullRuns=max} 为 FULL；{@code fullRuns=0, digestRuns=max} 为 DIGEST；
      * 其余为 TIERED。所以 {@code full().fullRuns(3)} 属于 TIERED。</p>
+     *
+     * <p>供界面展示与持久化反查；运行时只调用 {@link HistoryPolicy#load}，不按类型分支。</p>
      */
     public static @Nullable HistoryMode modeOf(@Nullable HistoryPolicy policy) {
-        if (isFinalOnly(policy)) {
+        if (policy == null || policy instanceof FinalHistoryPolicy) {
             return HistoryMode.FINAL;
         } else if (policy instanceof TieredHistoryPolicy) {
             return ((TieredHistoryPolicy) policy).getMode();

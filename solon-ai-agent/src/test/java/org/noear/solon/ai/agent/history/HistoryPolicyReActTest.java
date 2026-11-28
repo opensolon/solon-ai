@@ -162,6 +162,55 @@ public class HistoryPolicyReActTest {
         assertEquals(4, session.getMessages().size());
     }
 
+    /** 跑三轮（窗口 3 会落在答复上），返回每轮请求的 messages */
+    private List<String> threeRounds(HistoryPolicy policy, String sessionId) throws Throwable {
+        ReActAgent.Builder builder = ReActAgent.of(ChatModel.of(apiUrl).apiKey("sk-test").model("gpt-test").build())
+                .name("history_agent")
+                .sessionWindowSize(3)
+                .defaultToolAdd(new WeatherTools());
+        if (policy != null) {
+            builder.historyPolicy(policy);
+        }
+        ReActAgent agent = builder.build();
+        InMemoryAgentSession session = InMemoryAgentSession.of(sessionId);
+
+        List<String> out = new ArrayList<>();
+        firstRound(agent, session);
+        out.add(lastRequestMessages().toJson());
+        replies.add(text("明天多云"));
+        agent.prompt("那明天呢？").session(session).call();
+        out.add(lastRequestMessages().toJson());
+        replies.add(text("后天小雨"));
+        agent.prompt("后天呢？").session(session).call();
+        out.add(lastRequestMessages().toJson());
+        return out;
+    }
+
+    @Test
+    public void wrappedFinalPolicyEqualsDefault() throws Throwable {
+        //包一层 finalOnly 的自定义策略与缺省策略走同一个加载入口：发给模型的请求逐字节一致
+        HistoryPolicy wrapped = new HistoryPolicy() {
+            @Override
+            public HistoryLevel requiredLevel() {
+                return HistoryPolicies.finalOnly().requiredLevel();
+            }
+
+            @Override
+            public List<ChatMessage> load(HistoryLoadContext ctx) {
+                return HistoryPolicies.finalOnly().load(ctx);
+            }
+        };
+
+        List<String> byDefault = threeRounds(null, "w1");
+        List<String> byWrapper = threeRounds(wrapped, "w2");
+        assertEquals(byDefault, byWrapper);
+
+        //第三轮：往轮 4 条、窗口 3 落在答复上，起点退到用户消息（不以没有提问的答复开头）
+        ONode third = ONode.ofJson(byDefault.get(2));
+        assertEquals(Arrays.asList("system", "user", "assistant", "user", "assistant", "user"), roles(third));
+        assertEquals("杭州天气？", third.get(1).get("content").getString());
+    }
+
     @Test
     public void fullReplaysPreviousToolProcess() throws Throwable {
         ReActAgent agent = agent(HistoryPolicies.full());

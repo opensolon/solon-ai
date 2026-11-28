@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.agent.history.HistoryMode;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.chat.CacheControl;
@@ -124,11 +125,11 @@ class HarnessOptionsAccessorTest {
         o.setSessionWindowSize(null);
         assertEquals(30, o.getSessionWindowSize());
 
-        assertTrue(HistoryPolicies.isFinalOnly(o.getHistoryPolicy()), "缺省 finalOnly");
+        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(o.getHistoryPolicy()), "缺省 finalOnly");
         o.setHistoryPolicy(HistoryPolicies.tiered());
         assertEquals(HistoryPolicies.tiered(), o.getHistoryPolicy());
         o.setHistoryPolicy(null);
-        assertTrue(HistoryPolicies.isFinalOnly(o.getHistoryPolicy()), "null 回到 finalOnly");
+        assertEquals(HistoryMode.FINAL, HistoryPolicies.modeOf(o.getHistoryPolicy()), "null 回到 finalOnly");
 
         o.setCompressionMaxMessages(50);
         o.setCompressionMaxMessages(null);

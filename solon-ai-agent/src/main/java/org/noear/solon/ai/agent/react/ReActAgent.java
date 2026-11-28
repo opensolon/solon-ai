@@ -248,24 +248,11 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
                     ? HistoryRecorder.begin(historyPolicy, session)
                     : new HistoryRecorder());
 
-            // 1. 加载历史上下文（短期记忆）
-            if (trace.getWorkingMemory().isEmpty() && options.getSessionWindowSize() > 0) {
-                if (parentTeamTrace == null) {
-                    if (HistoryPolicies.isFinalOnly(historyPolicy)) {
-                        //缺省策略：保持原有加载方式（请求逐字节不变）
-                        Collection<ChatMessage> history = session.getLatestMessages(options.getSessionWindowSize());
-                        for (ChatMessage message : history) {
-                            ChatMessage cleanMessage = sanitizeHistoryMessage(message);
-
-                            cleanMessage.addMetadata(AgentTrace.META_FIRST, 1); //初心
-                            trace.getWorkingMemory().addMessage(cleanMessage);
-                        }
-                    } else {
-                        //其它策略要按当前工具集清洗历史，等技能激活、工具就位后再加载（仍在本轮用户消息之前）
-                        historyDeferred = true;
-                    }
-                }
-            }
+            // 1. 是否加载历史上下文（短期记忆）：策略要按当前工具集清洗历史，
+            //    等技能激活、工具就位后再加载（仍放在本轮用户消息之前）
+            historyDeferred = parentTeamTrace == null
+                    && trace.getWorkingMemory().isEmpty()
+                    && options.getSessionWindowSize() > 0;
 
             //新的问题
             for (ChatMessage message : prompt.getMessages()) {
@@ -396,20 +383,11 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         return assistantMessage;
     }
 
-    private ChatMessage sanitizeHistoryMessage(ChatMessage message) {
-        if (message instanceof AssistantMessage) {
-            AssistantMessage message1 = (AssistantMessage) message;
-
-            return new AssistantMessage(message1.getText(), "", null, message1.getBlocks());
-        } else {
-            return message;
-        }
-    }
-
     /**
      * 按历史策略加载历史，放到工作记忆最前面（本轮用户消息之前）
      *
-     * <p>策略加载失败时告警并退回 finalOnly，不影响本轮执行。</p>
+     * <p>所有策略都走这里（含缺省 finalOnly）。策略加载失败时告警并退回 finalOnly；
+     * finalOnly 自己失败则本轮不带历史，不影响本轮执行。</p>
      */
     private void loadHistory(ReActTrace trace, AgentSession session, HistoryPolicy policy) {
         ReActOptions options = trace.getOptions();
@@ -439,9 +417,22 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         try {
             history = policy.load(ctx);
         } catch (Throwable e) {
+            HistoryPolicy fallback = HistoryPolicies.finalOnly();
+            if (policy == fallback) {
+                LOG.warn("ReActAgent [{}] load history failed by policy {}, no history this run: {}",
+                        config.getName(), policy, e.toString());
+                return;
+            }
+
             LOG.warn("ReActAgent [{}] load history failed by policy {}, fallback to finalOnly: {}",
                     config.getName(), policy, e.toString());
-            history = HistoryPolicies.finalOnly().load(ctx);
+            try {
+                history = fallback.load(ctx);
+            } catch (Throwable e2) {
+                LOG.warn("ReActAgent [{}] load history failed by fallback finalOnly, no history this run: {}",
+                        config.getName(), e2.toString());
+                return;
+            }
         }
 
         if (Assert.isEmpty(history)) {

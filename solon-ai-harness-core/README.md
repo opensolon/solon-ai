@@ -1771,7 +1771,7 @@ org.noear.solon.ai.harness
 22. **子会话不会自己消失**——引擎不删 `task-*` 子会话，`removeSession` 也不通知会话提供者；要么按 `parentSessionId` 存在父会话之下一并删，要么按过期清理。判断子会话用 `TaskTalent.isTaskId(id)`，不要只比前缀。
 23. **`AGENTS.md` 缺省就会注入**——主代理与所有子代理都带，只读工作区内各层、不读 `CLAUDE.md` 与用户级规范；不想要用 `projectRulesEnabled(false)`，用户级规范由宿主并入 `systemPrompt`（§1.6）。
 24. **子代理对话没有单独的持久化开关**——跟 `sessionProvider` 走：内存提供者重启即丢（接着做报「不存在或已过期」）；自建存储要连快照一起存，工具调用过程只在快照里（§6.3）。
-25. **`sessionWindowSize` 只管 `finalOnly`**——换成 `digest` / `full` / `tiered` 后，带多少历史由轮数与 token 预算决定，调大窗口不起作用（设为 `0` 仍表示不带历史）；会话级模式写完要 `session.updateSnapshot()`，否则重启后丢失（§1.7）。
+25. **`sessionWindowSize` 只管 `finalOnly`**——换成 `digest` / `full` / `tiered` 后，带多少历史由轮数与 token 预算决定，调大窗口不起作用（设为 `0` 仍表示不带历史）；没有会话级模式，按轮覆盖走扩展 `onRequestAssemble` 或 `RunPrep.request().options(...)`（§1.7）。
 26. **插件相关的坑在各插件 README 的「注意事项」**——goal 执行器注册时机、queue 续发、steer 拦截器与「interrupt 之后不要再 steer」、job 名前缀、没有「只关命令」的开关等。
 
 ---

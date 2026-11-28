@@ -29,7 +29,7 @@ import org.noear.solon.ai.chat.tool.ToolResult;
 import java.util.*;
 
 /**
- * 分层历史的加载实现：分轮 → 定档 → 预算降档 → 投影（清洗）
+ * 分层历史的加载实现：分轮 → 定档 → 预算降档 → 回填结论 → 投影（清洗）
  *
  * <p>所有步骤都是确定性的（同样的会话总是得到同样的输出），避免无谓地打断模型的前缀缓存。</p>
  *
@@ -139,7 +139,39 @@ final class HistoryLoader {
             }
         }
 
-        //3. 投影：只有最终定为完整（或截断）档的轮次才读旁路日志
+        //3. 回填：最旧的块要先降到丢弃才轮到下一块，之后往往还要接着降更新的块，那时早先丢弃的结论可能已放得下。
+        //   有余量就从最近丢弃的块往更旧方向按块补回「只留结论」，放不下即停（不留空洞，仍是越旧保真越低）；
+        //   maxRuns 之外（keepStart 之前）的轮次不补
+        int dropEnd = keepStart;
+        for (int i = n - 1; i >= keepStart; i--) {
+            if (levels[i] == Replay.DROP) {
+                dropEnd = i + 1;
+                break;
+            }
+        }
+        for (int end = dropEnd; end > keepStart; ) {
+            int from = Math.max(keepStart, (end - 1) - (end - 1) % step);
+            long add = 0;
+            for (int i = from; i < end; i++) {
+                if (levels[i] == Replay.DROP) {
+                    add += cost(runs.get(i), Replay.FINAL);
+                }
+            }
+
+            if (total + add > budget) {
+                break;
+            }
+
+            for (int i = from; i < end; i++) {
+                if (levels[i] == Replay.DROP) {
+                    levels[i] = Replay.FINAL;
+                }
+            }
+            total += add;
+            end = from;
+        }
+
+        //4. 投影：只有最终定为完整（或截断）档的轮次才读旁路日志
         List<ChatMessage> out = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             if (levels[i] != Replay.DROP) {
@@ -188,9 +220,12 @@ final class HistoryLoader {
     }
 
     /**
-     * 对齐后的起点：最近 k 轮的起始下标按 step 向下取整（边界每 step 轮才移动一次）
+     * 对齐后的起点：最近 k 轮的起始下标按 step 向下取整（边界每 step 轮才移动一次）；k 为 0 时一轮都不划入
      */
     static int start(int n, int k, int step) {
+        if (k <= 0) {
+            return n;
+        }
         if (k >= n) {
             return 0;
         }
