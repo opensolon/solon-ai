@@ -77,8 +77,8 @@ public final class HistoryRecorder implements Serializable {
     private String level;
     /** 本轮的工具记录（DIGEST 及以上） */
     private final List<String> digest = new CopyOnWriteArrayList<>();
-    /** 本轮已写入旁路日志的估算 token（FULL） */
-    private long journalTokens;
+    /** 本轮已写入旁路日志的估算 token（FULL；只由执行线程累加，中断时可能由别的线程读取） */
+    private volatile long journalTokens;
 
     /**
      * 只记结论（团队成员、反序列化用）
@@ -162,6 +162,30 @@ public final class HistoryRecorder implements Serializable {
             return;
         }
 
+        mark(finalMessage);
+    }
+
+    /**
+     * 给中断时补写的收尾答复（如宿主写入的取消消息）打历史标记：工具记录、旁路日志提交标记。
+     *
+     * <p>被中断的一轮不会走到 {@link #seal}，收尾答复由宿主补写；不打标记的话，加载时只会回放这句收尾，
+     * 本轮已完成的工具过程（如委派出去的任务 id）就丢了。与 {@link #seal} 的区别：不看会话的挂起状态
+     * （收尾答复不是挂起占位，标成挂起会让加载时跳过它）。</p>
+     *
+     * <p>可在执行线程之外调用，只读记录器的当前状态；之后执行线程再完成的批次照样写进旁路日志，
+     * 加载时按 runId 整轮读取，一并回放。标记失败只告警，不影响收尾答复的写入。</p>
+     *
+     * @since 4.2.0
+     */
+    public void sealInterrupted(AssistantMessage message) {
+        try {
+            mark(message);
+        } catch (Throwable e) {
+            LOG.warn("Seal interrupted history failed: {}", e.toString());
+        }
+    }
+
+    private void mark(AssistantMessage finalMessage) {
         HistoryLevel level = getLevel();
         if (level == HistoryLevel.FINAL) {
             return;
@@ -172,8 +196,9 @@ public final class HistoryRecorder implements Serializable {
             finalMessage.addMetadata(META_DIGEST, text);
         }
 
-        if (level == HistoryLevel.FULL && journalTokens > 0) {
-            finalMessage.addMetadata(META_JOURNAL, journalTokens);
+        long tokens = journalTokens;
+        if (level == HistoryLevel.FULL && tokens > 0) {
+            finalMessage.addMetadata(META_JOURNAL, tokens);
         }
     }
 

@@ -8,13 +8,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.snack4.ONode;
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.history.HistoryMode;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
+import org.noear.solon.ai.agent.react.ReActInterceptor;
 import org.noear.solon.ai.agent.react.ReActOptionsAmend;
+import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.ChatConfig;
+import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
+import org.noear.solon.ai.harness.InterruptMode;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOutcome;
@@ -28,6 +33,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -173,6 +181,72 @@ public class HarnessHistoryPolicyTest {
         replies.add(text("好的"));
         run(engine, HarnessInput.of(session, "再继续"));
         assertFalse(lastRoles().contains("tool"), "切回 final 后不回放: " + lastRoles());
+    }
+
+    @Test
+    public void interruptedRunStillReplaysCompletedTools() throws Throwable {
+        //第一轮：ls 做完后，第二次推理卡住，用户中断；最终答复是引擎补写的取消消息
+        CountDownLatch blocked = new CountDownLatch(1);
+        AtomicInteger reasons = new AtomicInteger();
+        ReActInterceptor blocker = new ReActInterceptor() {
+            @Override
+            public void onReasonStart(ReActTrace trace, StringBuilder systemPromptBuf) {
+                if (reasons.incrementAndGet() == 2) {
+                    blocked.countDown();
+                    try {
+                        new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException("interrupted", e);
+                    }
+                }
+            }
+        };
+
+        HarnessEngine engine = engine(builder().historyPolicy(HistoryPolicies.tiered()).extensionAdd(new HarnessExtension() {
+            @Override
+            public void onRequestAssemble(HarnessEngine e, String agentName, boolean isDelegated, ReActOptionsAmend o) {
+                o.interceptorAdd(blocker);
+            }
+        }));
+        AgentSession session = engine.getSession("s5");
+
+        Files.write(workspace.resolve("a.txt"), "hello".getBytes(StandardCharsets.UTF_8));
+        replies.add(toolCall("call_1", "ls", "{\"path\":\".\"}"));
+        InputOutcome outcome = engine.handle(HarnessInput.of(session, "看看目录"));
+        assertEquals(InputOutcome.Kind.TASK, outcome.getKind(), String.valueOf(outcome));
+
+        //同步调用同样登记运行句柄（中断即打断执行线程）；假模型只回非流式应答
+        CountDownLatch ended = new CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try {
+                outcome.getRequest().call();
+            } catch (Throwable ignored) {
+                //被中断：拦截器抛出
+            } finally {
+                ended.countDown();
+            }
+        });
+        worker.start();
+
+        assertTrue(blocked.await(10, TimeUnit.SECONDS), "第二次推理未到达: " + session.getMessages());
+        assertTrue(engine.interrupt(session, InterruptMode.INTERRUPT_ALL).getValue());
+        assertTrue(ended.await(10, TimeUnit.SECONDS), "中断后未结束");
+
+        //被中断的一轮只有提问与取消消息，取消消息带着该轮的历史标记
+        List<ChatMessage> messages = session.getMessages();
+        assertEquals(2, messages.size(), String.valueOf(messages));
+        ChatMessage cancel = messages.get(1);
+        assertEquals("用户已取消任务.", cancel.getContent());
+        assertEquals(messages.get(0).getMetadata().get(AgentTrace.META_RUN_ID), cancel.getMetadata().get(AgentTrace.META_RUN_ID));
+
+        //下一轮（如「继续」）能看到上一轮已完成的工具调用与结果
+        replies.add(text("好的"));
+        run(engine, HarnessInput.of(session, "继续"));
+        assertEquals(Arrays.asList("system", "user", "assistant", "tool", "assistant", "user"), lastRoles());
+        ONode replay = requests.get(requests.size() - 1).get("messages");
+        assertEquals("call_1", replay.get(2).get("tool_calls").get(0).get("id").getString());
+        assertEquals("call_1", replay.get(3).get("tool_call_id").getString());
+        assertTrue(replay.get(3).get("content").getString().contains("a.txt"), replay.toJson());
     }
 
     @Test

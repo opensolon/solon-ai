@@ -175,6 +175,9 @@ final class HarnessInterrupts {
 
     /**
      * 补取消消息与快照（幂等：同一 runId 已有取消消息时不再重复写入）。
+     *
+     * <p>取消消息就是被中断的一轮的最终答复：写入前按该轮记录档位补上历史标记，
+     * 否则分层 / 完整等历史模式下，这一轮已完成的工具过程（如委派出去的任务 id）不会回放给下一轮。</p>
      */
     private static void writeCancelMessage(AgentSession session) {
         ReActTrace trace = TraceUtil.getCurrentTrace(session);
@@ -194,6 +197,9 @@ final class HarnessInterrupts {
             }
         }
 
+        if (trace != null) {
+            trace.sealHistory(assistantMessage); //历史标记（元数据不会发给模型）
+        }
         session.addMessage(assistantMessage);
         session.updateSnapshot();
     }

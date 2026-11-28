@@ -643,6 +643,50 @@ public class HistoryPoliciesTest {
     }
 
     @Test
+    public void interruptedRunReplaysRecordedProcess() {
+        //被中断的一轮：工具批次已记下，最终答复是宿主补写的取消消息（不走 seal）
+        InMemoryAgentSession session = InMemoryAgentSession.of("i", 0);
+        HistoryRecorder recorder = HistoryRecorder.begin(HistoryPolicies.tiered(), session);
+        ChatMessage u = ChatMessage.ofUser("q0");
+        u.addMetadata(AgentTrace.META_RUN_ID, "r0");
+        session.addMessage(u);
+        AssistantMessage call = new AssistantMessage("", "", java.util.Collections.singletonList(
+                new org.noear.solon.ai.chat.tool.ToolCall("0", "c1", "task", "{}", null)), null);
+        recorder.onBatch(session, "r0", "NATIVE_TOOL", call,
+                java.util.Collections.singletonList(ChatMessage.ofTool("task_id=task-1", "task", "c1")));
+
+        //对照：不打标记时只回放取消消息（修复前的行为）
+        AssistantMessage bare = ChatMessage.ofAssistant("cancelled");
+        bare.addMetadata(AgentTrace.META_RUN_ID, "r0");
+        InMemoryAgentSession before = InMemoryAgentSession.of("i0", 0);
+        before.getRunJournal().append("r0", session.getRunJournal().load("r0"));
+        before.addMessage(u);
+        before.addMessage(bare);
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT"),
+                roles(HistoryPolicies.tiered().load(new HistoryLoadContext(before, 12, "NATIVE_TOOL", null, 96000, null))));
+
+        //会话处于挂起也不影响：取消消息不是挂起占位
+        session.pending(true, "waiting");
+        AssistantMessage cancel = ChatMessage.ofAssistant("cancelled");
+        cancel.addMetadata(AgentTrace.META_RUN_ID, "r0");
+        recorder.sealInterrupted(cancel);
+        session.pending(false, null);
+        session.addMessage(cancel);
+
+        assertNull(cancel.getMetadata().get(HistoryRecorder.META_KIND));
+        List<ChatMessage> out = HistoryPolicies.tiered().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, null));
+        assertEquals(java.util.Arrays.asList("USER", "ASSISTANT", "TOOL", "ASSISTANT"), roles(out));
+        assertEquals("task_id=task-1", out.get(2).getContent());
+        assertEquals("cancelled", out.get(3).getContent());
+
+        //精简档位不记过程：什么都不打
+        AssistantMessage simple = ChatMessage.ofAssistant("cancelled");
+        HistoryRecorder.begin(HistoryPolicies.simple(), session).sealInterrupted(simple);
+        assertFalse(simple.getMetadata().containsKey(HistoryRecorder.META_DIGEST));
+        assertFalse(simple.getMetadata().containsKey(HistoryRecorder.META_JOURNAL));
+    }
+
+    @Test
     public void pendingPlaceholderIsSkippedInReplay() {
         InMemoryAgentSession session = journaledSession("NATIVE_TOOL");
         //同一轮先写过挂起占位（HITL），恢复后才有最终答复：占位不回放

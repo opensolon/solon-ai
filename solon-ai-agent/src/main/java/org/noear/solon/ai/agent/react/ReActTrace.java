@@ -537,6 +537,16 @@ public class ReActTrace implements AgentTrace {
     }
 
     /**
+     * 给本轮中断时补写的收尾答复（如取消消息）打历史标记，使被中断的一轮仍能按本轮记录档位回放已完成的工具过程
+     * （由宿主在写入会话前调用；答复应带本轮 runId；可在执行线程之外调用，标记失败只告警）
+     *
+     * @since 4.2.0
+     */
+    public void sealHistory(AssistantMessage message) {
+        getHistoryRecorder().sealInterrupted(message);
+    }
+
+    /**
      * 增加工具调用计数
      */
     public void incrementToolCallCount() {
