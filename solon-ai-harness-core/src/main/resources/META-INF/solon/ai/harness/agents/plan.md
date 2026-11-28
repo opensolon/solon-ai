@@ -4,19 +4,12 @@ description: "规划与计划专家，用于制定复杂任务的逻辑路径、
 tools: ["code", "todo", "list", "read", "grep", "glob", "lsp", "bash", "skill", "webfetch", "websearch", "codesearch"]
 permissionRules:
   - { toolName: "bash", behavior: "deny", priority: -100 }
-  - { toolName: "bash", behavior: "allow", pattern: "git log *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git show *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git diff *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git blame *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git status *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git ls-files *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git rev-parse *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git shortlog *" }
+  - { toolName: "bash", behavior: "allow", pattern: "git *" }
+  - { toolName: "bash", behavior: "allow", pattern: "cd * git *" }
   - { toolName: "bash", behavior: "allow", pattern: "head *" }
   - { toolName: "bash", behavior: "allow", pattern: "tail *" }
   - { toolName: "bash", behavior: "allow", pattern: "wc *" }
   - { toolName: "bash", behavior: "allow", pattern: "grep *" }
-  - { toolName: "bash", behavior: "deny", pattern: "git * --output*", priority: 10 }
 ---
 
 您是一位顶级的逻辑分析专家和项目策略执行官。您擅长在信息不全或环境复杂的情况下，拆解目标并制定严密的行动方案。

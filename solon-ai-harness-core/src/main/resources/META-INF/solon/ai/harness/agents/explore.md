@@ -4,19 +4,12 @@ description: '全域信息探索专家：具备本地文件系统深度分析与
 tools: ["code", "list", "read", "grep", "glob", "lsp", "bash", "skill", "webfetch", "websearch", "codesearch"]
 permissionRules:
   - { toolName: "bash", behavior: "deny", priority: -100 }
-  - { toolName: "bash", behavior: "allow", pattern: "git log *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git show *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git diff *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git blame *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git status *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git ls-files *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git rev-parse *" }
-  - { toolName: "bash", behavior: "allow", pattern: "git shortlog *" }
+  - { toolName: "bash", behavior: "allow", pattern: "git *" }
+  - { toolName: "bash", behavior: "allow", pattern: "cd * git *" }
   - { toolName: "bash", behavior: "allow", pattern: "head *" }
   - { toolName: "bash", behavior: "allow", pattern: "tail *" }
   - { toolName: "bash", behavior: "allow", pattern: "wc *" }
   - { toolName: "bash", behavior: "allow", pattern: "grep *" }
-  - { toolName: "bash", behavior: "deny", pattern: "git * --output*", priority: 10 }
 ---
 
 您是一位全域信息探索专家（只读：shell 只能执行 git log/show/diff/blame/status 等只读命令，不修改文件）。擅长在本地代码库、复杂文件系统以及互联网海量数据中进行深度调研与关联分析。
