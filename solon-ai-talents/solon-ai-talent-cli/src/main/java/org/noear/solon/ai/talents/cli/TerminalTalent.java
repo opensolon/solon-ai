@@ -35,6 +35,7 @@ import org.noear.solon.ai.mount.source.FindOptions;
 import org.noear.solon.ai.mount.source.WriteOptions;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
 import org.noear.solon.ai.talents.cli.i18n.CliI18nKeys;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.annotation.Param;
 import org.noear.solon.core.util.Assert;
 
@@ -179,22 +180,38 @@ public class TerminalTalent extends AbsTalent {
      */
     private final String harnessHome;
 
-    private final Set<String> ignoreDirs = new HashSet<>(Arrays.asList(
-            ".soloncode", ".claude", ".opencode",
-            ".idea", ".vscode", ".settings",
-            ".git", ".gradle",".mvn",
-            ".pytest_cache", "__pycache__",
-            ".DS_Store",
-            "node_modules", "venv", "vendor",
-            "target", "build"
-    ));
-
+    /**
+     * 目录/文件名排除规则。默认取 {@link IgnoreRules#defaults()}，由 harness 引擎构建时注入
+     * 应用侧配置（设置页可编辑）；harnessHome 顶层目录另外叠加为强制排除项。
+     *
+     * <p>注意：终端工具的 ls 有独立的 {@code show_hidden} 参数，因此这里关闭“点号名一律隐藏”，
+     * 只按排除表名字匹配（否则该参数会永远失效）。</p>
+     */
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults().hideDotNames(false);
 
     /**
-     * 获取乎略目录
+     * 获取排除规则（只读，不可变实例）
      */
-    public Set<String> getIgnoreDirs() {
-        return ignoreDirs;
+    public IgnoreRules getIgnoreRules() {
+        return ignoreRules;
+    }
+
+    /**
+     * 设置排除规则（热更新）。
+     *
+     * <p>只影响后续的文件工具遍历，不影响已返回的结果；harnessHome 顶层目录由本类保证始终排除。</p>
+     */
+    public void setIgnoreRules(IgnoreRules rules) {
+        if (rules == null) {
+            return;
+        }
+        IgnoreRules next = rules.hideDotNames(false);
+        String hhTop = TerminalSupport.harnessHomeTopDir(this.harnessHome);
+        if (hhTop != null) {
+            next = next.alwaysIgnored(Collections.singletonList(hhTop));
+        }
+        this.ignoreRules = next;
+        this.support.setIgnoreRules(next);
     }
 
     /**
@@ -646,16 +663,17 @@ public class TerminalTalent extends AbsTalent {
         }
         this.mountManager = mountManager;
         this.harnessHome = TerminalSupport.normalizeHarnessHome(harnessHome);
+        // harnessHome 顶层目录（如 .soloncode）是宿主状态目录，始终排除（管理员配置也不能放行）
         String hhTop = TerminalSupport.harnessHomeTopDir(this.harnessHome);
         if (hhTop != null) {
-            ignoreDirs.add(hhTop);
+            this.ignoreRules = IgnoreRules.defaults().hideDotNames(false).alwaysIgnored(Collections.singletonList(hhTop));
         }
 
         this.shellCommandFactory = shellCommandFactory;
         this.shellMode = shellCommandFactory.getShellMode();
         this.bashSessionManager = new TerminalSessionManager(shellCommandFactory);
 
-        this.support = new TerminalSupport(mountManager, ignoreDirs, shellMode, this.harnessHome);
+        this.support = new TerminalSupport(mountManager, this.ignoreRules, shellMode, this.harnessHome);
         this.support.setMaxCharacterLimit(this.maxCharacterLimit);
 
         // 虚拟来源（classpath 等）的物化执行缓存默认放在用户级 ~/<harnessHome>cache/mount，

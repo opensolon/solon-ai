@@ -69,6 +69,7 @@ import org.noear.solon.ai.mount.source.ClasspathMountSource;
 import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.talents.cli.*;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.ai.talents.code.CodeTalent;
 import org.noear.solon.ai.talents.todo.TodoTalent;
 import org.noear.solon.ai.talents.lsp.LspManager;
@@ -1230,6 +1231,36 @@ public class HarnessEngine {
         terminalTalent.setSandboxSystemRestrict(sandboxSystemRestrict);
     }
 
+    /**
+     * 获取当前的目录/名称排除规则（文件工具、代码清单、技能采样共用的唯一来源）。
+     */
+    public IgnoreRules getIgnoreRules() {
+        return options.getIgnoreRules();
+    }
+
+    /**
+     * 设置目录/名称排除规则（热更新，下一条工具调用即生效）。
+     *
+     * <p>引擎只负责下发；具体产品配置（settings.json）由宿主构造 {@link IgnoreRules} 传入。</p>
+     */
+    public void setIgnoreRules(IgnoreRules ignoreRules) {
+        assertMutable("setIgnoreRules");
+        options.setIgnoreRules(ignoreRules);
+        IgnoreRules rules = options.getIgnoreRules();
+
+        if (terminalTalent != null) {
+            terminalTalent.setIgnoreRules(rules);
+        }
+
+        if (codeTalent != null) {
+            codeTalent.ignoreRules(rules);
+        }
+
+        if (skillCatalog != null) {
+            skillCatalog.ignoreRules(rules);
+        }
+    }
+
     public void setHitlEnabled(Boolean hitlEnabled) {
         assertMutable("setHitlEnabled");
         options.setHitlEnabled(hitlEnabled);
@@ -1935,6 +1966,11 @@ public class HarnessEngine {
         terminalTalent.setSandboxAllowUserHome(options.isSandboxAllowUserHome());
         terminalTalent.setSandboxSystemRestrict(options.isSandboxSystemRestrict());
         terminalTalent.setSandboxSelfBootstrap(options.isSandboxSelfBootstrap());
+        // 目录/名称排除规则：引擎级唯一来源，下发到所有会遍历工作区的组件
+        IgnoreRules ignoreRules = options.getIgnoreRules();
+        terminalTalent.setIgnoreRules(ignoreRules);
+        codeTalent.ignoreRules(ignoreRules);
+        skillCatalog.ignoreRules(ignoreRules);
         //harness 状态目录（缺省在工作区内）对模型不可读写：里面是其它会话/用户的数据
         terminalTalent.setProtectedStatePaths(options.getProtectedStatePaths());
         // cwdPolicy 同时在消费端生效：请求级 toolContext 或直接写会话属性的 __cwd 也绕不过去
@@ -2650,6 +2686,16 @@ public class HarnessEngine {
         public Builder sandboxSystemRestrict(Boolean sandboxSystemRestrict) {
             options.setSandboxSystemRestrict(sandboxSystemRestrict);
             return explicit("sandboxSystemRestrict", sandboxSystemRestrict);
+        }
+
+        /**
+         * 目录/名称排除规则（统一来源）：终端工具、代码清单、技能采样都从这里取。
+         *
+         * <p>宿主（如 soloncode）从 settings.json 构造后传入；缺省为官方默认表。</p>
+         */
+        public Builder ignoreRules(IgnoreRules ignoreRules) {
+            options.setIgnoreRules(ignoreRules);
+            return this;
         }
 
         // ========== 权限系统 ==========

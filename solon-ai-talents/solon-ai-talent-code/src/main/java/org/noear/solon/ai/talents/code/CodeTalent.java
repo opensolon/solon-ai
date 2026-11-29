@@ -21,6 +21,7 @@ import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.talents.code.i18n.CodeI18n;
 import org.noear.solon.ai.talents.code.i18n.CodeI18nKeys;
 import org.noear.solon.ai.talents.code.impl.*;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -103,6 +104,8 @@ public class CodeTalent extends AbsTalent {
     private final String codeDir;
     private final String codeMdPath;
     private final List<LanguageProvider> providers;
+    /** 目录/名称排除规则（默认取引擎统一下发的规则；未注入时用官默认） */
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
     private final Map<String, Cached<InitResult>> initCache = new ConcurrentHashMap<>();
     private final Map<String, Cached<Boolean>> supportCache = new ConcurrentHashMap<>();
     /**
@@ -138,6 +141,16 @@ public class CodeTalent extends AbsTalent {
         tmp.addAll(loadExtraProviders());
 
         this.providers = Collections.unmodifiableList(tmp);
+    }
+
+    /**
+     * 设置目录排除规则（由 harness 引擎统一下发，热更新）。
+     */
+    public CodeTalent ignoreRules(IgnoreRules rules) {
+        if (rules != null) {
+            this.ignoreRules = rules;
+        }
+        return this;
     }
 
     /**
@@ -753,12 +766,13 @@ public class CodeTalent extends AbsTalent {
     private boolean isIgnored(Path path) {
         String pathName = path.getFileName().toString();
 
-        // 1. 基础全局忽略（隐藏目录如 .git, .idea, .soloncode 等）
-        if (pathName.startsWith(".")) {
+        // 1. 统一排除规则（含隐藏目录与构建产物）
+        IgnoreRules rules = ignoreRules;
+        if (rules.isIgnored(pathName)) {
             return true;
         }
 
-        // 2. 委派给各语言实现类（含构建输出目录，如 target/build/bin/node_modules）
+        // 2. 委派给各语言实现类（语言特有的构建输出目录，如 lib/obj/bin/.dart_tool）
         for (LanguageProvider p : providers) {
             if (p.isIgnored(pathName)) {
                 return true;

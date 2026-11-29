@@ -15,6 +15,7 @@ import org.noear.solon.ai.harness.permission.PermissionRule;
 import org.noear.solon.ai.mount.source.FileMountSource;
 import org.noear.solon.ai.mount.Mount;
 import org.noear.solon.ai.mount.MountType;
+import org.noear.solon.ai.util.IgnoreRules;
 
 import java.lang.reflect.Field;
 import java.net.Proxy;
@@ -135,6 +136,9 @@ class HarnessEngineAccessorTest {
         e.setSandboxAllowUserHome(false);
         e.setSandboxSystemRestrict(true);
         assertTrue(e.isSandboxSystemRestrict());
+
+        e.setIgnoreRules(IgnoreRules.defaults().alwaysIgnored(Arrays.asList("target")));
+        assertTrue(e.getIgnoreRules().isIgnored("target"));
 
         e.setHitlEnabled(true);
         assertTrue(e.isHitlEnabled());
@@ -613,7 +617,7 @@ class HarnessEngineAccessorTest {
     private static final List<String> SWEEP_COVERED = Arrays.asList(
             "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setSubagentDefaultConcurrency",
             "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount", "setMemorySummaryLength",
-            "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict",
+            "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
             "setHitlEnabled", "setSubagentEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",
             "setCompressionThreshold", "setCompressionDefaultContextLength", "setSystemPrompt",

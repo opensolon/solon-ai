@@ -86,7 +86,9 @@ class TerminalTalentHarnessHomeTest {
 
         TerminalTalent talent = new TerminalTalent(new MountManager(tmp.toString()), ".solon");
         assertEquals(".solon/", talent.getHarnessHome());
-        assertTrue(talent.getIgnoreDirs().contains(".solon"));
+        // harnessHome 顶层目录必须始终排除（强制项，应用层配置不能放行）
+        assertTrue(talent.getIgnoreRules().isIgnored(".solon"));
+        assertTrue(talent.getIgnoreRules().getAlwaysIgnored().contains(".solon"));
     }
 
     @Test

@@ -19,6 +19,7 @@ import org.noear.solon.ai.mount.*;
 import org.noear.solon.ai.mount.source.FindOptions;
 import org.noear.solon.ai.mount.source.MountEntry;
 import org.noear.solon.ai.mount.source.MountSource;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.ai.util.Markdown;
 import org.noear.solon.ai.util.MarkdownUtil;
 import org.noear.solon.core.util.Assert;
@@ -67,6 +68,19 @@ public class DefaultSkillCatalog implements SkillCatalog {
      * 进入被占用的监视器会钉住载体线程。快照字段均为 volatile，去掉监视器不影响可见性。</p>
      */
     private final ReentrantLock refreshLock = new ReentrantLock();
+
+    /** 目录/名称排除规则（默认取引擎统一下发的规则；未注入时用官方默认） */
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
+
+    /**
+     * 设置排除规则（由 harness 引擎统一下发，热更新）。
+     */
+    public DefaultSkillCatalog ignoreRules(IgnoreRules rules) {
+        if (rules != null) {
+            this.ignoreRules = rules;
+        }
+        return this;
+    }
 
     /**
      * 创建目录、立即扫描所有技能来源，并订阅挂载变更。
@@ -409,8 +423,6 @@ public class DefaultSkillCatalog implements SkillCatalog {
      * @throws IOException 枚举技能文件失败时抛出
      */
     private String sampleFiles(SkillRecord record) throws IOException {
-        Set<String> ignored = new HashSet<>(Arrays.asList(
-                ".DS_Store", "__pycache__", ".git", ".idea", ".vscode", "node_modules", "venv"));
         StringBuilder result = new StringBuilder();
         for (MountEntry entry : record.source.find(record.sourcePath,
                 FindOptions.builder().maxDepth(3).maxEntries(500).filesOnly(true).build())) {
@@ -419,7 +431,7 @@ public class DefaultSkillCatalog implements SkillCatalog {
                 relative = relative.substring(record.sourcePath.length() + 1);
             }
             String name = entry.getName();
-            if (name.equalsIgnoreCase("SKILL.md") || ignored.contains(name) || name.startsWith(".")) continue;
+            if (name.equalsIgnoreCase("SKILL.md") || ignoreRules.isIgnored(name) || name.startsWith(".")) continue;
             result.append("  <file>\n    <rel>").append(relative)
                     .append("</rel>\n    <logicalPath>")
                     .append(record.descriptor.getId()).append('/').append(relative)

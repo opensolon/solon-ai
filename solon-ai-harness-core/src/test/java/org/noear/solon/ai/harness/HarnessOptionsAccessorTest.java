@@ -9,6 +9,7 @@ import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.harness.permission.PermissionContext;
 import org.noear.solon.ai.harness.permission.PermissionRule;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
+import org.noear.solon.ai.util.IgnoreRules;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -154,6 +155,11 @@ class HarnessOptionsAccessorTest {
         o.setSandboxAllowUserHome(false);
         o.setSandboxAllowUserHome(null);
         assertFalse(o.isSandboxAllowUserHome());
+
+        o.setIgnoreRules(IgnoreRules.defaults().ignore(Arrays.asList("dist-coverage")));
+        assertTrue(o.getIgnoreRules().isIgnored("dist-coverage"));
+        o.setIgnoreRules(null);
+        assertFalse(o.getIgnoreRules().isIgnored("dist-coverage"));
 
         o.setSandboxSystemRestrict(true);
         o.setSandboxSystemRestrict(null);
@@ -465,7 +471,7 @@ class HarnessOptionsAccessorTest {
                 "setCompressionDefaultContextLength",
                 "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount",
                 "setMemorySummaryLength", "setSandboxEnabled", "setSandboxAllowUserHome",
-                "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext",
+                "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
                 "setSubagentEnabled", "setProjectRulesEnabled",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
                 "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",

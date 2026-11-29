@@ -36,6 +36,7 @@ import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
 import org.noear.solon.ai.talents.lsp.LspServerParameters;
 import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.talents.gateway.openapi.ApiSource;
 import org.noear.solon.core.util.Assert;
@@ -134,6 +135,9 @@ class HarnessOptions implements NonSerializable {
             SessionOwnership.LOCAL;
     /** 受保护的状态子路径（相对 harnessHome）：模型文件工具与 bash 都不得读写 */
     private volatile List<String> protectedStatePaths = DEFAULT_PROTECTED_STATE_PATHS;
+
+    /** 目录/名称排除规则（统一来源）：终端工具、代码清单、技能采样、文件面板等都从这里取 */
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
 
     static final List<String> DEFAULT_PROTECTED_STATE_PATHS = Collections.unmodifiableList(
             Arrays.asList("sessions", "memory", "channels", "tasks.json", "loop", "goal"));
@@ -674,6 +678,14 @@ class HarnessOptions implements NonSerializable {
 
     List<String> getProtectedStatePaths() {
         return protectedStatePaths;
+    }
+
+    IgnoreRules getIgnoreRules() {
+        return ignoreRules;
+    }
+
+    void setIgnoreRules(IgnoreRules ignoreRules) {
+        this.ignoreRules = ignoreRules == null ? IgnoreRules.defaults() : ignoreRules;
     }
 
     void setProtectedStatePaths(List<String> protectedStatePaths) {

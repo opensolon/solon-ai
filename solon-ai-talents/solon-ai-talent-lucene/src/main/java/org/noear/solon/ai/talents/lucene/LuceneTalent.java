@@ -25,6 +25,7 @@ import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.noear.solon.ai.annotation.ToolMapping;
 import org.noear.solon.ai.chat.talent.AbsTalent;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.annotation.Param;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,10 +66,14 @@ public class LuceneTalent extends AbsTalent {
     }
 
 
-    // 可配置的忽略列表
-    private Set<String> ignoreNames = new HashSet<>(Arrays.asList(
-            ".git", ".svn", ".log", ".tmp", "node_modules", "target", "bin", "build", ".idea", ".vscode", ".DS_Store"
-    ));
+    // 可配置的忽略规则：官方默认表 + 索引场景特有的额外项（日志/临时/SVN/二进制输出）
+    private IgnoreRules ignoreRules = buildDefaultIgnoreRules();
+
+    private static IgnoreRules buildDefaultIgnoreRules() {
+        Set<String> names = new HashSet<>(IgnoreRules.defaultIgnoredNames());
+        names.addAll(Arrays.asList(".svn", ".log", ".tmp", "bin"));
+        return IgnoreRules.fromNames(names);
+    }
 
     // 可配置的可搜索后缀名
     private Set<String> searchableExtensions = new HashSet<>(Arrays.asList(
@@ -76,10 +81,21 @@ public class LuceneTalent extends AbsTalent {
     ));
 
     /**
-     * 设置忽略的文件名或目录名
+     * 追加忽略的文件名或目录名（叠加在默认规则之上，不会丢掉默认表）。
+     *
+     * <p>取叠加而非全量替换，与字段默认值保持一致：未调用时是「默认 + 索引特有额外项」，
+     * 调用后仍然以它们为基，只多出调用方给的名字。</p>
      */
     public LuceneTalent ignoreNames(Collection<String> names) {
-        if (names != null) this.ignoreNames = new HashSet<>(names);
+        if (names != null) this.ignoreRules = buildDefaultIgnoreRules().ignore(names);
+        return this;
+    }
+
+    /**
+     * 设置统一的忽略规则（推荐；由 harness 引擎统一下发）
+     */
+    public LuceneTalent ignoreRules(IgnoreRules rules) {
+        if (rules != null) this.ignoreRules = rules;
         return this;
     }
 
@@ -189,7 +205,7 @@ public class LuceneTalent extends AbsTalent {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                     // 排除忽略目录
-                    if (ignoreNames.contains(dir.getFileName().toString())) {
+                    if (ignoreRules.isIgnored(dir.getFileName().toString())) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     return FileVisitResult.CONTINUE;

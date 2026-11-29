@@ -24,6 +24,7 @@ import org.noear.solon.ai.mount.ResolvedResource;
 import org.noear.solon.ai.mount.source.MountSource;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
 import org.noear.solon.ai.talents.cli.i18n.CliI18nKeys;
+import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.core.util.Assert;
 
 import java.io.ByteArrayOutputStream;
@@ -83,7 +84,7 @@ public class TerminalSupport {
     }
 
     private final MountManager mountManager;
-    private final Set<String> ignoreDirs;
+    private volatile IgnoreRules ignoreRules;
     private final ShellMode shellMode;
     /** 宿主配置目录（规范化后以 / 结尾，如 {@code .solon/}）；受保护子目录与物化缓存目录都由它推导。 */
     private final String harnessHome;
@@ -94,16 +95,19 @@ public class TerminalSupport {
     /** 与物化器一致的绝对缓存根，用于文件工具层的路径拒绝。 */
     private volatile Path materializeCacheRoot;
 
-    TerminalSupport(MountManager mountManager, Set<String> ignoreDirs, ShellMode shellMode) {
-        this(mountManager, ignoreDirs, shellMode, null);
-    }
-
-    TerminalSupport(MountManager mountManager, Set<String> ignoreDirs, ShellMode shellMode, String harnessHome) {
+    TerminalSupport(MountManager mountManager, IgnoreRules ignoreRules, ShellMode shellMode, String harnessHome) {
         this.mountManager = mountManager;
-        this.ignoreDirs = ignoreDirs;
+        this.ignoreRules = ignoreRules == null ? IgnoreRules.fromNames(null) : ignoreRules;
         this.shellMode = shellMode;
         this.harnessHome = normalizeHarnessHome(harnessHome);
         this.harnessDenyPaths = harnessDenyPaths(this.harnessHome);
+    }
+
+    /** 热替换排除规则（引擎侧设置变更时调用） */
+    void setIgnoreRules(IgnoreRules rules) {
+        if (rules != null) {
+            this.ignoreRules = rules;
+        }
     }
 
     String getHarnessHome() {
@@ -2088,13 +2092,14 @@ public class TerminalSupport {
 
     boolean isIgnored(Path workPath, Path path) {
         String name = path.getFileName().toString();
-        if (ignoreDirs.contains(name)) return true;
+        IgnoreRules rules = ignoreRules;
+        if (rules.isIgnored(name)) return true;
         try {
             // 只有在 workPath 内部时才进行递归片段检查
             if (path.startsWith(workPath)) {
                 Path relative = workPath.relativize(path);
                 for (Path segment : relative) {
-                    if (ignoreDirs.contains(segment.toString())) return true;
+                    if (rules.isIgnored(segment.toString())) return true;
                 }
             }
         } catch (Throwable ignored) {
