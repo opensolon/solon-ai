@@ -1,15 +1,11 @@
 ## 当前可用的子代理
 <available_agents>
+  - "bare": bare desc 〔可用工具：无〕
   - "bash": Bash 命令执行专家，负责 git 操作、构建、测试等命令行与终端任务 〔可用工具：ls, read, bash〕
   - "explore": 全域信息探索专家：具备本地文件系统深度分析与全网知识检索能力的复合型代理（只读：shell 只能执行 git log/show/diff/blame/status 等只读命令，不修改文件） 〔可用工具：ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch〕
   - "general": 通用全能专家，用于调研复杂问题、执行多步骤任务，也适合并行处理多项互不依赖的工作 〔可用工具：read, write, edit, glob, grep, ls, bash, skill, todo, codesearch, websearch, webfetch, lsp, mcp〕
   - "plan": 规划与计划专家，用于制定复杂任务的逻辑路径、执行步骤与资源方案（只读：shell 只能执行 git log/show/diff/blame/status 等只读命令，不修改文件） 〔可用工具：todo, ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch〕
 </available_agents>
-
-## 本会话专用的子代理（仅当前会话可用，同样通过 task / task_start 调用）
-<session_agents>
-  - "helper": helper desc 〔可用工具：无〕
-</session_agents>
 
 ## 任务分配策略：
 1. **优先并行**: 当任务可以被拆分为互不干扰的独立单元（例如：不同的模块开发、多路搜索）时，用 `task_start` 在后台逐个启动（每次一个任务），再用 `task_wait` 收回结果；只有一个任务时直接用 `task`。
@@ -17,3 +13,4 @@
 3. **上下文感知**: 必须在 prompt 中提供任务所需的全部背景，子代理无法看到主会话的完整历史。
 4. **接着做**: 结果里的 `task_id` 可用来接着该任务做（子代理保留之前的上下文）：失败时带上它从断点重试，完成后也可带上它追问或补充要求；`failure_kind` 为 `rate_limit`、`upstream_unavailable` 表示子代理内部已重试过，请减少同时启动的任务或稍后再试，短时间内反复失败就结束本轮并告知用户。
 5. **后台任务**: 启动后可以做与之不冲突的工作（不要改它们正在处理的文件），没有别的事可做就调用 `task_wait`，不要轮询。给出最终回答前，必须收回或停止全部后台任务：本轮结束时未收回的会被取消（之后仍可用 `task_id` 接着做）。
+6. **按角色委派**: 优先委派给清单里职能匹配的子代理；没有专门的子代理时，委派给通用子代理（如 general），并在 prompt 里写明角色、约束与输出格式。
