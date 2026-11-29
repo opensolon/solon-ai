@@ -9,7 +9,6 @@ import org.noear.solon.ai.agent.react.ReActRequest;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
-import org.noear.solon.ai.harness.agent.SessionAgents;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
@@ -226,21 +225,6 @@ class AgentDeclaredSelectionTest {
         assertSelection(engine, "ghosts", null, null);
         // 部分失效：只留有效的（完整 id 与短名都认）
         assertSelection(engine, "mixed", Arrays.asList("@skills/beta", "alpha"), Arrays.asList("m1"));
-    }
-
-    @Test
-    void sessionAgentDeclarationApplies() throws Exception {
-        HarnessEngine engine = engine();
-        AgentSession session = engine.getSession("s1");
-        assertTrue(SessionAgents.putIfAbsent(session,
-                agent("temp", Arrays.asList("skill"), Arrays.asList("beta"), null), SessionAgents.MAX_PER_SESSION));
-
-        InputOutcome outcome = engine.handle(HarnessInput.of(session, "hi").selectedAgent("temp"));
-        try {
-            assertEquals(Arrays.asList("beta"), SkillTalent.getSelected(optionsOf(outcome).getToolContext()));
-        } finally {
-            outcome.discard();
-        }
     }
 
     // ---------------- fixtures ----------------

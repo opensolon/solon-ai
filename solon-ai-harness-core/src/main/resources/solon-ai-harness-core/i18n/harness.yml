@@ -7,8 +7,6 @@ task.description: |-
   Subagent dispatcher: breaks complex tasks down and delegates them to specialized subagents (such as explore, plan, bash); independent tasks can run in parallel in the background.
 task.instruction.agents_title: |-
   ## Available Subagents
-task.instruction.session_agents_title: |-
-  ## Session-only Subagents (available in this session only; also invoked via task / task_start)
 task.instruction.agent_tools: |-
   [available tools: {tools}]
 task.instruction.agent_tools_none: |-
@@ -20,6 +18,7 @@ task.instruction.strategy: |-
   3. **Context awareness**: The prompt must contain all the background the task needs; subagents cannot see the full history of the main session.
   4. **Continue a task**: The `task_id` in a result lets you continue that task (the subagent keeps its earlier context): after a failure, pass it to retry from where it stopped; after success, pass it to ask follow-up questions or add requirements. A `failure_kind` of `rate_limit` or `upstream_unavailable` means the subagent has already retried internally, so start fewer tasks at once or try later, and if it keeps failing, end this turn and tell the user.
   5. **Background tasks**: After starting them, you may do work that does not conflict with them (do not modify the same files they work on); when there is nothing else to do, call `task_wait`. Do not poll. Before giving the final answer, collect or stop every background task: when this turn ends, the ones not collected are cancelled (their `task_id` can still be continued later).
+  6. **Delegate by role**: Prefer a listed subagent whose role matches the task; when there is no dedicated one, delegate to a general-purpose subagent (such as general) and state the role, constraints and output format in the prompt.
 task.error.nested_task: |-
   Subagents are not allowed to delegate further tasks (one level at most). Complete the current task directly, or put what you need into the prompt and do it yourself.
 task.error.load_failed: |-
@@ -60,37 +59,6 @@ task.async.unknown: |-
   Background task {task_id} does not exist in this turn (it may have ended with an earlier turn, or the id is wrong). To continue it, call task or task_start with this task_id.
 task.stop.done: |-
   Stopped as requested.
-
-# ---- Subagent generation (generate) ----
-generate.error.bad_name: |-
-  Invalid name: only English letters, digits, underscores and hyphens are allowed.
-generate.error.reserved: |-
-  '{name}' is a reserved name; please choose another one.
-generate.error.exists: |-
-  Subagent '{name}' already exists (role: {description}); there is no need to create it again, call it directly. generate cannot modify or overwrite an existing subagent; for a different role, create one with another name.
-generate.error.name_taken: |-
-  The name '{name}' is already taken (that subagent is not in the available list, so it can neither be called nor overwritten); please choose another name.
-generate.error.global_denied: |-
-  Creating global subagents is not allowed in the current environment. Use saveToFile=false instead (available in this session only).
-generate.error.file_exists: |-
-  The agent definition file already exists: {path}; it cannot be overwritten, please choose another name.
-generate.error.no_session: |-
-  Missing session context; cannot create a session-only subagent.
-generate.error.session_full: |-
-  This session has reached the limit of session subagents ({max}), so no more can be created; reuse one of the subagents already listed for this session.
-generate.error.failed: |-
-  Failed to create the subagent: {error}
-generate.ok: |-
-  Subagent created ({scope})!
-
-  **Name**: {name}
-  **Description**: {description}
-
-  You can now call it with `task(agent_name="{name}", description="...", prompt="...")` (use `task_start` to run it in the background). The subagent list in this round's system instructions is not refreshed; rely on this result and do not create it again.
-generate.scope.global: |-
-  global
-generate.scope.session: |-
-  this session only
 
 # ---- Human in the loop (HITL) ----
 hitl.path_traversal: |-

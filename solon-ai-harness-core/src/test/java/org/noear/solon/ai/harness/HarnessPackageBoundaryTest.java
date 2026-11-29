@@ -209,7 +209,7 @@ class HarnessPackageBoundaryTest {
         assertFalse(Files.exists(ROOT.resolve("session/interrupt")), "session.interrupt 已退役（InterruptPlan→根包，InterruptCommand→command.builtin）");
         assertFalse(Files.exists(ROOT.resolve("turn")), "turn 包已退役（SessionTurn→根包 RunTicket，InterruptPlan→根包）");
         assertFalse(Files.exists(ROOT.resolve("run")), "run 包已并入根包（只有 RunTicket、InterruptPlan 两个类）");
-        assertFalse(Files.exists(ROOT.resolve("agent/task")), "agent.task 已并回 agent（子代理的定义、注册、构建、委派同处一包；TaskTalent/GenerateTalent/TaskWrapEvent 回到 4.1.1 的发布位置）");
+        assertFalse(Files.exists(ROOT.resolve("agent/task")), "agent.task 已并回 agent（子代理的定义、注册、构建、委派同处一包；TaskTalent/TaskWrapEvent 回到 4.1.1 的发布位置）");
     }
 
     /**

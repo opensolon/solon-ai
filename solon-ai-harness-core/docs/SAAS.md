@@ -26,7 +26,7 @@ harness 的隔离单位有三层，先想清楚每一层对应你业务里的什
 | 层 | harness 里的载体 | 隔离什么 | 典型对应 |
 |---|---|---|---|
 | 引擎 | `HarnessEngine`（绑定一个工作区 + 一个状态来源） | 文件系统、MCP / LSP 连接、模型配置、扩展实例、全局子代理 | 租户、或租户下的项目 |
-| 会话 | `AgentSession`（`sessionProvider` 提供） | 对话历史、会话主体、HITL 挂起、会话级子代理、goal / queue / steer / loop 状态 | 一个聊天窗口、一个 IM 会话 |
+| 会话 | `AgentSession`（`sessionProvider` 提供） | 对话历史、会话主体、HITL 挂起、goal / queue / steer / loop 状态 | 一个聊天窗口、一个 IM 会话 |
 | 输入 | `InputScope`（每次受理解析一次） | 这次输入能用哪些工具、技能、MCP、命令、模型 | 用户 / 角色的权限 |
 
 推荐的组合：
@@ -110,7 +110,7 @@ public class SaasHarness {
 loop 不想持有 `stateSrc` 变量时可写 `.store("loop")`，挂接时取引擎的状态来源。
 用 `HarnessHost`（L0）时不必自己调 `goal.recover()`：骨架首次取到引擎时先登记后台执行器再恢复，见 QUICKSTART-SAAS §七。
 
-`ToolName.TOOL_ALL_PUBLIC` 即 `*`（公有工具组，不含 `task` / `generate` / `mcp` / `hitl` / `memory`）；关键是**引擎级给上限、作用域再收窄**。需要 MCP 时显式加 `ToolName.TOOL_MCP` 一类的工具。
+`ToolName.TOOL_ALL_PUBLIC` 即 `*`（公有工具组，不含 `task` / `mcp` / `hitl` / `memory`）；关键是**引擎级给上限、作用域再收窄**。需要 MCP 时显式加 `ToolName.TOOL_MCP` 一类的工具。
 
 创建会话时写入会话主体（见 §三）：
 
@@ -136,7 +136,6 @@ engine.setSessionPrincipal(session, tenantId + "/" + userId);    // 随快照持
 | `memorySessionIsolation` | `false` | `true`（长期记忆按会话隔离） |
 | `runtimeMutable` | `true` | `false`（运行期改引擎级全局配置抛 `IllegalStateException`；命令与子代理注册表在 `build()` 末尾封口） |
 | `scopeRequired` | `false` | `true`（解析不到作用域就拒绝受理） |
-| `agentPersistPolicy` | 允许 | 拒绝（`generate(saveToFile=true)` 不能创建全局子代理） |
 | goal 内置验证器 / 验证策略 | 注册 / `FAIL_OPEN` | 不注册 / `FAIL_CLOSED` |
 
 `build()` 在 SERVER 模式下额外校验四件事，不满足就抛 `IllegalStateException`：
@@ -264,10 +263,9 @@ public class RedisOwnership implements SessionOwnership {
 
 | 数据 | 存在哪 | 由谁决定 | 多节点注意 |
 |---|---|---|---|
-| 对话历史、会话快照（含 queue 投影、goal 投影、会话主体、会话 cwd、会话级子代理） | 会话实现 | `sessionProvider` | 要能跨节点读到（共享存储），且只由持有节点写 |
+| 对话历史、会话快照（含 queue 投影、goal 投影、会话主体、会话 cwd） | 会话实现 | `sessionProvider` | 要能跨节点读到（共享存储），且只由持有节点写 |
 | goal 活跃索引 | `stateSource` 的 `goal/active/`（每会话一个空标记文件） | 引擎 | 多节点共用来源时不会互相覆盖 |
 | loop 任务 | `store(source, dir)` 指定，每会话一个文件 `<dir>/<encode(sid)>.json` | 宿主 | 建议传构建引擎时用的同一个 `stateSource` |
-| 全局子代理（`generate(saveToFile=true)`） | 工作区代理目录 `<harnessAgents>/<name>.md` | 引擎 | SERVER 缺省禁止创建 |
 | 长期记忆 | `memoryProvider` | 宿主 | 缓存与索引在进程内存，其它节点写入后需重建实例才能检索到 |
 | steer 邮箱、受理占位、运行句柄、派发事务（`session.run.dispatch`） | 进程内存 | — | 不落盘；重启后未注入的插话丢失 |
 | 工作区文件 | 引擎工作区（本地目录） | 宿主 | 模型的文件工具、bash、LSP 都直接操作本地目录；远程工作区需要宿主自己做同步 |
@@ -285,14 +283,9 @@ loop 用其它目录名时，请把它加进这个名单。
 `engine.setSessionCwd(session, cwd)` 受 `cwdPolicy` 约束，值随会话快照持久化（重启后 goal 的后台轮次仍在原目录执行）。终端工具在**使用**工作目录时再按真实路径（`toRealPath`）校验一次，
 所以请求级 `toolContext` 或直接写会话属性都绕不过策略，指向租户根目录外的符号链接也会被拒绝。
 
-### 5.3 运行期创建的子代理
+### 5.3 子代理定义
 
-模型通过 `generate` 工具创建子代理时按 `saveToFile` 分级：`false`（缺省）只在本会话可见，存在会话快照里，每会话最多 16 个；`true` 写入工作区代理目录、本引擎所有会话可见，受 `agentPersistPolicy` 约束（SERVER 缺省拒绝）。
-两级都拒绝保留名（`main`、`general` 及内置挂载的代理名），同名不覆盖。只想对管理员开放全局创建：
-
-```java
-.agentPersistPolicy((session, def) -> admins.contains(engine.getSessionPrincipal(session)))
-```
+模型不能在运行时创建或修改子代理（4.2.0 起移除了 `generate` 工具），子代理定义只来自宿主：构建期注册、挂载目录或工作区代理目录里的文件。需要特定角色时，模型委派给 `general` 并在 prompt 里写明角色。
 
 ---
 
@@ -465,7 +458,6 @@ L0 的清单见 QUICKSTART-SAAS §九。下面是引擎侧的完整清单；用 
 - [ ] （L1）队列续发挂在 `outcome.afterRun(...)`；`drainLoop` 的谓词用 `isOccupied`；订阅前 `RunTicket.begin`
 - [ ] （L1）结局分派处理 `scope_not_deferrable`、`engine_closed` 两个拒绝码
 - [ ] 命令用 `Builder.commandAdd` / `commandLoad` 逐个注册服务端可用的命令，或用作用域的 `commands` 维度收窄
-- [ ] `generate` 全局创建：保持 SERVER 缺省拒绝，或用 `agentPersistPolicy` 只对管理员开放
 - [ ] goal：确认 `FAIL_CLOSED` 的影响；需要构建 / 测试验证时显式 `defaultValidators(true)` 并评估命令执行风险
 - [ ] 插件全部在构建期用 `Builder.extensionAdd(...)` 挂上（SERVER 下 build 之后不能再挂）
 - [ ] loop：`store(stateSrc, "loop")`（与引擎同一个状态来源）、`maxTasks`、`quota`

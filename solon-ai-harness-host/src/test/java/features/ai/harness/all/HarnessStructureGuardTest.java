@@ -214,7 +214,7 @@ class HarnessStructureGuardTest {
     private static final List<String> DEPRECATED_ALLOWED = Arrays.asList(
             "HarnessEngine.java#public ReActRequest prompt(",
             "HarnessEngine.java#public ReActRequest resume(",
-            // 4.1.1 已发布：不认会话级子代理，改用会话感知版
+            // 4.1.1 已发布：改用带会话参数的版本
             "HarnessEngine.java#public ReActAgent getAgentOrMain(String ");
 
     @Test

@@ -70,17 +70,6 @@ class TaskTalentDeclaredSelectionTest {
         assertChild(engine, session, ctx, "plain", null, null);
     }
 
-    @Test
-    void sessionAgentDeclarationIsUsedWhenDelegated() throws Throwable {
-        HarnessEngine engine = engine();
-        AgentSession session = engine.getSession("s1");
-        SessionAgents.putIfAbsent(session, agent("temp", Arrays.asList("beta"), null), SessionAgents.MAX_PER_SESSION);
-
-        Object ctx = HarnessFixtures.callContext(HarnessFixtures.trace(null, false));
-
-        assertChild(engine, session, ctx, "temp", Arrays.asList("beta"), null);
-    }
-
     // ---------------- fixtures ----------------
 
     private static void assertChild(HarnessEngine engine, AgentSession session, Object ctx, String agentName,

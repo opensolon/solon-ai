@@ -42,7 +42,6 @@ import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.harness.agent.*;
-import org.noear.solon.ai.harness.agent.GenerateTalent;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.command.Command;
 import org.noear.solon.ai.harness.command.CommandRegistry;
@@ -66,7 +65,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.function.BiPredicate;
 import org.noear.solon.ai.mount.source.ClasspathMountSource;
 import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
 import org.noear.solon.ai.harness.agent.ToolName;
@@ -139,7 +137,6 @@ public class HarnessEngine {
     private final ProjectRulesTalent projectRulesTalent;
     private final TodoTalent todoTalent;
     private final TaskTalent taskTalent;
-    private final GenerateTalent generateTalent;
 
     private final ClockTalent clockTalent;
 
@@ -480,10 +477,6 @@ public class HarnessEngine {
 
     public MemoryTalent getMemoryTalent() {
         return memoryTalent;
-    }
-
-    public GenerateTalent getGenerateTalent() {
-        return generateTalent;
     }
 
     public CodeSearchTalent getCodeSearchTalent() {
@@ -1250,7 +1243,6 @@ public class HarnessEngine {
         assertMutable("setSubagentEnabled");
         options.setSubagentEnabled(subagentEnabled);
 
-        generateTalent.setEnabled(options.isSubagentEnabled());
         taskTalent.setEnabled(options.isSubagentEnabled());
     }
 
@@ -1881,7 +1873,6 @@ public class HarnessEngine {
         this.taskTalent = new TaskTalent(this, options.getTaskExecutor());
         // 将配置面的默认并发推送到执行者（yaml / Builder / setter 三种入口都只写 options）
         this.taskTalent.setDefaultConcurrency(options.getSubagentDefaultConcurrency());
-        this.generateTalent = new GenerateTalent(this);
 
         this.clockTalent = new ClockTalent();
 
@@ -2072,7 +2063,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 弃用但不能删掉（向下兼容需要）：不认会话级子代理（{@code generate} 建的），会回落主代理。
+     * 弃用但不能删掉（向下兼容需要）
      *
      * @deprecated 4.2.0 {@link #getAgentOrMain(AgentSession, String)}（没有会话传 null）；
      * 只要名字时用 {@link #resolveAgent(AgentSession, String)}，不必构建代理
@@ -2083,7 +2074,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 会话感知版：先查本会话的会话级子代理，再查引擎级；都没有时回落主代理。
+     * 按名字取子代理；不存在或不可用时回落主代理。
      *
      * <p>取代理不带语言：语言属于一轮。内置子代理的提示词在推理时按本轮语言取，
      * 本轮语言是请求上的 {@code options.locale}，不给时为引擎语言（{@link Builder#locale(Locale)}）。</p>
@@ -2107,7 +2098,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 会话感知的子代理构建器（先查本会话的会话级子代理，再查引擎级）
+     * 子代理构建器
      *
      * <p>与 {@link #getAgentOrMain(AgentSession, String)} 一样不带语言：语言给在请求上。</p>
      *
@@ -2138,8 +2129,9 @@ public class HarnessEngine {
     }
 
     /**
-     * 会话感知的子代理解析：先本会话的会话级子代理（{@link SessionAgents}），再引擎级（含挂载目录）。
-     * 两层都只返回可用的定义（见 {@link AgentManager#isAvailable}）。
+     * 按名字解析子代理定义（引擎级，含挂载目录），只返回可用的定义（见 {@link AgentManager#isAvailable}）。
+     *
+     * <p>{@code session} 当前不参与解析，保留它是为了宿主按会话调用时不必改签名。</p>
      *
      * @return 不存在或不可用时为 null
      * @since 4.2.0
@@ -2149,42 +2141,7 @@ public class HarnessEngine {
         if (Assert.isEmpty(agentName)) {
             return null;
         }
-        AgentDefinition local = SessionAgents.get(session, agentName);
-        if (local != null) {
-            return agentManager.isAvailable(local) ? local : null;
-        }
         return agentManager.getAgentOrNil(agentName);
-    }
-
-    /**
-     * 是否为保留的子代理名（{@code main}、{@code general} 与内置挂载提供的代理）：不能被 {@code generate} 创建。
-     *
-     * @since 4.2.0
-     */
-    public boolean isReservedAgentName(@Nullable String agentName) {
-        if (Assert.isEmpty(agentName)) {
-            return true;
-        }
-        if (AgentDefinition.AGENT_MAIN.equals(agentName) || AgentDefinition.AGENT_GENERAL.equals(agentName)) {
-            return true;
-        }
-        for (AgentDescriptor d : agentCatalog.getAgentsByMount(BUILTIN_AGENT_MOUNT)) {
-            if (agentName.equals(d.getName())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 全局子代理持久化策略（{@code generate(saveToFile=true)} 前判定）。缺省按 {@code runtimeMutable}：
-     * STANDALONE 允许、SERVER 拒绝（持久化等于修改同引擎所有用户可见的全局配置）。
-     *
-     * @since 4.2.0
-     */
-    public BiPredicate<AgentSession, AgentDefinition> getAgentPersistPolicy() {
-        BiPredicate<AgentSession, AgentDefinition> policy = options.getAgentPersistPolicy();
-        return policy != null ? policy : (s, d) -> options.isRuntimeMutable();
     }
 
     /**
@@ -3005,22 +2962,6 @@ public class HarnessEngine {
          */
         public Builder protectedStatePaths(List<String> protectedStatePaths) {
             options.setProtectedStatePaths(protectedStatePaths);
-            return this;
-        }
-
-        /**
-         * 全局子代理持久化策略：{@code generate(saveToFile=true)} 会把子代理写进工作区代理目录、对本引擎所有会话可见，
-         * 按本策略判定是否允许（缺省：runtimeMutable 为 true 时允许，即 STANDALONE 允许、SERVER 拒绝）。
-         * 不持久化的（{@code saveToFile=false}）只对创建它的会话可见，不受本策略约束。
-         *
-         * <pre>{@code
-         * .agentPersistPolicy((session, def) -> admins.contains(engine.getSessionPrincipal(session)))
-         * }</pre>
-         *
-         * @since 4.2.0
-         */
-        public Builder agentPersistPolicy(BiPredicate<AgentSession, AgentDefinition> agentPersistPolicy) {
-            options.setAgentPersistPolicy(agentPersistPolicy);
             return this;
         }
 

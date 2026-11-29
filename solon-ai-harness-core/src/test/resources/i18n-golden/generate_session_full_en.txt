@@ -1,1 +1,0 @@
-ERROR: This session has reached the limit of session subagents (16), so no more can be created; reuse one of the subagents already listed for this session.

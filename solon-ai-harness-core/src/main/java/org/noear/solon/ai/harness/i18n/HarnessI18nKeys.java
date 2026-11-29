@@ -30,7 +30,6 @@ public final class HarnessI18nKeys {
 
     public static final String TASK_DESCRIPTION = "task.description";
     public static final String TASK_INSTRUCTION_AGENTS_TITLE = "task.instruction.agents_title";
-    public static final String TASK_INSTRUCTION_SESSION_AGENTS_TITLE = "task.instruction.session_agents_title";
     /** 子代理清单里每项的可用工具；变量 tools */
     public static final String TASK_INSTRUCTION_AGENT_TOOLS = "task.instruction.agent_tools";
     /** 子代理没有可用工具 */
@@ -79,39 +78,6 @@ public final class HarnessI18nKeys {
     public static final String TASK_ASYNC_UNKNOWN = "task.async.unknown";
     /** task_stop 已停止 */
     public static final String TASK_STOP_DONE = "task.stop.done";
-    public static final String GENERATE_ERROR_BAD_NAME = "generate.error.bad_name";
-    /**
-     * 变量：name
-     */
-    public static final String GENERATE_ERROR_RESERVED = "generate.error.reserved";
-    /**
-     * 同名子代理已在清单里（可直接调用）。变量：name, description
-     */
-    public static final String GENERATE_ERROR_EXISTS = "generate.error.exists";
-    /**
-     * 名字被不在清单里的定义占用（隐藏、停用或被禁用）。变量：name
-     */
-    public static final String GENERATE_ERROR_NAME_TAKEN = "generate.error.name_taken";
-    public static final String GENERATE_ERROR_GLOBAL_DENIED = "generate.error.global_denied";
-    /**
-     * 变量：path
-     */
-    public static final String GENERATE_ERROR_FILE_EXISTS = "generate.error.file_exists";
-    public static final String GENERATE_ERROR_NO_SESSION = "generate.error.no_session";
-    /**
-     * 变量：max
-     */
-    public static final String GENERATE_ERROR_SESSION_FULL = "generate.error.session_full";
-    /**
-     * 变量：error
-     */
-    public static final String GENERATE_ERROR_FAILED = "generate.error.failed";
-    /**
-     * 变量：description, name, scope
-     */
-    public static final String GENERATE_OK = "generate.ok";
-    public static final String GENERATE_SCOPE_GLOBAL = "generate.scope.global";
-    public static final String GENERATE_SCOPE_SESSION = "generate.scope.session";
     public static final String HITL_PATH_TRAVERSAL = "hitl.path_traversal";
     public static final String HITL_SENSITIVE_FILE = "hitl.sensitive_file";
     public static final String HITL_BASH_INJECTION = "hitl.bash.injection";

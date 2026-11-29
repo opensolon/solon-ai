@@ -136,7 +136,6 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 服务端 | `sessionOwnership(SessionOwnership)` | `SessionOwnership.LOCAL` | 多节点单写者租约；引擎池里共用同一个实现时用 `SessionOwnership.namespaced(tenantId, delegate)` |
 | 服务端 | `cwdPolicy(Predicate<String>)` | 不校验 | 会话工作目录的边界策略：`setSessionCwd` 与终端工具使用端都按真实路径校验，不满足抛 `SecurityException` |
 | 服务端 | `runtimeMutable(boolean)` | `true`（SERVER 为 `false`） | 运行期是否允许改引擎级全局配置；为 `false` 时命令与子代理注册表（含子代理禁用名单）在 `build()` 末尾封口 |
-| 服务端 | `agentPersistPolicy(BiPredicate<AgentSession, AgentDefinition>)` | 跟随 `runtimeMutable`（STANDALONE 允许，SERVER 拒绝） | `generate(saveToFile=true)` 是否允许创建全局子代理（§6.4） |
 | 资源 | `taskExecutor(ExecutorService)` | 引擎私有，上限 64 线程 | 子代理执行器（引擎池可共用一个有界池）；宿主注入的共享执行器由宿主关闭，引擎 `shutdown` 不动它 |
 | 服务端 | `memorySessionIsolation(boolean)` | `false`（SERVER 为 `true`） | 长期记忆按会话隔离 |
 | 服务端 | `sandboxSelfBootstrap(boolean)` | `true`（SERVER 为 `false`） | 是否由引擎自行初始化进程级 OS 沙盒 |
@@ -1234,8 +1233,8 @@ engine.getAgentManager().addAgent(AgentDefinition.builder()
 - `getAgents()` 不列出（模型看到的 `<available_agents>`、CLI 补全等都看不到），`getAgent` 抛异常，`getAgentOrNil` 与 `engine.resolveAgent` 返回 `null`；
 - 按名字也调不到：`task` / `task_start` 报找不到子代理，`@提及`、`explicitAgent`、`selectedAgent` 视为无效，**整段回落主代理**。宿主若程序化指定某个子代理（如 `selectedAgent("git-summary")`），调用前应先判 `engine.resolveAgent(session, name) != null`，否则会悄悄由主代理执行；
 - 运行时注册的同名定义不可用时，不再往挂载目录里找：同名覆盖文件写 `enabled: false` 就是停用该代理（含内置代理）；
-- `hasAgent` 仍按「名字已被占用」判断，禁用的名字也不能被 `generate` 拿去重建（§6.4）；
-- 禁用名单按名字拦截，对同名的替换定义、会话级子代理同样生效，「禁用」与「替换」不要对同一个名字混用；
+- `hasAgent` 仍按「名字已被占用」判断（含不可用的定义）；
+- 禁用名单按名字拦截，对同名的替换定义同样生效，「禁用」与「替换」不要对同一个名字混用；
 - `allowAgent` 只撤销名单，定义里 `enabled: false` 的仍不可用。
 
 ```java
@@ -1399,30 +1398,17 @@ AgentSessionProvider provider = (id, parentId, create) -> {
 - 索引在委派前登记并落一次父快照（连同 `lastReasonMessage`），工具返回后不删，下一轮开始时清空；只应对「还没写进工作记忆的那一步」里的调用使用；
 - 引擎经 `ReActTrace#getActingCallId()` 取得正在执行的调用 id（不动工具参数）；取不到时（文本模式）不登记。
 
-### 6.4 运行时创建子代理
+### 6.4 按角色委派与注册子代理
 
-面向模型的 `generate` 工具按是否持久化分两级：
+模型不能在运行时创建子代理（4.2.0 起移除了 `generate` 工具）。需要特定角色时，委派给职能匹配的子代理；没有专门的子代理就委派给 `general`，在 `task` 的 prompt 里写明角色、约束与输出格式：
 
-| `saveToFile` | 可见范围 | 存放位置 | 约束 |
-|---|---|---|---|
-| `false`（缺省） | 只有创建它的会话 | 会话上下文（`session.agents`），随会话快照保存，重启后仍可调用 | 每会话最多 16 个；不得与全局子代理同名 |
-| `true` | 本引擎所有会话 | 工作区代理目录 `<harnessAgents>/<name>.md` | 受 `agentPersistPolicy` 约束（STANDALONE 缺省允许、SERVER 缺省拒绝）；同名文件或同名代理已存在时拒绝，不覆盖 |
+```text
+task(agent_name="general", description="审查 PR", prompt="你是一位严格的代码审查专家，只指出真实缺陷……")
+```
 
-两级都不允许使用保留名（`main`、`general` 及内置挂载提供的代理名，见 `engine.isReservedAgentName`），也不允许使用禁用名单里的名字（建出来也调不到）。生成的定义从空白定义开始，不依赖 `general`：`general` 被禁用时 `generate` 照常可用，`general` 覆盖文件里的 `model` 等字段也不会被继承。会话级子代理读回时带完整定义（含正文提示词）。
+要长期复用的角色（收窄工具、预加载技能、固定模型等）由人来定义：写成文件（§6.5），或由宿主在代码里注册：
 
 ```java
-// 一行式：就是面向 LLM 的 generate 工具方法（返回 ToolResult，失败时 isError() 为 true）
-ToolResult result = engine.getGenerateTalent().generate(
-        "code_reviewer",                        // name（仅字母数字_-）
-        "代码审查专家",                          // description
-        "你是一位严格的代码审查专家，只指出真实缺陷。",   // systemPrompt
-        Arrays.asList("read", "grep", "code"),  // tools（严禁全选）
-        null,                                   // skills
-        false,                                  // saveToFile：false = 仅本会话；true = 全局持久化
-        engine.getWorkspace(),                  // __cwd
-        session.getSessionId(),                 // __sessionId（会话级代理必需）
-        null);                                  // __locale：文案语言（null = 默认语言）
-
 // Builder 式（toolsAdd 收 List<String> 或 String...）
 AgentDefinition definition = AgentDefinition.builder()
         .name("frontend")
@@ -1484,7 +1470,7 @@ enabled: true
 |---|---|---|
 | 核心操作 | `pi` | `read, write, edit, bash` |
 | 全部公有 | `*` | `read, write, edit, glob, grep, ls, bash, skill, todo, code, codesearch, websearch, webfetch, lsp` |
-| 全部完整 | `**` | `*` + `task, generate, mcp, openapi, hitl, memory` |
+| 全部完整 | `**` | `*` + `task, mcp, openapi, hitl, memory` |
 
 以上标识均定义在 `ToolName`（`@Preview("4.0.4")`），如 `ToolName.TOOL_ALL_PUBLIC`。
 
@@ -1714,7 +1700,7 @@ org.noear.solon.ai.harness
 │
 ├── input/                        输入层：HarnessInput ★、InputOutcome ★（六态）、InputAttachments、InputOrigin、BusyPolicy、RejectReason、AgentMentions
 ├── command/                      命令框架：Command / CommandInput / CommandOutput / CommandRegistry / CommandDispatcher、Markdown 命令、builtin/
-├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager / SessionAgents / GenerateTalent、AgentFactory、TaskTalent / TaskWrapEvent、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
+├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
 ├── scope/                        输入级作用域：InputScope / ScopeGuardInterceptor
 ├── spi/                          插件能力接口（只放接口，可带静态槽位访问方法）：InputBacklog / RunDispatch
 ├── session/                      会话事实与归属：SessionStatus / HarnessAttrs / SessionSelections；SessionOwnership / OwnerCheck / NotOwnerException

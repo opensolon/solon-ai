@@ -92,14 +92,6 @@ public final class HarnessAttrs {
     public static final String SESSION_CWD = "session.cwd";
 
     /**
-     * 会话级子代理（{@code generate(saveToFile=false)} 的产物；会话上下文，name → markdown）。
-     * 读写走 {@code SessionAgents}。
-     *
-     * @since 4.2.0
-     */
-    public static final String SESSION_AGENTS = "session.agents";
-
-    /**
      * 会话级技能视野（值为 {@code List<String>}，技能标识清单；会话上下文，随快照持久化）。
      *
      * <p>{@code null}/空表示不限制。读写走 {@code HarnessEngine#getSessionSkills} / {@code setSessionSkills}

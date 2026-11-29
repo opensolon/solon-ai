@@ -4,31 +4,22 @@ import features.ai.harness.i18n.HarnessFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.AgentSession;
-import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
-import org.noear.solon.ai.harness.agent.GenerateTalent;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * task / task_start / task_wait / generate 的成败标记（文本不变，失败标记给宿主看）：
+ * task / task_start / task_wait 的成败标记（文本不变，失败标记给宿主看）：
  * <ul>
  *   <li>task / task_start：嵌套、找不到代理等没跑成算失败；</li>
- *   <li>task_wait：没有可等的（WARNING）算成功；找不到任务算失败；</li>
- *   <li>generate：ERROR 分支算失败，[OK] 算成功。</li>
+ *   <li>task_wait：没有可等的（WARNING）算成功；找不到任务算失败。</li>
  * </ul>
  */
 public class TaskTalentErrorFlagTest {
@@ -119,32 +110,5 @@ public class TaskTalentErrorFlagTest {
         } finally {
             depth.remove();
         }
-    }
-
-    @Test
-    public void generateFlags() throws Throwable {
-        HarnessEngine engine = HarnessFixtures.engine(ws);
-        engine.getSession("s1");
-        GenerateTalent gen = engine.getGenerateTalent();
-
-        ToolResult bad = gen.generate("bad name", "d", "sp", null, null, false, ws.toString(), "s1", null);
-        assertError(bad);
-        assertTrue(bad.getContent().startsWith("ERROR: "), bad.getContent());
-        assertError(gen.generate("a1", "d", "sp", null, null, false, ws.toString(), "no-such-session", null));
-
-        ToolResult ok = gen.generate("a1", "d", "sp", null, null, false, ws.toString(), "s1", null);
-        assertOk(ok);
-        assertTrue(ok.getContent().startsWith("[OK] "), ok.getContent());
-
-        // 全局持久化（saveToFile=true）不需要会话
-        assertOk(gen.generate("g1", "d", "sp", null, null, true, ws.toString(), null, null));
-
-        // 工具注册路径
-        Map<String, Object> args = new LinkedHashMap<>();
-        args.put("name", "bad name");
-        args.put("description", "d");
-        args.put("systemPrompt", "sp");
-        args.put("__sessionId", "s1");
-        assertError(gen.getToolMap().get("generate").call(args));
     }
 }

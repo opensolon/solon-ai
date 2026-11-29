@@ -71,7 +71,6 @@ import reactor.core.publisher.FluxSink;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -425,9 +424,6 @@ public class TaskTalent extends AbsTalent {
         }
         sb.append("</available_agents>\n\n");
 
-        final AgentSession session = sessionOf(prompt);
-        appendSessionAgents(session, locale, sb);
-
         sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_STRATEGY)).append("\n");
 
         return sb.toString();
@@ -444,38 +440,6 @@ public class TaskTalent extends AbsTalent {
                 : String.join(", ", tools);
         sb.append(String.format("  - \"%s\": %s %s\n", agent.getName(), description,
                 HarnessI18n.fmt(locale, HarnessI18nKeys.TASK_INSTRUCTION_AGENT_TOOLS, "tools", toolsText)));
-    }
-
-    /** prompt 携带的会话（只取已存在的：列清单不能顺带把会话建出来）；没有返回 null */
-    private @Nullable AgentSession sessionOf(Prompt prompt) {
-        if (prompt == null) {
-            return null;
-        }
-        Object sessionId = prompt.attrs().get(ChatSession.ATTR_SESSIONID);
-        return sessionId instanceof String ? engine.getSessionOrNull((String) sessionId) : null;
-    }
-
-    /**
-     * 补充列出本会话的会话级子代理（{@code generate(saveToFile=false)} 的产物）。
-     *
-     * <p>按 prompt 携带的会话 ID 现查会话：清单只对创建它的会话可见，其它会话的请求查不到，自然不列；
-     * 与委派时的解析（{@link HarnessEngine#resolveAgent}）同一来源，不再经请求上下文转递。</p>
-     */
-    private void appendSessionAgents(@Nullable AgentSession session, Locale locale, StringBuilder sb) {
-        Collection<String> names = SessionAgents.names(session);
-        if (names.isEmpty()) {
-            return;
-        }
-
-        sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_SESSION_AGENTS_TITLE)).append("\n");
-        sb.append("<session_agents>\n");
-        for (String name : names) {
-            AgentDefinition agent = SessionAgents.get(session, name);
-            if (agent != null) {
-                appendAgentLine(sb, agent, agent.getDescription(), locale);
-            }
-        }
-        sb.append("</session_agents>\n\n");
     }
 
     /**
@@ -1121,7 +1085,6 @@ public class TaskTalent extends AbsTalent {
         }
 
         try {
-            // 会话感知：本会话的会话级子代理（generate saveToFile=false）优先，其次引擎级。
             // 先取定义再构建（与 getAgentBuilderOrNull 等价）：子代理自己声明的技能 / MCP 也从这份定义取。
             // 内置子代理的提示词在推理时按本轮语言取，子请求继承父代理的语言（见 applyScope）
             definition = engine.resolveAgent(session, op.agent_name);

@@ -6,11 +6,7 @@ import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.agent.session.SessionRuns;
 import org.noear.solon.ai.chat.ChatConfig;
-import org.noear.solon.ai.chat.ChatSession;
-import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
-import org.noear.solon.ai.harness.agent.SessionAgents;
-import org.noear.solon.ai.harness.agent.GenerateTalent;
 import org.noear.solon.ai.harness.command.Command;
 import org.noear.solon.ai.harness.command.CommandInput;
 import org.noear.solon.ai.harness.command.CommandOutput;
@@ -18,7 +14,6 @@ import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.harness.input.RejectReason;
 import org.noear.solon.ai.harness.scope.InputScope;
-import org.noear.solon.ai.harness.session.SessionSelections;
 import org.noear.solon.ai.talents.cli.CommandResult;
 import org.noear.solon.ai.harness.spi.InputBacklog;
 import org.noear.solon.ai.harness.session.NotOwnerException;
@@ -38,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * SaaS 改造契约（M3a / M3b / M4）：门面归属、命名空间租约、作用域预检与积压、命令名单、
- * generate 会话级 / 全局分级、注册表封口、引擎关闭、会话主体与 cwd 持久化。
+ * 注册表封口、引擎关闭、会话主体与 cwd 持久化。
  */
 class SaasContractTest {
     @TempDir
@@ -309,98 +304,6 @@ class SaasContractTest {
         assertTrue(o.getCommandOutput() != null && o.getCommandOutput().contains("不可用"), String.valueOf(o.getCommandOutput()));
     }
 
-    // ---------- M3b generate 分级 ----------
-
-    @Test
-    void generateSessionScopedAndGlobalTiers() throws Exception {
-        HarnessEngine engine = builder().build();
-        GenerateTalent gen = new GenerateTalent(engine);
-        session("s1");
-        session("s2");
-
-        String r = gen.generate("helper", "d", "you are helper", null, null, false, null, "s1",null).getContent();
-        assertTrue(r.startsWith("[OK]"), r);
-        assertNotNull(engine.resolveAgent(sessions.get("s1"), "helper"), "本会话可见");
-        assertNull(engine.resolveAgent(sessions.get("s2"), "helper"), "其它会话不可见");
-        assertFalse(engine.getAgentManager().hasAgent("helper"), "不进引擎级注册表");
-        assertTrue(SessionAgents.names(sessions.get("s1")).contains("helper"));
-
-        // 保留名
-        assertTrue(gen.generate("explore", "d", "x", null, null, true, null, "s1",null).getContent().startsWith("ERROR"));
-        assertTrue(gen.generate("general", "d", "x", null, null, false, null, "s1",null).getContent().startsWith("ERROR"));
-        assertEquals("explore", engine.getAgentManager().getAgent("explore").getName());
-
-        // 全局（STANDALONE 缺省允许持久化）
-        String g = gen.generate("reviewer", "d", "x", null, null, true, null, "s1",null).getContent();
-        assertTrue(g.startsWith("[OK]"), g);
-        assertNotNull(engine.resolveAgent(sessions.get("s2"), "reviewer"), "全局对所有会话可见");
-        assertTrue(engine.getWorkspaceSource().exists(engine.getHarnessAgents() + "reviewer.md"), "全局子代理已持久化");
-
-        // 同名不覆盖（全局与会话级都拒绝）
-        assertTrue(gen.generate("reviewer", "d", "y", null, null, true, null, "s2",null).getContent().startsWith("ERROR"));
-        assertTrue(gen.generate("reviewer", "d", "y", null, null, false, null, "s2",null).getContent().startsWith("ERROR"));
-    }
-
-    @Test
-    void generateGlobalIsDeniedOnServerByDefaultAndPolicyCanAllow() {
-        HarnessEngine engine = builder().runtimeMutable(false).build();
-        session("s1");
-        GenerateTalent gen = new GenerateTalent(engine);
-        String r = gen.generate("x1", "d", "p", null, null, true, null, "s1",null).getContent();
-        assertTrue(r.startsWith("ERROR") && r.contains("saveToFile=false"), r);
-        assertTrue(gen.generate("x1", "d", "p", null, null, false, null, "s1",null).getContent().startsWith("[OK]"));
-
-        HarnessEngine admin = builder().runtimeMutable(false)
-                .agentPersistPolicy((s, d) -> "admin".equals(SessionSelections.principalOf(s)))
-                .build();
-        AgentSession s2 = session("s-admin");
-        admin.setSessionPrincipal(s2, "admin");
-        assertTrue(new GenerateTalent(admin).generate("x2", "d", "p", null, null, true, null, "s-admin",null).getContent().startsWith("[OK]"));
-    }
-
-    /**
-     * 会话级子代理的清单由 TaskTalent 按 prompt 携带的会话 ID 现查列出（替代原按请求挂载的 SessionAgentsTalent）：
-     * 只对创建它的会话可见，且列清单不得顺带把不存在的会话建出来。
-     */
-    @Test
-    void taskInstructionListsSessionAgentsOnlyForOwnerSession() {
-        HarnessEngine engine = builder().build();
-        session("s1");
-        session("s2");
-
-        String r = new GenerateTalent(engine).generate("helper", "helper-desc", "you are helper", null, null, false, null, "s1",null).getContent();
-        assertTrue(r.startsWith("[OK]"), r);
-
-        String own = engine.getTaskTalent().getInstruction(promptOf("s1"));
-        assertTrue(own.contains("<session_agents>"), own);
-        assertTrue(own.contains("\"helper\": helper-desc"), own);
-        assertTrue(own.indexOf("</session_agents>") < own.indexOf("## 任务分配策略"), "清单应在分配策略之前: " + own);
-
-        String other = engine.getTaskTalent().getInstruction(promptOf("s2"));
-        assertFalse(other.contains("<session_agents>"), "其它会话不列: " + other);
-
-        assertFalse(engine.getTaskTalent().getInstruction(null).contains("<session_agents>"), "无 prompt 不列");
-        assertFalse(engine.getTaskTalent().getInstruction(Prompt.of("hi")).contains("<session_agents>"), "无会话 ID 不列");
-
-        assertFalse(engine.getTaskTalent().getInstruction(promptOf("s-missing")).contains("<session_agents>"));
-        assertFalse(sessions.containsKey("s-missing"), "列清单不得新建会话");
-    }
-
-    private static Prompt promptOf(String sessionId) {
-        Prompt prompt = Prompt.of("hi");
-        prompt.attrs().put(ChatSession.ATTR_SESSIONID, sessionId);
-        return prompt;
-    }
-
-    @Test
-    void sessionAgentsHaveUpperBound() {
-        AgentSession s = session("s1");
-        for (int i = 0; i < SessionAgents.MAX_PER_SESSION; i++) {
-            assertTrue(SessionAgents.putIfAbsent(s, AgentDefinition.builder().name("a" + i).build(), SessionAgents.MAX_PER_SESSION));
-        }
-        assertFalse(SessionAgents.putIfAbsent(s, AgentDefinition.builder().name("overflow").build(), SessionAgents.MAX_PER_SESSION));
-    }
-
     // ---------- M3b 封口与锁 ----------
 
     @Test
@@ -427,6 +330,7 @@ class SaasContractTest {
             }
         }));
         assertThrows(IllegalStateException.class, () -> engine.getAgentManager().addAgent(AgentDefinition.builder().name("z").build()));
+        assertThrows(IllegalStateException.class, () -> engine.getAgentManager().addAgentIfAbsent(AgentDefinition.builder().name("z2").build()));
         assertThrows(IllegalStateException.class, () -> engine.toolPermissionReset(Collections.emptyList(), Collections.emptyList()));
         assertThrows(IllegalStateException.class, () -> engine.setMemoryEnabled(true));
         assertThrows(IllegalStateException.class, () -> engine.setSubagentDefaultConcurrency(2));

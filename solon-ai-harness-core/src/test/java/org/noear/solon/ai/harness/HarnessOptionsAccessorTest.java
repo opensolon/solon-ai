@@ -426,10 +426,8 @@ class HarnessOptionsAccessorTest {
         o.setSandboxSelfBootstrap(true);
         o.setRuntimeMutable(true);
         o.setCwdPolicy(c -> c.startsWith("/t"));
-        o.setAgentPersistPolicy((s, d) -> true);
         o.setTaskExecutor(null);
         assertNull(o.getTaskExecutor());
-        assertNotNull(o.getAgentPersistPolicy());
         o.setProtectedStatePaths(Arrays.asList("sessions"));
         assertFalse(o.isMemorySessionIsolation());
         assertTrue(o.isSandboxSelfBootstrap());
@@ -475,7 +473,7 @@ class HarnessOptionsAccessorTest {
                 "setSessionProvider", "setCompressionInterceptor", "setStopLoopInterceptor",
                 "setHitlInterceptor", "setMemoryProvider", "setStateSource",
                 "setMemorySessionIsolation", "setSandboxSelfBootstrap", "setRuntimeMutable",
-                "setCwdPolicy", "setAgentPersistPolicy", "setTaskExecutor", "setProtectedStatePaths", "setScopeResolver", "setScopeRequired", "setSessionOwnership",
+                "setCwdPolicy", "setTaskExecutor", "setProtectedStatePaths", "setScopeResolver", "setScopeRequired", "setSessionOwnership",
                 "addHttpCustomize", "addTools", "addDisallowedTools", "addModel");
 
         List<String> missing = expected.stream()

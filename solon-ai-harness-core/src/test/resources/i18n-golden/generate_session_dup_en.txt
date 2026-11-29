@@ -1,1 +1,0 @@
-ERROR: Subagent 'a1' already exists (role: d1); there is no need to create it again, call it directly. generate cannot modify or overwrite an existing subagent; for a different role, create one with another name.

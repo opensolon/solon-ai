@@ -59,7 +59,7 @@ public class AgentDefaultTest {
         assert general_purpose.getMetadata().getTools().contains("memory");
         //子代理不嵌套委派
         Assertions.assertTrue(general_purpose.getMetadata().getDisallowedTools().contains("task"));
-        Assertions.assertTrue(general_purpose.getMetadata().getDisallowedTools().contains("generate"));
+        Assertions.assertFalse(general_purpose.getMetadata().getDisallowedTools().contains("generate"), "generate 已移除，不再需要禁用");
 
         assert plan.getMetadata().getTools().contains("webfetch");
         //plan 声明 todo 后，子代理走内存版计划（AgentFactory#todoToolAddDo）

@@ -3,8 +3,6 @@ package org.noear.solon.ai.harness.agent;
 import features.ai.harness.i18n.HarnessFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.noear.solon.ai.agent.AgentSession;
-import org.noear.solon.ai.chat.ChatSession;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.harness.HarnessEngine;
 
@@ -44,8 +42,9 @@ class AgentToolsTest {
         HarnessEngine engine = HarnessFixtures.engine(workspace);
         List<String> tools = AgentTools.availableOf(engine, def("**"));
 
-        assertTrue(tools.containsAll(Arrays.asList("read", "write", "edit", "bash", "mcp", "generate")), tools.toString());
+        assertTrue(tools.containsAll(Arrays.asList("read", "write", "edit", "bash", "mcp")), tools.toString());
         assertFalse(tools.contains("task"), "子代理不能再委派");
+        assertFalse(tools.contains("generate"), "generate 已移除");
         assertFalse(tools.contains("code"), "只有指令，没有工具");
         assertFalse(tools.contains("hitl"), "拦截器，不是工具");
         assertFalse(tools.contains("**"));
@@ -64,8 +63,8 @@ class AgentToolsTest {
     }
 
     @Test
-    void generateFollowsSubagentSwitch() {
-        HarnessEngine engine = HarnessFixtures.builder(workspace).subagentEnabled(false).build();
+    void removedGenerateIsNotListed() {
+        HarnessEngine engine = HarnessFixtures.engine(workspace);
         assertEquals(Collections.singletonList("read"), AgentTools.availableOf(engine, def("read", "generate")));
     }
 
@@ -78,16 +77,15 @@ class AgentToolsTest {
     }
 
     @Test
-    void instructionListsToolsForGlobalAndSessionAgents() {
+    void instructionListsToolsForEachAgent() {
         HarnessEngine engine = HarnessFixtures.engine(workspace);
-        AgentSession s1 = engine.getSession("s1");
-        engine.getGenerateTalent().generate("helper", "helper desc", "sp", Arrays.asList("read", "grep"), null,
-                false, null, "s1", null);
-        engine.getGenerateTalent().generate("bare", "bare desc", "sp", null, null, false, null, "s1", null);
+        engine.getAgentManager().addAgent(AgentDefinition.builder().name("helper").description("helper desc")
+                .toolsAdd("read", "grep").build());
+        AgentDefinition bare = AgentDefinition.builder().name("bare").description("bare desc").build();
+        bare.getMetadata().setTools(null);
+        engine.getAgentManager().addAgent(bare);
 
-        Prompt prompt = Prompt.of("hi");
-        prompt.attrs().put(ChatSession.ATTR_SESSIONID, s1.getSessionId());
-        String instruction = engine.getTaskTalent().getInstruction(prompt);
+        String instruction = engine.getTaskTalent().getInstruction(Prompt.of("hi"));
 
         assertTrue(instruction.contains("  - \"bash\": Bash 命令执行专家，负责 git 操作、构建、测试等命令行与终端任务 〔可用工具：ls, read, bash〕"),
                 instruction);

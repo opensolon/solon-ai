@@ -283,7 +283,7 @@ final class InputPipeline {
 
     /**
      * 本轮目标代理的定义（null = 主代理）：名字为空时回落选择器传入的名字；
-     * 先查本会话的会话级子代理，再查引擎级（见 {@link HarnessEngine#resolveAgent}）。
+     * 解析口径见 {@link HarnessEngine#resolveAgent}。
      */
     @Nullable
     private AgentDefinition resolveTarget(@Nullable AgentSession session, @Nullable String agentName, HarnessInput input) {
@@ -376,7 +376,6 @@ final class InputPipeline {
         ReActRequest request = engine.promptDo(prompt, targetAgent);
 
         if (session != null) {
-            // 会话级子代理的清单与委派解析都由 TaskTalent 按会话完成，这里不再转递
             request.session(session);
         }
 

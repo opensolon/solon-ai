@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 代理工厂
@@ -40,6 +41,8 @@ import java.util.Collections;
  */
 public class AgentFactory {
     private static final Logger LOG = LoggerFactory.getLogger(AgentFactory.class);
+    /** 已移除的 generate 只告警一次（每次构建代理都会走到，避免刷屏） */
+    private static final AtomicBoolean GENERATE_REMOVED_WARNED = new AtomicBoolean();
 
     /**
      * 根据定义生成代理
@@ -236,9 +239,11 @@ public class AgentFactory {
                 break;
             }
             case "generate": {
-                engine.getGenerateTalent().setEnabled(engine.isSubagentEnabled());
-
-                builder.defaultTalentAdd(engine.getGenerateTalent());
+                // 4.2.0 已移除（生成子代理改为委派 general 并在 prompt 里写明角色）；旧定义里写了它只告警、不装配
+                if (GENERATE_REMOVED_WARNED.compareAndSet(false, true)) {
+                    LOG.warn("Tool 'generate' was removed in 4.2.0 and is ignored (agent: {}); "
+                            + "delegate to 'general' with role instructions in the task prompt instead", metadata.getName());
+                }
                 break;
             }
 

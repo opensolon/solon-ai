@@ -164,7 +164,7 @@ public final class AgentMentions {
     }
 
     /**
-     * 会话感知版：本会话的会话级子代理（{@code generate(saveToFile=false)}）也能被 {@code @提及}
+     * 带会话的版本（解析口径同 {@link HarnessEngine#resolveAgent}）
      *
      * @since 4.2.0
      */

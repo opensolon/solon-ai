@@ -53,7 +53,6 @@ class HarnessEngineTalentAccessorTest {
         assertNotNull(e.getTaskTalent());
         assertNotNull(e.getCodeTalent());
         assertNotNull(e.getMemoryTalent());
-        assertNotNull(e.getGenerateTalent());
         assertNotNull(e.getCodeSearchTalent());
         assertNotNull(e.getClockTalent());
         assertNotNull(e.getWebsearchTalent());

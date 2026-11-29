@@ -46,8 +46,7 @@ public class AgentManager {
     /**
      * 封口（SERVER 模式在 {@code build()} 末尾调用）：之后 {@link #addAgent}、{@link #clear}、
      * {@link #disallowAgent} 与 {@link #allowAgent} 抛
-     * {@link IllegalStateException}。{@link #addAgentIfAbsent} 不受封口影响：它永不覆盖、也不遮蔽已有定义，
-     * 运行期新增全局子代理由调用方的策略把关（如 {@code agentPersistPolicy}）。
+     * {@link IllegalStateException}；{@link #addAgentIfAbsent} 同样受封口约束（原先为模型创建全局子代理豁免，generate 移除后不再需要）。
      *
      * @since 4.2.0
      */
@@ -71,6 +70,7 @@ public class AgentManager {
      * @return true = 已注册；false = 已有同名定义（未做任何修改）
      */
     public synchronized boolean addAgentIfAbsent(AgentDefinition agentDefinition) {
+        assertNotSealed("addAgentIfAbsent");
         if (hasAgent(agentDefinition.getName())) {
             return false;
         }

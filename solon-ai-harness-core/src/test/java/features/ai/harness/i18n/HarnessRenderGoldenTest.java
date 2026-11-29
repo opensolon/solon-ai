@@ -7,14 +7,11 @@ import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.intercept.HITL;
 import org.noear.solon.ai.agent.react.intercept.HITLTask;
 import org.noear.solon.ai.agent.session.SessionRuns;
-import org.noear.solon.ai.chat.ChatSession;
 import org.noear.solon.ai.chat.content.ImageBlock;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.InterruptPlan;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
-import org.noear.solon.ai.harness.agent.GenerateTalent;
-import org.noear.solon.ai.harness.agent.SessionAgents;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.command.AbsCommand;
 import org.noear.solon.ai.harness.command.Command;
@@ -35,10 +32,8 @@ import org.noear.solon.ai.harness.hitl.WebToolStrategy;
 import org.noear.solon.ai.harness.hitl.WriteToolStrategy;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputAttachments;
-import org.noear.solon.ai.harness.input.InputOrigin;
 import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
-import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.i18n.testkit.GoldenFiles;
 import org.noear.solon.lang.Nullable;
 import reactor.core.Disposable;
@@ -48,7 +43,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -92,7 +86,6 @@ public class HarnessRenderGoldenTest {
     static Map<String, String> renderOf(Path ws, Locale locale, String suffix) throws Throwable {
         Map<String, String> out = new LinkedHashMap<>();
         renderTask(out, ws, locale, suffix);
-        renderGenerate(out, ws, locale, suffix);
         renderHitl(out, locale, suffix);
         renderCommands(out, ws, locale, suffix);
         renderInput(out, ws, locale, suffix);
@@ -119,6 +112,7 @@ public class HarnessRenderGoldenTest {
         TaskTalent talent = engine.getTaskTalent();
         String cwd = ws.toString();
         String tag = tag(locale);
+        AgentSession s1 = engine.getSession("s1");
 
         if (locale == null) {
             //description(null) 没有请求上下文：默认语言
@@ -127,12 +121,12 @@ public class HarnessRenderGoldenTest {
         out.put("task_instruction" + suffix, talent.getInstruction(prompt(locale)));
         out.put("task_tools", GoldenFiles.dumpTools(talent.getTools(prompt(locale))));
 
-        //会话级子代理清单
-        AgentSession s1 = engine.getSession("s1");
-        engine.getGenerateTalent().generate("helper", "helper desc", "sp", null, null, false, cwd, "s1",null);
-        Prompt prompt = prompt(locale);
-        prompt.attrs().put(ChatSession.ATTR_SESSIONID, "s1");
-        out.put("task_instruction_session" + suffix, talent.getInstruction(prompt));
+        //没有可用工具的子代理（另起引擎，不影响上面的清单金样）
+        HarnessEngine bareEngine = HarnessFixtures.engine(ws.resolve("task-bare"));
+        AgentDefinition bare = AgentDefinition.builder().name("bare").description("bare desc").build();
+        bare.getMetadata().setTools(null);
+        bareEngine.getAgentManager().addAgent(bare);
+        out.put("task_instruction_bare" + suffix, bareEngine.getTaskTalent().getInstruction(prompt(locale)));
 
         //嵌套委派
         ThreadLocal<Boolean> depth = (ThreadLocal<Boolean>) HarnessFixtures.getStatic(TaskTalent.class, "TASK_DEPTH");
@@ -262,48 +256,6 @@ public class HarnessRenderGoldenTest {
         } finally {
             running.remove(id);
         }
-    }
-
-    // ---------------- GenerateTalent ----------------
-
-    static void renderGenerate(Map<String, String> out, Path ws, Locale locale, String suffix) throws Throwable {
-        HarnessEngine engine = HarnessFixtures.engine(ws.resolve("gen"));
-        GenerateTalent talent = engine.getGenerateTalent();
-        String cwd = ws.toString();
-        String tag = tag(locale);
-        engine.getSession("s1");
-
-        out.put("generate_tools", GoldenFiles.dumpTools(talent.getTools(prompt(locale))));
-        out.put("generate_bad_name" + suffix, talent.generate("bad name", "d", "sp", null, null, false, cwd, "s1", tag).getContent());
-        // main 不在清单里：保留名（清单里的内置代理如 explore 走「已存在」，见 GenerateConflictTest）
-        out.put("generate_reserved" + suffix, talent.generate(AgentDefinition.AGENT_MAIN, "d", "sp", null, null, false, cwd, "s1", tag).getContent());
-        out.put("generate_no_session" + suffix, talent.generate("a1", "d", "sp", null, null, false, cwd, "no-such-session", tag).getContent());
-        out.put("generate_session_ok" + suffix, talent.generate("a1", "d1", "sp", null, null, false, cwd, "s1", tag).getContent());
-        out.put("generate_session_dup" + suffix, talent.generate("a1", "d1", "sp", null, null, false, cwd, "s1", tag).getContent());
-        out.put("generate_global_ok" + suffix, talent.generate("g1", "dg", "sp", null, null, true, cwd, "s1", tag).getContent());
-        out.put("generate_global_dup" + suffix, talent.generate("g1", "dg", "sp", null, null, true, cwd, "s1", tag).getContent());
-        out.put("generate_session_vs_global" + suffix, talent.generate("g1", "dg", "sp", null, null, false, cwd, "s1", tag).getContent());
-
-        // 名字被不在清单里的定义占用（隐藏）：只能换名
-        engine.getAgentManager().addAgentIfAbsent(AgentDefinition.builder().name("h1").description("hidden desc").hidden(true).build());
-        out.put("generate_name_taken" + suffix, talent.generate("h1", "dh", "sp", null, null, false, cwd, "s1", tag).getContent());
-
-        // 会话级数量已达上限
-        engine.getSession("s-full");
-        for (int i = 0; i < SessionAgents.MAX_PER_SESSION; i++) {
-            talent.generate("f" + i, "df", "sp", null, null, false, cwd, "s-full", tag);
-        }
-        out.put("generate_session_full" + suffix, talent.generate("f-more", "df", "sp", null, null, false, cwd, "s-full", tag).getContent());
-
-        String agentPath = engine.getHarnessAgents() + "g2.md";
-        engine.getWorkspaceSource().writeString(agentPath, "x");
-        out.put("generate_file_exists" + suffix, talent.generate("g2", "dg", "sp", null, null, true, cwd, "s1", tag).getContent()
-                .replace(agentPath, "<agentPath>"));
-
-        HarnessEngine denied = HarnessFixtures.builder(ws.resolve("gen2"))
-                .agentPersistPolicy((s, d) -> false)
-                .build();
-        out.put("generate_global_denied" + suffix, denied.getGenerateTalent().generate("g3", "dg", "sp", null, null, true, cwd, "s1", tag).getContent());
     }
 
     // ---------------- HITL ----------------

@@ -8,7 +8,6 @@ import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
 import org.noear.solon.ai.harness.agent.AgentManager;
-import org.noear.solon.ai.harness.agent.GenerateTalent;
 import org.noear.solon.ai.mount.Mount;
 import org.noear.solon.ai.mount.MountType;
 import org.noear.solon.ai.mount.source.FileMountSource;
@@ -86,29 +85,6 @@ class AgentDisableTest {
         am.allowAgent("plan");
         assertNotNull(engine.resolveAgent(null, "plan"));
         assertTrue(listed(engine, "plan"));
-
-        // 会话级子代理同名也被挡下
-        AgentSession s1 = sessions.computeIfAbsent("s1", InMemoryAgentSession::of);
-        String r = new GenerateTalent(engine).generate("helper", "d", "p", null, null, false, null, "s1", null).getContent();
-        assertTrue(r.startsWith("[OK]"), r);
-        assertNotNull(engine.resolveAgent(s1, "helper"));
-        am.disallowAgent("helper");
-        assertNull(engine.resolveAgent(s1, "helper"));
-    }
-
-    @Test
-    void generateWorksWithoutGeneralAndRejectsDisallowedNames() {
-        HarnessEngine engine = builder().disallowedAgentsAdd("general", "blocked").build();
-        sessions.computeIfAbsent("s1", InMemoryAgentSession::of);
-        GenerateTalent gen = new GenerateTalent(engine);
-
-        String ok = gen.generate("helper", "d", "you are helper", null, null, false, null, "s1", null).getContent();
-        assertTrue(ok.startsWith("[OK]"), ok);
-        assertNotNull(engine.resolveAgent(sessions.get("s1"), "helper"));
-
-        String blocked = gen.generate("blocked", "d", "p", null, null, false, null, "s1", null).getContent();
-        assertTrue(blocked.startsWith("ERROR"), blocked);
-        assertNull(engine.resolveAgent(sessions.get("s1"), "blocked"));
     }
 
     @Test

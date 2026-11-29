@@ -17,10 +17,7 @@ package org.noear.solon.ai.harness;
 
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.noear.solon.ai.agent.history.HistoryPolicy;
-import org.noear.solon.ai.harness.agent.AgentDefinition;
-import org.noear.solon.ai.agent.AgentSession;
 import java.util.concurrent.ExecutorService;
-import java.util.function.BiPredicate;
 import org.noear.solon.ai.harness.command.CommandRegistry;
 import org.noear.solon.ai.harness.session.SessionOwnership;
 import org.noear.solon.ai.mount.source.FileMountSource;
@@ -643,9 +640,6 @@ class HarnessOptions implements NonSerializable {
         return cwdPolicy;
     }
 
-    /** 全局子代理持久化策略（null = 按 runtimeMutable） */
-    private volatile BiPredicate<AgentSession, AgentDefinition> agentPersistPolicy;
-
     /** 子代理执行器（null = 引擎私有） */
     private volatile ExecutorService taskExecutor;
 
@@ -655,14 +649,6 @@ class HarnessOptions implements NonSerializable {
 
     void setTaskExecutor(ExecutorService taskExecutor) {
         this.taskExecutor = taskExecutor;
-    }
-
-    BiPredicate<AgentSession, AgentDefinition> getAgentPersistPolicy() {
-        return agentPersistPolicy;
-    }
-
-    void setAgentPersistPolicy(BiPredicate<AgentSession, AgentDefinition> agentPersistPolicy) {
-        this.agentPersistPolicy = agentPersistPolicy;
     }
 
     void setCwdPolicy(Predicate<String> cwdPolicy) {

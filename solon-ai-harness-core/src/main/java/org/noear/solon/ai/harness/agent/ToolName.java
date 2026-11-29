@@ -32,7 +32,6 @@ import java.util.*;
 @Preview("4.0.4")
 public enum ToolName {
     TOOL_HITL("hitl"),
-    TOOL_GENERATE("generate"),
 
     TOOL_OPENAPI("openapi"),
     TOOL_MCP("mcp"),
@@ -58,9 +57,9 @@ public enum ToolName {
 
     /** 终端工具组（read / write / edit / bash），对应 {@code pi} 这个势力名 */
     TOOL_PI("pi"),
-    /** 全部公有工具组（{@code *}）：不含 task / generate 等私有工具 */
+    /** 全部公有工具组（{@code *}）：不含 task 等私有工具 */
     TOOL_ALL_PUBLIC("*"),
-    /** 完整工具组（{@code **}）：公有 + 私有（含 task / generate / mcp / hitl 等） */
+    /** 完整工具组（{@code **}）：公有 + 私有（含 task / mcp / hitl 等） */
     TOOL_ALL_FULL("**"),
     ;
 
@@ -82,14 +81,14 @@ public enum ToolName {
     /** 四个终端工具 */
     private static final ToolName[] GROUP_PI = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_BASH};
 
-    /** 公有工具（不含委派 task/generate 等私有工具） */
+    /** 公有工具（不含委派 task 等私有工具） */
     private static final ToolName[] GROUP_PUBLIC = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_GLOB, TOOL_GREP, TOOL_LS,
             TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH, TOOL_LSP};
 
     /** 完整工具（公有 + 私有） */
     private static final ToolName[] GROUP_FULL = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_GLOB, TOOL_GREP, TOOL_LS,
             TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH,
-            TOOL_TASK, TOOL_GENERATE, TOOL_MCP, TOOL_OPENAPI, TOOL_HITL, TOOL_LSP, TOOL_MEMORY};
+            TOOL_TASK, TOOL_MCP, TOOL_OPENAPI, TOOL_HITL, TOOL_LSP, TOOL_MEMORY};
 
     /**
      * 把工具名展开为具体工具名列表（分组名按固定顺序展开；其它名称原样返回单元素列表）。
@@ -129,7 +128,6 @@ public enum ToolName {
         runtime("memory", "memory_search", "memory_recall", "memory_extract", "memory_prune", "memory_consolidate");
         runtime("task", TaskTalent.TOOL_TASK, TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP);
         runtime("subagent", TaskTalent.TOOL_TASK, TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP);
-        runtime("generate", "generate");
         runtime("mcp", "search_tools", "list_server_tools", "get_tool_detail", "call_tool");
         runtime("openapi", "search_apis", "get_api_detail", "call_api");
         runtime("restapi", "search_apis", "get_api_detail", "call_api");

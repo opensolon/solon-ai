@@ -7,8 +7,6 @@ task.description: |-
   子代理调度专家：将复杂任务拆解并委派给专项子代理（如 explore, plan, bash 等），互不依赖的任务可在后台并行。
 task.instruction.agents_title: |-
   ## 当前可用的子代理
-task.instruction.session_agents_title: |-
-  ## 本会话专用的子代理（仅当前会话可用，同样通过 task / task_start 调用）
 task.instruction.agent_tools: |-
   〔可用工具：{tools}〕
 task.instruction.agent_tools_none: |-
@@ -20,6 +18,7 @@ task.instruction.strategy: |-
   3. **上下文感知**: 必须在 prompt 中提供任务所需的全部背景，子代理无法看到主会话的完整历史。
   4. **接着做**: 结果里的 `task_id` 可用来接着该任务做（子代理保留之前的上下文）：失败时带上它从断点重试，完成后也可带上它追问或补充要求；`failure_kind` 为 `rate_limit`、`upstream_unavailable` 表示子代理内部已重试过，请减少同时启动的任务或稍后再试，短时间内反复失败就结束本轮并告知用户。
   5. **后台任务**: 启动后可以做与之不冲突的工作（不要改它们正在处理的文件），没有别的事可做就调用 `task_wait`，不要轮询。给出最终回答前，必须收回或停止全部后台任务：本轮结束时未收回的会被取消（之后仍可用 `task_id` 接着做）。
+  6. **按角色委派**: 优先委派给清单里职能匹配的子代理；没有专门的子代理时，委派给通用子代理（如 general），并在 prompt 里写明角色、约束与输出格式。
 task.error.nested_task: |-
   子代理不允许再委派任务（最多一层）。请直接完成当前任务，或把需要的内容整理进 prompt 后自行执行。
 task.error.load_failed: |-
@@ -60,37 +59,6 @@ task.async.unknown: |-
   本轮没有后台任务 {task_id}（可能已随之前的轮次结束，或 ID 有误）。如需接着做，请用 task 或 task_start 带上该 task_id。
 task.stop.done: |-
   已按要求停止。
-
-# ---- 子代理生成（generate）----
-generate.error.bad_name: |-
-  name 标识符不合法，仅允许使用英文字符、数字、下划线或中划线。
-generate.error.reserved: |-
-  '{name}' 是保留名，请换一个名字。
-generate.error.exists: |-
-  子代理 '{name}' 已存在（职能：{description}），无需重新创建，可直接调用。generate 不能修改或覆盖已有子代理；如需不同的职能，请换一个名字新建。
-generate.error.name_taken: |-
-  名字 '{name}' 已被占用（该子代理不在可用清单中，不能调用也不能覆盖），请换一个名字。
-generate.error.global_denied: |-
-  当前环境不允许创建全局子代理。请改用 saveToFile=false（仅本会话可用）。
-generate.error.file_exists: |-
-  代理定义文件已存在：{path}，不能覆盖，请换一个名字。
-generate.error.no_session: |-
-  缺少会话上下文，无法创建仅本会话可用的子代理。
-generate.error.session_full: |-
-  本会话的会话级子代理数量已达上限（{max}），无法再创建，请复用「本会话专用的子代理」清单里已有的子代理。
-generate.error.failed: |-
-  创建子代理失败: {error}
-generate.ok: |-
-  子代理创建成功（{scope}）！
-
-  **标识**: {name}
-  **描述**: {description}
-
-  现在可以使用 `task(agent_name="{name}", description="...", prompt="...")` 调用（后台运行用 `task_start`）。本轮系统指令里的子代理清单不会刷新，请以此结果为准，不要重复创建。
-generate.scope.global: |-
-  全局
-generate.scope.session: |-
-  仅本会话
 
 # ---- 人工介入（HITL）----
 hitl.path_traversal: |-

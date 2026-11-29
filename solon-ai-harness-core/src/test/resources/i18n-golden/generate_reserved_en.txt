@@ -1,1 +1,0 @@
-ERROR: 'main' is a reserved name; please choose another one.

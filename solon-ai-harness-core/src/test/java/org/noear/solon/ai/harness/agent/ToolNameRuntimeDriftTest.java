@@ -53,7 +53,6 @@ class ToolNameRuntimeDriftTest {
         talents.put("codesearch", engine.getCodeSearchTalent());
         talents.put("memory", engine.getMemoryTalent());
         talents.put("task", engine.getTaskTalent());
-        talents.put("generate", engine.getGenerateTalent());
         talents.put("mcp", engine.getMcpGatewayTalent());
         talents.put("openapi", engine.getOpenApiGatewayTalent());
         talents.put("lsp", engine.getLspTalent());

@@ -31,7 +31,6 @@ import reactor.core.publisher.FluxSink;
 
 import java.nio.file.Path;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -240,25 +239,6 @@ public class HarnessI18nScenarioTest {
         op.description = "d1";
         op.prompt = "p1";
         return op;
-    }
-
-    // ---------------- GenerateTalent ----------------
-
-    @Test
-    public void testGenerateFailed() {
-        for (Locale locale : LOCALES) {
-            HarnessEngine engine = HarnessFixtures.builder(workspace.resolve("gf" + AiI18n.toTag(locale)))
-                    .agentPersistPolicy((s, d) -> {
-                        throw new IllegalStateException("boom");
-                    })
-                    .build();
-            engine.getSession("s1");
-
-            String out = engine.getGenerateTalent().generate("g1", "dg", "sp", null, null, true,
-                    workspace.toString(), "s1", AiI18n.toTag(locale)).getContent();
-            assertEquals(expect(locale, "ERROR: 创建子代理失败: boom",
-                    "ERROR: " + en(HarnessI18nKeys.GENERATE_ERROR_FAILED, "error", "boom")), out);
-        }
     }
 
     // ---------------- HITL ----------------
