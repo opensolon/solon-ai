@@ -9,6 +9,10 @@ task.instruction.agents_title: |-
   ## 当前可用的子代理
 task.instruction.session_agents_title: |-
   ## 本会话专用的子代理（仅当前会话可用，同样通过 task / task_start 调用）
+task.instruction.agent_tools: |-
+  〔可用工具：{tools}〕
+task.instruction.agent_tools_none: |-
+  无
 task.instruction.strategy: |-
   ## 任务分配策略：
   1. **优先并行**: 当任务可以被拆分为互不干扰的独立单元（例如：不同的模块开发、多路搜索）时，用 `task_start` 在后台逐个启动（每次一个任务），再用 `task_wait` 收回结果；只有一个任务时直接用 `task`。

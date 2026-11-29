@@ -421,7 +421,7 @@ public class TaskTalent extends AbsTalent {
         sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_AGENTS_TITLE)).append("\n");
         sb.append("<available_agents>\n");
         for (AgentDefinition agent : engine.getAgentManager().getAgents()) {
-            sb.append(String.format("  - \"%s\": %s\n", agent.getName(), engine.getAgentDescription(agent, locale)));
+            appendAgentLine(sb, agent, engine.getAgentDescription(agent, locale), locale);
         }
         sb.append("</available_agents>\n\n");
 
@@ -431,6 +431,19 @@ public class TaskTalent extends AbsTalent {
         sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_STRATEGY)).append("\n");
 
         return sb.toString();
+    }
+
+    /**
+     * 清单里的一行：名字、职能与可用工具（见 {@link AgentTools}）。
+     * 写出工具，主代理不必去读定义文件就能判断能否委派（读不到时会转而另建同职能的子代理）。
+     */
+    private void appendAgentLine(StringBuilder sb, AgentDefinition agent, @Nullable String description, Locale locale) {
+        List<String> tools = AgentTools.availableOf(engine, agent);
+        String toolsText = tools.isEmpty()
+                ? HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_AGENT_TOOLS_NONE)
+                : String.join(", ", tools);
+        sb.append(String.format("  - \"%s\": %s %s\n", agent.getName(), description,
+                HarnessI18n.fmt(locale, HarnessI18nKeys.TASK_INSTRUCTION_AGENT_TOOLS, "tools", toolsText)));
     }
 
     /** prompt 携带的会话（只取已存在的：列清单不能顺带把会话建出来）；没有返回 null */
@@ -448,7 +461,7 @@ public class TaskTalent extends AbsTalent {
      * <p>按 prompt 携带的会话 ID 现查会话：清单只对创建它的会话可见，其它会话的请求查不到，自然不列；
      * 与委派时的解析（{@link HarnessEngine#resolveAgent}）同一来源，不再经请求上下文转递。</p>
      */
-    private static void appendSessionAgents(@Nullable AgentSession session, Locale locale, StringBuilder sb) {
+    private void appendSessionAgents(@Nullable AgentSession session, Locale locale, StringBuilder sb) {
         Collection<String> names = SessionAgents.names(session);
         if (names.isEmpty()) {
             return;
@@ -459,7 +472,7 @@ public class TaskTalent extends AbsTalent {
         for (String name : names) {
             AgentDefinition agent = SessionAgents.get(session, name);
             if (agent != null) {
-                sb.append(String.format("  - \"%s\": %s\n", agent.getName(), agent.getDescription()));
+                appendAgentLine(sb, agent, agent.getDescription(), locale);
             }
         }
         sb.append("</session_agents>\n\n");

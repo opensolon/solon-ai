@@ -31,6 +31,10 @@ public final class HarnessI18nKeys {
     public static final String TASK_DESCRIPTION = "task.description";
     public static final String TASK_INSTRUCTION_AGENTS_TITLE = "task.instruction.agents_title";
     public static final String TASK_INSTRUCTION_SESSION_AGENTS_TITLE = "task.instruction.session_agents_title";
+    /** 子代理清单里每项的可用工具；变量 tools */
+    public static final String TASK_INSTRUCTION_AGENT_TOOLS = "task.instruction.agent_tools";
+    /** 子代理没有可用工具 */
+    public static final String TASK_INSTRUCTION_AGENT_TOOLS_NONE = "task.instruction.agent_tools_none";
     public static final String TASK_INSTRUCTION_STRATEGY = "task.instruction.strategy";
     public static final String TASK_ERROR_NESTED_TASK = "task.error.nested_task";
     /**

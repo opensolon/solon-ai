@@ -143,6 +143,11 @@ public enum ToolName {
         BUILTIN_RUNTIME.addAll(Arrays.asList(runtimeNames));
     }
 
+    /** 是否已登记的逻辑名（与 AgentFactory 装配的工具名同一份；分组名不算） */
+    static boolean isMapped(String name) {
+        return RUNTIME.containsKey(name);
+    }
+
     /** 逻辑名对应的运行时工具名（未知名称原样返回单元素列表，视为运行时名） */
     public static List<String> runtimeNamesOf(String name) {
         List<String> list = RUNTIME.get(name);
