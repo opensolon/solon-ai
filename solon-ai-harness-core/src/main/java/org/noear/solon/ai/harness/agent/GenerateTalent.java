@@ -24,6 +24,7 @@ import org.noear.solon.ai.harness.i18n.HarnessI18n;
 import org.noear.solon.ai.harness.i18n.HarnessI18nKeys;
 import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.annotation.Param;
+import org.noear.solon.lang.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,12 +52,15 @@ public class GenerateTalent extends AbsTalent {
      * <p>失败返回 {@link ToolResult#error(String)}（文本带 {@code ERROR: } 前缀），成功返回
      * {@link ToolResult#success(String)}（文本带 {@code [OK] } 前缀）。</p>
      *
+     * <p>只新建、不修改：名字已被占用时一律拒绝（全局与会话级都不覆盖），提示按模型能否直接调用给出下一步（见 {@link #conflictOf}）。</p>
+     *
      * @param __locale 请求语言（由工具上下文注入；null 为默认语言）
      * @since 4.2
      */
     @ToolMapping(name = "generate",
             description = "动态构建一个具备特定专家知识和工具权限的子代理。用于将复杂大任务拆解给垂直领域的‘虚拟专家’执行。\n" +
-                    "- 只有当‘当前可用代理列表’中无匹配项时，才允许调用此工具。\n" +
+                    "- 只有当系统指令中「当前可用的子代理」与「本会话专用的子代理」清单里都没有能胜任的代理时，才允许调用此工具；已有的直接用 task 调用。\n" +
+                    "- 只能新建，不能修改或覆盖已有的子代理（同名一律拒绝）；本轮新建的子代理不会出现在清单里，以本工具的返回结果为准。\n" +
                     "- 创建前应查阅相关知识库和技能，以确保 systemPrompt 的专业性。")
     public ToolResult generate(
             @Param(name = "name", description = "子代理的唯一英文标识符（如 code_reviewer）") String name,
@@ -90,13 +94,15 @@ public class GenerateTalent extends AbsTalent {
             return err(HarnessI18n.get(locale, HarnessI18nKeys.GENERATE_ERROR_BAD_NAME));
         }
 
-        // 保留名（main / general / 内置代理）不可创建：同名会把所有会话的内置代理换成模型生成的提示词
-        // 被禁用的名字也不可创建：建出来也解析不到
-        if (engine.isReservedAgentName(name) || engine.getAgentManager().getDisallowedAgents().contains(name)) {
-            return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_RESERVED, "name", name));
-        }
-
         try {
+            final AgentSession session = engine.getSessionOrNull(__sessionId);
+
+            // 名字已被占用（含保留名、禁用名）一律不覆盖；按模型能否直接调用给出下一步
+            String conflict = conflictOf(session, name, locale);
+            if (conflict != null) {
+                return err(conflict);
+            }
+
             AgentDefinition definition = new AgentDefinition();
 
             definition.setSystemPrompt(systemPrompt);
@@ -109,13 +115,9 @@ public class GenerateTalent extends AbsTalent {
             definition.getMetadata().setSkills(skills);
 
             boolean shouldSave = saveToFile != null && saveToFile;
-            AgentSession session = engine.getSessionOrNull(__sessionId);
 
             if (shouldSave) {
-                // 全局：同名不覆盖（含挂载目录与已有文件），且受持久化策略约束（SERVER 缺省拒绝）
-                if (engine.getAgentManager().hasAgent(name)) {
-                    return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_GLOBAL_EXISTS, "name", name));
-                }
+                // 全局：受持久化策略约束（SERVER 缺省拒绝）
                 if (engine.getAgentPersistPolicy().test(session, definition) == false) {
                     return err(HarnessI18n.get(locale, HarnessI18nKeys.GENERATE_ERROR_GLOBAL_DENIED));
                 }
@@ -125,7 +127,8 @@ public class GenerateTalent extends AbsTalent {
                     return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_FILE_EXISTS, "path", agentPath));
                 }
                 if (engine.getAgentManager().addAgentIfAbsent(definition) == false) {
-                    return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_GLOBAL_EXISTS, "name", name));
+                    // 并发下同名先一步登记
+                    return err(conflictOrTaken(session, name, locale));
                 }
                 engine.getWorkspaceSource().writeString(agentPath, definition.toMarkdown());
                 if (LOG.isDebugEnabled()) {
@@ -136,11 +139,10 @@ public class GenerateTalent extends AbsTalent {
                 if (session == null) {
                     return err(HarnessI18n.get(locale, HarnessI18nKeys.GENERATE_ERROR_NO_SESSION));
                 }
-                if (engine.getAgentManager().hasAgent(name)) {
-                    return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_CONFLICT_GLOBAL, "name", name));
-                }
                 if (SessionAgents.putIfAbsent(session, definition, SessionAgents.MAX_PER_SESSION) == false) {
-                    return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_SESSION_FULL,
+                    // 并发下同名先一步登记，否则就是已达上限
+                    String raced = conflictOf(session, name, locale);
+                    return err(raced != null ? raced : HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_SESSION_FULL,
                             "max", SessionAgents.MAX_PER_SESSION));
                 }
                 session.updateSnapshot();
@@ -156,6 +158,80 @@ public class GenerateTalent extends AbsTalent {
             LOG.error("创建子代理失败: name={}, error={}", name, e.getMessage(), e);
             return err(HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_FAILED, "error", e.getMessage()));
         }
+    }
+
+    /** 现有职能在提示里的最大长度（只为帮模型判断复用还是换名，不必完整） */
+    private static final int MAX_DESCRIPTION_CHARS = 200;
+
+    /**
+     * 名字的占用提示（与系统指令里的子代理清单、task 的解析同口径）；未被占用返回 null。
+     *
+     * <ul>
+     *   <li>清单里有（模型可直接调用）：已存在，附现有职能，引导直接调用或换名；</li>
+     *   <li>保留名（main / general / 内置代理）且不在清单里：保留名；</li>
+     *   <li>其它占用（隐藏、停用、被禁用的定义，或不可用的会话级定义）：只说已被占用、请换名，不透露定义内容。</li>
+     * </ul>
+     */
+    private @Nullable String conflictOf(@Nullable AgentSession session, String name, Locale locale) {
+        AgentDefinition listed = listedAgentOf(session, name);
+        if (listed != null) {
+            return HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_EXISTS,
+                    "name", name, "description", brief(engine.getAgentDescription(listed, locale)));
+        }
+
+        if (engine.isReservedAgentName(name)) {
+            return HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_RESERVED, "name", name);
+        }
+
+        AgentManager manager = engine.getAgentManager();
+        if (manager.getDisallowedAgents().contains(name) || manager.hasAgent(name)
+                || SessionAgents.get(session, name) != null) {
+            return HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_NAME_TAKEN, "name", name);
+        }
+
+        return null;
+    }
+
+    /** 已确认被占用时的提示（{@link #conflictOf} 判不出来时按「已被占用」兜底） */
+    private String conflictOrTaken(@Nullable AgentSession session, String name, Locale locale) {
+        String conflict = conflictOf(session, name, locale);
+        return conflict != null ? conflict
+                : HarnessI18n.fmt(locale, HarnessI18nKeys.GENERATE_ERROR_NAME_TAKEN, "name", name);
+    }
+
+    /**
+     * 系统指令清单里列出的同名子代理：本会话的会话级子代理优先（同 {@link HarnessEngine#resolveAgent}），
+     * 其次引擎级的可见代理（{@link AgentManager#getAgents()}，不含隐藏与不可用的）。不在清单里返回 null。
+     */
+    private @Nullable AgentDefinition listedAgentOf(@Nullable AgentSession session, String name) {
+        AgentDefinition local = SessionAgents.get(session, name);
+        if (local != null) {
+            // 会话级同名遮蔽引擎级：它不可用时，这个名字在本会话里就调不到
+            return engine.getAgentManager().isAvailable(local) ? local : null;
+        }
+
+        for (AgentDefinition agent : engine.getAgentManager().getAgents()) {
+            if (name.equals(agent.getName())) {
+                return agent;
+            }
+        }
+        return null;
+    }
+
+    /** 职能摘要：压成一行并限长；没有描述时为 "-" */
+    private static String brief(@Nullable String description) {
+        if (description == null || description.trim().isEmpty()) {
+            return "-";
+        }
+        String text = description.trim().replaceAll("\\s+", " ");
+        if (text.length() <= MAX_DESCRIPTION_CHARS) {
+            return text;
+        }
+        int cut = MAX_DESCRIPTION_CHARS;
+        if (Character.isHighSurrogate(text.charAt(cut - 1))) {
+            cut--;
+        }
+        return text.substring(0, cut) + "...";
     }
 
     /**

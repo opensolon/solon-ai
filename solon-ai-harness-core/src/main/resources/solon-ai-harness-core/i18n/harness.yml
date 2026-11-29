@@ -62,18 +62,18 @@ generate.error.bad_name: |-
   Invalid name: only English letters, digits, underscores and hyphens are allowed.
 generate.error.reserved: |-
   '{name}' is a reserved name; please choose another one.
-generate.error.global_exists: |-
-  A global subagent with the same name already exists and will not be overwritten: {name}
+generate.error.exists: |-
+  Subagent '{name}' already exists (role: {description}); there is no need to create it again, call it directly. generate cannot modify or overwrite an existing subagent; for a different role, create one with another name.
+generate.error.name_taken: |-
+  The name '{name}' is already taken (that subagent is not in the available list, so it can neither be called nor overwritten); please choose another name.
 generate.error.global_denied: |-
   Creating global subagents is not allowed in the current environment. Use saveToFile=false instead (available in this session only).
 generate.error.file_exists: |-
-  The agent definition file already exists and will not be overwritten: {path}
+  The agent definition file already exists: {path}; it cannot be overwritten, please choose another name.
 generate.error.no_session: |-
   Missing session context; cannot create a session-only subagent.
-generate.error.conflict_global: |-
-  Same name as a global subagent: {name}; please choose another one.
 generate.error.session_full: |-
-  This session already has a subagent with the same name, or the number of session subagents has reached the limit ({max}).
+  This session has reached the limit of session subagents ({max}), so no more can be created; reuse one of the subagents already listed for this session.
 generate.error.failed: |-
   Failed to create the subagent: {error}
 generate.ok: |-
@@ -82,7 +82,7 @@ generate.ok: |-
   **Name**: {name}
   **Description**: {description}
 
-  You can now call it with `task(name="{name}", prompt="...")`.
+  You can now call it with `task(agent_name="{name}", description="...", prompt="...")` (use `task_start` to run it in the background). The subagent list in this round's system instructions is not refreshed; rely on this result and do not create it again.
 generate.scope.global: |-
   global
 generate.scope.session: |-

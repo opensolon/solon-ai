@@ -1,1 +1,1 @@
-ERROR: A global subagent with the same name already exists and will not be overwritten: g1
+ERROR: Subagent 'g1' already exists (role: dg); there is no need to create it again, call it directly. generate cannot modify or overwrite an existing subagent; for a different role, create one with another name.

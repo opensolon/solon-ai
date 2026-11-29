@@ -62,18 +62,18 @@ generate.error.bad_name: |-
   name 标识符不合法，仅允许使用英文字符、数字、下划线或中划线。
 generate.error.reserved: |-
   '{name}' 是保留名，请换一个名字。
-generate.error.global_exists: |-
-  已存在同名的全局子代理，不覆盖：{name}
+generate.error.exists: |-
+  子代理 '{name}' 已存在（职能：{description}），无需重新创建，可直接调用。generate 不能修改或覆盖已有子代理；如需不同的职能，请换一个名字新建。
+generate.error.name_taken: |-
+  名字 '{name}' 已被占用（该子代理不在可用清单中，不能调用也不能覆盖），请换一个名字。
 generate.error.global_denied: |-
   当前环境不允许创建全局子代理。请改用 saveToFile=false（仅本会话可用）。
 generate.error.file_exists: |-
-  代理定义文件已存在，不覆盖：{path}
+  代理定义文件已存在：{path}，不能覆盖，请换一个名字。
 generate.error.no_session: |-
   缺少会话上下文，无法创建仅本会话可用的子代理。
-generate.error.conflict_global: |-
-  与全局子代理同名：{name}，请换一个名字。
 generate.error.session_full: |-
-  本会话已有同名子代理，或会话级子代理数量已达上限（{max}）。
+  本会话的会话级子代理数量已达上限（{max}），无法再创建，请复用「本会话专用的子代理」清单里已有的子代理。
 generate.error.failed: |-
   创建子代理失败: {error}
 generate.ok: |-
@@ -82,7 +82,7 @@ generate.ok: |-
   **标识**: {name}
   **描述**: {description}
 
-  现在可以使用 `task(name="{name}", prompt="...")` 来调用。
+  现在可以使用 `task(agent_name="{name}", description="...", prompt="...")` 调用（后台运行用 `task_start`）。本轮系统指令里的子代理清单不会刷新，请以此结果为准，不要重复创建。
 generate.scope.global: |-
   全局
 generate.scope.session: |-

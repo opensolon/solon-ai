@@ -3,4 +3,4 @@
 **Name**: g1
 **Description**: dg
 
-You can now call it with `task(name="g1", prompt="...")`.
+You can now call it with `task(agent_name="g1", description="...", prompt="...")` (use `task_start` to run it in the background). The subagent list in this round's system instructions is not refreshed; rely on this result and do not create it again.

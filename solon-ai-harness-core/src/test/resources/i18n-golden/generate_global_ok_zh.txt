@@ -3,4 +3,4 @@
 **标识**: g1
 **描述**: dg
 
-现在可以使用 `task(name="g1", prompt="...")` 来调用。
+现在可以使用 `task(agent_name="g1", description="...", prompt="...")` 调用（后台运行用 `task_start`）。本轮系统指令里的子代理清单不会刷新，请以此结果为准，不要重复创建。

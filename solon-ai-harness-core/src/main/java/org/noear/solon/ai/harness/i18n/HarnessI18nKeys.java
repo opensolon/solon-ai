@@ -81,19 +81,19 @@ public final class HarnessI18nKeys {
      */
     public static final String GENERATE_ERROR_RESERVED = "generate.error.reserved";
     /**
-     * 变量：name
+     * 同名子代理已在清单里（可直接调用）。变量：name, description
      */
-    public static final String GENERATE_ERROR_GLOBAL_EXISTS = "generate.error.global_exists";
+    public static final String GENERATE_ERROR_EXISTS = "generate.error.exists";
+    /**
+     * 名字被不在清单里的定义占用（隐藏、停用或被禁用）。变量：name
+     */
+    public static final String GENERATE_ERROR_NAME_TAKEN = "generate.error.name_taken";
     public static final String GENERATE_ERROR_GLOBAL_DENIED = "generate.error.global_denied";
     /**
      * 变量：path
      */
     public static final String GENERATE_ERROR_FILE_EXISTS = "generate.error.file_exists";
     public static final String GENERATE_ERROR_NO_SESSION = "generate.error.no_session";
-    /**
-     * 变量：name
-     */
-    public static final String GENERATE_ERROR_CONFLICT_GLOBAL = "generate.error.conflict_global";
     /**
      * 变量：max
      */

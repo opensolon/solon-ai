@@ -1,1 +1,1 @@
-ERROR: 'general' 是保留名，请换一个名字。
+ERROR: 'main' 是保留名，请换一个名字。

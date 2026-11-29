@@ -14,6 +14,7 @@ import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.InterruptPlan;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
 import org.noear.solon.ai.harness.agent.GenerateTalent;
+import org.noear.solon.ai.harness.agent.SessionAgents;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.command.AbsCommand;
 import org.noear.solon.ai.harness.command.Command;
@@ -274,13 +275,25 @@ public class HarnessRenderGoldenTest {
 
         out.put("generate_tools", GoldenFiles.dumpTools(talent.getTools(prompt(locale))));
         out.put("generate_bad_name" + suffix, talent.generate("bad name", "d", "sp", null, null, false, cwd, "s1", tag).getContent());
-        out.put("generate_reserved" + suffix, talent.generate(AgentDefinition.AGENT_GENERAL, "d", "sp", null, null, false, cwd, "s1", tag).getContent());
+        // main 不在清单里：保留名（清单里的内置代理如 explore 走「已存在」，见 GenerateConflictTest）
+        out.put("generate_reserved" + suffix, talent.generate(AgentDefinition.AGENT_MAIN, "d", "sp", null, null, false, cwd, "s1", tag).getContent());
         out.put("generate_no_session" + suffix, talent.generate("a1", "d", "sp", null, null, false, cwd, "no-such-session", tag).getContent());
         out.put("generate_session_ok" + suffix, talent.generate("a1", "d1", "sp", null, null, false, cwd, "s1", tag).getContent());
         out.put("generate_session_dup" + suffix, talent.generate("a1", "d1", "sp", null, null, false, cwd, "s1", tag).getContent());
         out.put("generate_global_ok" + suffix, talent.generate("g1", "dg", "sp", null, null, true, cwd, "s1", tag).getContent());
         out.put("generate_global_dup" + suffix, talent.generate("g1", "dg", "sp", null, null, true, cwd, "s1", tag).getContent());
         out.put("generate_session_vs_global" + suffix, talent.generate("g1", "dg", "sp", null, null, false, cwd, "s1", tag).getContent());
+
+        // 名字被不在清单里的定义占用（隐藏）：只能换名
+        engine.getAgentManager().addAgentIfAbsent(AgentDefinition.builder().name("h1").description("hidden desc").hidden(true).build());
+        out.put("generate_name_taken" + suffix, talent.generate("h1", "dh", "sp", null, null, false, cwd, "s1", tag).getContent());
+
+        // 会话级数量已达上限
+        engine.getSession("s-full");
+        for (int i = 0; i < SessionAgents.MAX_PER_SESSION; i++) {
+            talent.generate("f" + i, "df", "sp", null, null, false, cwd, "s-full", tag);
+        }
+        out.put("generate_session_full" + suffix, talent.generate("f-more", "df", "sp", null, null, false, cwd, "s-full", tag).getContent());
 
         String agentPath = engine.getHarnessAgents() + "g2.md";
         engine.getWorkspaceSource().writeString(agentPath, "x");
