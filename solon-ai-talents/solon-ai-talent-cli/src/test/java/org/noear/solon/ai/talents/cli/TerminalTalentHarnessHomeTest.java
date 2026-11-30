@@ -87,13 +87,13 @@ class TerminalTalentHarnessHomeTest {
         assertEquals(".solon/", talent.getHarnessHome());
         // 排除规则只来自应用侧配置（参照 opencode / deepseek-harness 都不排除自身目录）；
         // 状态数据由受保护路径读写拒绝，不靠排除规则
-        assertFalse(talent.getIgnoreRules().isIgnored(".solon"));
+        assertFalse(talent.getIgnoreRules().isIgnored(".solon", true));
         assertFalse(talent.getIgnoreRules().getAlwaysIgnored().contains(".solon"));
 
         talent.setIgnoreRules(IgnoreRules.defaults());
-        assertFalse(talent.getIgnoreRules().isIgnored(".solon"), "注入后也不自加");
-        assertFalse(talent.getIgnoreRules().isIgnored(".env"), "点号名交给 show_hidden 参数");
-        assertTrue(talent.getIgnoreRules().isIgnored(".git"));
+        assertFalse(talent.getIgnoreRules().isIgnored(".solon", true), "注入后也不自加");
+        assertFalse(talent.getIgnoreRules().isIgnored(".env", true), "点号名交给 show_hidden 参数");
+        assertTrue(talent.getIgnoreRules().isIgnored(".git", true));
     }
 
     @Test

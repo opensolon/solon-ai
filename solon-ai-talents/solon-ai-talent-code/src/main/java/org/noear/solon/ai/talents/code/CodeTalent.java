@@ -771,7 +771,7 @@ public class CodeTalent extends AbsTalent {
 
         // 1. 统一排除规则（含隐藏目录与构建产物）
         IgnoreRules rules = ignoreRules;
-        if (rules.isIgnored(pathName)) {
+        if (rules.isIgnored(pathName, true)) {
             return true;
         }
 

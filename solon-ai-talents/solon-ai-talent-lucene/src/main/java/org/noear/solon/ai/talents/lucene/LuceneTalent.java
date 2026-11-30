@@ -192,7 +192,7 @@ public class LuceneTalent extends AbsTalent {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                     // 排除忽略目录（工作区根本身不判：根目录可能恰好以点开头，如 ~/.config）
-                    if (!dir.equals(workPath) && (ignoreRules.isIgnored(dir.getFileName().toString())
+                    if (!dir.equals(workPath) && (ignoreRules.isIgnored(dir.getFileName().toString(), true)
                             || gitignore.isIgnored(dir, true))) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
@@ -205,8 +205,10 @@ public class LuceneTalent extends AbsTalent {
                     int lastDot = name.lastIndexOf('.');
                     String ext = (lastDot == -1) ? "" : name.substring(lastDot + 1);
 
-                    // 先按后缀筛（最便宜），再看 .gitignore
-                    if (searchableExtensions.contains(ext) && !gitignore.isIgnored(file, false)) {
+                    // 先按后缀筛（最便宜），再看名字规则（点号隐藏、固定忽略）与 .gitignore
+                    if (searchableExtensions.contains(ext)
+                            && !ignoreRules.isIgnored(file.getFileName().toString(), false)
+                            && !gitignore.isIgnored(file, false)) {
                         try {
                             byte[] bytes = Files.readAllBytes(file);
                             String content = new String(bytes, StandardCharsets.UTF_8);

@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.talents.cli;
 
+import org.noear.solon.core.util.JavaUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,6 +62,10 @@ public final class EnvironmentResolver {
     private static final long READ_TIMEOUT_MS = 2_000;
     /** 解析失败哨兵值（PATH 中不可能出现 NUL 字符） */
     private static final String FAILED_SENTINEL = "\u0000";
+
+    private static final String JAVA_TOOL_OPTIONS = "JAVA_TOOL_OPTIONS";
+    /** macOS：让子进程里的 JVM 不注册成前台应用（见 {@link #macJavaToolOptions}） */
+    private static final String MAC_UI_ELEMENT_OPTION = "-Dapple.awt.UIElement=true";
 
     private static volatile String cachedPath;
     private static volatile long cachedAt;
@@ -274,10 +279,57 @@ public final class EnvironmentResolver {
     }
 
     /**
+     * 计算 macOS 下注入子进程的 {@code JAVA_TOOL_OPTIONS}：在继承值后追加 {@code -Dapple.awt.UIElement=true}。
+     *
+     * <p>macOS 上未设 headless 的 JVM 一旦用到 AWT（{@code ImageIO}、{@code BufferedImage}、字体等，
+     * 典型如 Maven Surefire 的 ForkedBooter 跑图片相关单测），就会注册成前台应用：程序坞冒出 Java 图标并抢走激活，
+     * 用户全屏使用时界面会被切到桌面。{@code apple.awt.UIElement=true} 让它以 UIElement 身份运行
+     * （不进程序坞、不抢激活），仍可弹窗口；不用 {@code java.awt.headless=true}，以免需要界面的程序直接报错。</p>
+     *
+     * <p>继承值里已经写了 {@code apple.awt.UIElement} 或 {@code java.awt.headless} 时视为用户已有安排，返回 null 不改。
+     * 代价：JVM 启动时会往 stderr 打一行 {@code Picked up JAVA_TOOL_OPTIONS: ...}。</p>
+     *
+     * @param inherited 继承来的 {@code JAVA_TOOL_OPTIONS}（可为 null）
+     * @return 新值；无需改动时返回 null
+     */
+    static String macJavaToolOptions(String inherited) {
+        if (inherited == null || inherited.trim().isEmpty()) {
+            return MAC_UI_ELEMENT_OPTION;
+        }
+        if (inherited.contains("apple.awt.UIElement") || inherited.contains("java.awt.headless")) {
+            return null;
+        }
+        return inherited.trim() + " " + MAC_UI_ELEMENT_OPTION;
+    }
+
+    /**
+     * macOS 下把 {@link #macJavaToolOptions} 的结果写进 envs（envs 里已有 {@code JAVA_TOOL_OPTIONS} 时以调用方为准）。
+     *
+     * <p>非 macOS 不做任何事。</p>
+     */
+    static void applyMacJavaToolOptions(Map<String, String> envs) {
+        if (!isMac() || envs.containsKey(JAVA_TOOL_OPTIONS)) {
+            return;
+        }
+        String value = macJavaToolOptions(System.getenv(JAVA_TOOL_OPTIONS));
+        if (value != null) {
+            envs.put(JAVA_TOOL_OPTIONS, value);
+        }
+    }
+
+    /**
      * 是否 Windows 平台（模块内统一入口，避免多处重复定义）。
      */
     static boolean isWindows() {
         String os = System.getProperty("os.name");
         return os != null && os.toLowerCase().contains("win");
+    }
+
+    /**
+     * 是否 macOS 平台。
+     */
+    static boolean isMac() {
+        String os = System.getProperty("os.name");
+        return os != null && os.toLowerCase().contains("mac");
     }
 }

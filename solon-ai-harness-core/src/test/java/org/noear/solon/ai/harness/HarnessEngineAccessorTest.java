@@ -138,7 +138,7 @@ class HarnessEngineAccessorTest {
         assertTrue(e.isSandboxSystemRestrict());
 
         e.setIgnoreRules(IgnoreRules.defaults().alwaysIgnored(Arrays.asList("target")));
-        assertTrue(e.getIgnoreRules().isIgnored("target"));
+        assertTrue(e.getIgnoreRules().isIgnored("target", true));
 
         e.setHitlEnabled(true);
         assertTrue(e.isHitlEnabled());

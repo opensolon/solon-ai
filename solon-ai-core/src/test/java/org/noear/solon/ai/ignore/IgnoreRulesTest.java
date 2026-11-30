@@ -41,12 +41,29 @@ public class IgnoreRulesTest {
 
         for (String name : Arrays.asList(".git", ".svn", ".hg", ".venv", "node_modules", "vendor",
                 "target", "build", "dist", "coverage")) {
-            assertTrue(rules.isIgnored(name), name + " 必须默认排除");
+            assertTrue(rules.isIgnored(name, true), name + " 必须默认排除");
         }
-        assertFalse(rules.isIgnored("src"));
-        assertFalse(rules.isIgnored("README.md"));
+        assertFalse(rules.isIgnored("src", true));
+        assertFalse(rules.isIgnored("README.md", true));
         // 默认规则下点号名一律隐藏（文件面板/代码清单依赖它）
-        assertTrue(rules.isIgnored(".env"));
+        assertTrue(rules.isIgnored(".env", true));
+    }
+
+    @Test
+    void ignoreListOnlyAppliesToDirectories() {
+        IgnoreRules rules = IgnoreRules.defaults();
+
+        assertTrue(rules.isIgnored("build", true), "同名目录排除");
+        assertFalse(rules.isIgnored("build", false), "名为 build 的文件（构建脚本）不排除");
+        assertTrue(rules.isIgnored(".env", false), "点号隐藏对文件也生效");
+        IgnoreRules fixed = rules.alwaysIgnored(Collections.singletonList("secret"));
+        assertTrue(fixed.isIgnored("secret", false), "固定忽略对文件也生效");
+
+        // 路径：中间段是目录；末段类型未知，两种判法都忽略才算忽略（宁可多推一个事件）
+        assertFalse(rules.isIgnoredPath(Paths.get("build")));
+        assertTrue(rules.isIgnoredPath(Paths.get("build/a.txt")));
+        assertTrue(rules.isIgnoredPath(Paths.get("src/.env")));
+        assertTrue(fixed.isIgnoredPath(Paths.get("secret")));
     }
 
     @Test
@@ -63,30 +80,30 @@ public class IgnoreRulesTest {
 
         // 应用层要隐藏时由自己注进去（而不是框架预设）
         IgnoreRules host = rules.ignore(Arrays.asList(".claude"));
-        assertTrue(host.isIgnored(".claude"), "应用层注入后生效");
+        assertTrue(host.isIgnored(".claude", true), "应用层注入后生效");
     }
 
     @Test
     void unignoreReleasesNameAndExemptsDotHiding() {
         IgnoreRules rules = IgnoreRules.defaults().unignore(Arrays.asList(".venv", "node_modules"));
 
-        assertFalse(rules.isIgnored(".venv"), "放行后不再排除（也不被点号隐藏拦下）");
+        assertFalse(rules.isIgnored(".venv", true), "放行后不再排除（也不被点号隐藏拦下）");
         assertFalse(rules.isIgnored(".venv", false));
-        assertFalse(rules.isIgnored("node_modules"), "放行后不再排除");
-        assertTrue(rules.isIgnored(".git"), "未放行的默认项保持不变");
-        assertTrue(rules.isIgnored(".env"), "未放行的点号名仍然隐藏");
+        assertFalse(rules.isIgnored("node_modules", true), "放行后不再排除");
+        assertTrue(rules.isIgnored(".git", true), "未放行的默认项保持不变");
+        assertTrue(rules.isIgnored(".env", true), "未放行的点号名仍然隐藏");
         // 放行不等于固定可见：不影响 .gitignore（只有固定可见才压过 .gitignore）
         assertFalse(rules.getAlwaysVisible().contains(".venv"));
         // 放行后再追加：追加生效
-        assertTrue(rules.ignore(Collections.singletonList(".venv")).isIgnored(".venv"));
+        assertTrue(rules.ignore(Collections.singletonList(".venv")).isIgnored(".venv", true));
     }
 
     @Test
     void ignoreAddsOnTopOfDefaults() {
         IgnoreRules rules = IgnoreRules.defaults().ignore(Collections.singletonList("out"));
 
-        assertTrue(rules.isIgnored("out"), "追加项生效");
-        assertTrue(rules.isIgnored("target"), "默认项不因追加而丢失");
+        assertTrue(rules.isIgnored("out", true), "追加项生效");
+        assertTrue(rules.isIgnored("target", true), "默认项不因追加而丢失");
         assertEquals(IgnoreRules.defaultIgnoredNames().size() + 1, rules.getIgnoredNames().size());
     }
 
@@ -98,10 +115,10 @@ public class IgnoreRulesTest {
                 .unignore(Collections.singletonList(".soloncode"))
                 .alwaysIgnored(Collections.singletonList(".soloncode"));
 
-        assertTrue(rules.isIgnored(".soloncode"), "强制排除优先于放行");
+        assertTrue(rules.isIgnored(".soloncode", true), "强制排除优先于放行");
         assertTrue(rules.getAlwaysIgnored().contains(".soloncode"));
         // 之后再放行也无效
-        assertTrue(rules.unignore(Collections.singletonList(".soloncode")).isIgnored(".soloncode"));
+        assertTrue(rules.unignore(Collections.singletonList(".soloncode")).isIgnored(".soloncode", true));
     }
 
     @Test
@@ -113,11 +130,11 @@ public class IgnoreRulesTest {
                 .unignore(Arrays.asList(".git", ".hg"));
 
         assertEquals(new HashSet<>(Arrays.asList(".git", ".hg")), rules.getAlwaysIgnored());
-        assertTrue(rules.isIgnored(".git"), "先加的固定项仍然放行不掉");
-        assertTrue(rules.isIgnored(".hg"));
+        assertTrue(rules.isIgnored(".git", true), "先加的固定项仍然放行不掉");
+        assertTrue(rules.isIgnored(".hg", true));
 
         // 固定忽略也优先于之后的固定可见
-        assertTrue(rules.alwaysVisible(Collections.singletonList(".git")).isIgnored(".git"));
+        assertTrue(rules.alwaysVisible(Collections.singletonList(".git")).isIgnored(".git", true));
     }
 
     @Test
@@ -131,7 +148,7 @@ public class IgnoreRulesTest {
                 .ignore(Collections.singletonList(".files"));
 
         for (IgnoreRules rules : Arrays.asList(before, after)) {
-            assertFalse(rules.isIgnored(".files"), "强制可见优先于排除表");
+            assertFalse(rules.isIgnored(".files", true), "强制可见优先于排除表");
             assertTrue(rules.isIgnored(".files", false), "固定可见只对目录生效");
         }
     }
@@ -141,24 +158,24 @@ public class IgnoreRulesTest {
         // 终端 ls 有独立的 show_hidden 参数，不能提前把点号名排掉，否则参数永远失效
         IgnoreRules rules = IgnoreRules.defaults().hideDotNames(false);
 
-        assertFalse(rules.isIgnored(".env"), "关闭后点号名不再自动隐藏");
-        assertTrue(rules.isIgnored(".git"), "排除表命中仍然生效");
+        assertFalse(rules.isIgnored(".env", true), "关闭后点号名不再自动隐藏");
+        assertTrue(rules.isIgnored(".git", true), "排除表命中仍然生效");
     }
 
     @Test
     void noneIgnoresNothingUntilNamesAreAdded() {
         IgnoreRules none = IgnoreRules.none();
 
-        assertFalse(none.isIgnored("target"), "不含默认表");
-        assertFalse(none.isIgnored(".env"), "不按点号隐藏");
+        assertFalse(none.isIgnored("target", true), "不含默认表");
+        assertFalse(none.isIgnored(".env", true), "不按点号隐藏");
         assertFalse(none.isRespectGitignore(), "不遵守 .gitignore");
-        assertFalse(none.isIgnored(""), "空名字不忽略");
-        assertFalse(none.isIgnored(null), "null 名字不忽略");
+        assertFalse(none.isIgnored("", true), "空名字不忽略");
+        assertFalse(none.isIgnored(null, true), "null 名字不忽略");
 
         IgnoreRules some = none.ignore(Arrays.asList(".git", "build"));
-        assertTrue(some.isIgnored(".git"));
-        assertTrue(some.isIgnored("build"));
-        assertFalse(some.isIgnored("target"));
+        assertTrue(some.isIgnored(".git", true));
+        assertTrue(some.isIgnored("build", true));
+        assertFalse(some.isIgnored("target", true));
     }
 
     @Test
@@ -191,8 +208,8 @@ public class IgnoreRulesTest {
         IgnoreRules base = IgnoreRules.defaults();
         IgnoreRules changed = base.ignore(Collections.singletonList("out"));
 
-        assertFalse(base.isIgnored("out"), "原实例不受影响");
-        assertTrue(changed.isIgnored("out"));
+        assertFalse(base.isIgnored("out", true), "原实例不受影响");
+        assertTrue(changed.isIgnored("out", true));
         assertTrue(IgnoreRules.defaults() == base, "默认实例可复用（无状态）");
     }
 }

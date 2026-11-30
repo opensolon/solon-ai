@@ -157,9 +157,9 @@ class HarnessOptionsAccessorTest {
         assertFalse(o.isSandboxAllowUserHome());
 
         o.setIgnoreRules(IgnoreRules.defaults().ignore(Arrays.asList("dist-coverage")));
-        assertTrue(o.getIgnoreRules().isIgnored("dist-coverage"));
+        assertTrue(o.getIgnoreRules().isIgnored("dist-coverage", true));
         o.setIgnoreRules(null);
-        assertFalse(o.getIgnoreRules().isIgnored("dist-coverage"));
+        assertFalse(o.getIgnoreRules().isIgnored("dist-coverage", true));
 
         o.setSandboxSystemRestrict(true);
         o.setSandboxSystemRestrict(null);

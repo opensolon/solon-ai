@@ -28,9 +28,9 @@ import java.util.Set;
  *
  * <p>名字判定按固定优先级（高的先判），各名单互相独立、不做同步：</p>
  * <ol>
- *   <li>{@link #alwaysIgnored(Collection) 固定忽略}：任何放行都不生效；</li>
+ *   <li>{@link #alwaysIgnored(Collection) 固定忽略}：文件与目录都生效，任何放行都不生效；</li>
  *   <li>{@link #alwaysVisible(Collection) 固定可见}（只对目录）：优先于排除表、点号隐藏与 {@code .gitignore}；</li>
- *   <li>{@link #getIgnoredNames() 排除表}：默认表 + {@link #ignore(Collection) 追加} − {@link #unignore(Collection) 放行}；</li>
+ *   <li>{@link #getIgnoredNames() 排除表}（只对目录）：默认表 + {@link #ignore(Collection) 追加} − {@link #unignore(Collection) 放行}；</li>
  *   <li>点号开头的名字按 {@link #hideDotNames(boolean)} 隐藏，被放行过的名字除外。</li>
  * </ol>
  *
@@ -194,17 +194,13 @@ public final class IgnoreRules {
     }
 
     /**
-     * 名字是否忽略（按目录判定，用于删除事件等拿不到类型的场景）。
-     */
-    public boolean isIgnored(String name) {
-        return isIgnored(name, true);
-    }
-
-    /**
      * 名字是否忽略。
      *
+     * <p>固定忽略与点号隐藏对文件、目录都生效；固定可见与排除表只对目录生效
+     * （名为 {@code build} 的构建脚本不会因为排除表里有 {@code build} 而被藏掉）。</p>
+     *
      * @param name      单个路径段名称
-     * @param directory 是否目录（固定可见名单只对目录生效）
+     * @param directory 是否目录
      */
     public boolean isIgnored(String name, boolean directory) {
         if (name == null || name.isEmpty()) {
@@ -213,28 +209,39 @@ public final class IgnoreRules {
         if (alwaysIgnored.contains(name)) {
             return true;
         }
-        if (directory && alwaysVisible.contains(name)) {
-            return false;
-        }
-        if (ignoredNames.contains(name)) {
-            return true;
+
+        if (directory) {
+            if (alwaysVisible.contains(name)) {
+                return false;
+            }
+            if (ignoredNames.contains(name)) {
+                return true;
+            }
         }
         return hideDotNames && name.startsWith(".") && !unignoredNames.contains(name);
     }
 
     /**
-     * 相对路径是否忽略：任一路径段命中即忽略（末段类型未知，按目录判定）。
+     * 相对路径是否忽略（用于文件事件等拿不到类型的场景）。
+     *
+     * <p>中间段必然是目录；末段类型未知（如已删除），按目录、按文件都忽略才算忽略——
+     * 宁可多放行一个事件，也不要漏掉可见文件的变更。</p>
      */
     public boolean isIgnoredPath(Path relative) {
         if (relative == null) {
             return false;
         }
-        for (Path segment : relative) {
-            if (isIgnored(segment.toString())) {
+        int last = relative.getNameCount() - 1;
+        for (int i = 0; i < last; i++) {
+            if (isIgnored(relative.getName(i).toString(), true)) {
                 return true;
             }
         }
-        return false;
+        if (last < 0) {
+            return false;
+        }
+        String name = relative.getName(last).toString();
+        return isIgnored(name, true) && isIgnored(name, false);
     }
 
     /**
@@ -273,9 +280,10 @@ public final class IgnoreRules {
         return true;
     }
 
+    /** 追加名字；没有新名字时返回原集合（不复制） */
     private static Set<String> plus(Set<String> base, Collection<String> names) {
         Set<String> added = normalize(names);
-        if (added.isEmpty()) {
+        if (base.containsAll(added)) {
             return base;
         }
         Set<String> next = new HashSet<>(base);

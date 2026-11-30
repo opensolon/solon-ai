@@ -1993,12 +1993,12 @@ public class TerminalSupport {
             Iterator<Path> it = stream.iterator();
             while (it.hasNext()) {
                 Path p = it.next();
-                if (isIgnoredEntry(p)) continue;
                 // 每个条目只读一次属性：读拒绝判定与“是否目录”共用（后者与原 Files.isDirectory 同口径）
                 BasicFileAttributes attrs = readAttributesNoFollow(p);
+                boolean isDir = isDirectoryFollow(p, attrs);
+                if (isIgnoredEntry(p, isDir)) continue;
                 if (guard.isDenied(p, attrs)) continue;
                 if (!showHidden && p.getFileName().toString().startsWith(".")) continue;
-                boolean isDir = isDirectoryFollow(p, attrs);
                 if (gitignore.isIgnored(p, isDir)) continue;
                 children.add(new LsEntry(p, isDir));
             }
@@ -2071,12 +2071,12 @@ public class TerminalSupport {
             Iterator<Path> it = stream.iterator();
             while (it.hasNext()) {
                 Path p = it.next();
-                if (isIgnoredEntry(p)) continue;
                 // 每个条目只读一次属性：读拒绝判定与“是否目录”共用（后者与原 Files.isDirectory 同口径）
                 BasicFileAttributes attrs = readAttributesNoFollow(p);
+                boolean isDir = isDirectoryFollow(p, attrs);
+                if (isIgnoredEntry(p, isDir)) continue;
                 if (guard.isDenied(p, attrs)) continue;
                 if (!showHidden && p.getFileName().toString().startsWith(".")) continue;
-                boolean isDir = isDirectoryFollow(p, attrs);
                 if (gitignore.isIgnored(p, isDir)) continue;
                 String displayPath = formatDisplayPath(workPath, inputPath, target, p, sandboxEnabled);
                 lines.add((isDir ? "[DIR] " : "[FILE] ") + displayPath + (isDir ? "/" : ""));
@@ -2107,13 +2107,21 @@ public class TerminalSupport {
      *   只有固定忽略的名字出现在它相对工作区的路径上时仍然挡住。</li>
      * </ul>
      */
-    boolean isIgnoredInWalk(Path workPath, Path walkRoot, Path path) {
-        return path.equals(walkRoot) ? isWalkRootBlocked(workPath, walkRoot) : isIgnoredEntry(path);
+    boolean isIgnoredInWalk(Path workPath, Path walkRoot, Path path, boolean directory) {
+        return path.equals(walkRoot) ? isWalkRootBlocked(workPath, walkRoot) : isIgnoredEntry(path, directory);
     }
 
-    private boolean isIgnoredEntry(Path path) {
+    /**
+     * {@link #isIgnoredInWalk} 的便捷版：类型取自 walkFileTree 给的（不跟随链接的）属性，
+     * 链接等再按 {@link Files#isDirectory} 跟随判断。
+     */
+    boolean isIgnoredInWalk(Path workPath, Path walkRoot, Path path, BasicFileAttributes attrs) {
+        return isIgnoredInWalk(workPath, walkRoot, path, isDirectoryFollow(path, attrs));
+    }
+
+    private boolean isIgnoredEntry(Path path, boolean directory) {
         Path name = path.getFileName();
-        return name != null && ignoreRules.isIgnored(name.toString());
+        return name != null && ignoreRules.isIgnored(name.toString(), directory);
     }
 
     private boolean isWalkRootBlocked(Path workPath, Path walkRoot) {

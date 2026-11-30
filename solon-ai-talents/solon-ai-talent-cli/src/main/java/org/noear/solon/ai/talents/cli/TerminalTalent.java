@@ -155,6 +155,8 @@ public class TerminalTalent extends AbsTalent {
     protected final TerminalSessionManager bashSessionManager;
     //异步会话模式：启用后提供 bash_start/wait/stop 工具
     private boolean bashAsyncEnabled = false;
+    //macOS：给命令里的 JVM 注入 -Dapple.awt.UIElement=true，避免它抢走激活把全屏界面切到桌面（见 EnvironmentResolver.macJavaToolOptions）
+    private volatile boolean macJavaUIElement = true;
 
     /**
      * 写入后的诊断钩子：入参为文件绝对路径，返回待追加到工具输出的诊断片段（无则 null）。
@@ -252,6 +254,24 @@ public class TerminalTalent extends AbsTalent {
     public void setBashAsyncEnabled(Boolean bashAsyncEnabled) {
         if (bashAsyncEnabled != null) {
             this.bashAsyncEnabled = bashAsyncEnabled;
+        }
+    }
+
+    public boolean isMacJavaUIElement() {
+        return macJavaUIElement;
+    }
+
+    /**
+     * macOS 下是否给命令里的 JVM 注入 {@code -Dapple.awt.UIElement=true}（缺省 true，其它平台无效）。
+     *
+     * <p>开启时 bash / bash_start / exec 的子进程会带上该 {@code JAVA_TOOL_OPTIONS}：跑 Maven 单测等用到 AWT 的 Java 进程
+     * 不再在程序坞冒出图标、把全屏界面切到桌面。代价是每个 JVM 往 stderr 多打一行
+     * {@code Picked up JAVA_TOOL_OPTIONS: ...}；把 stderr 当数据解析的脚本（如取 {@code java -version 2>&1} 的首行）可能受影响，
+     * 此时可关闭。用户自己的 {@code JAVA_TOOL_OPTIONS} 里已写 {@code apple.awt.UIElement} 或 {@code java.awt.headless} 时不改。</p>
+     */
+    public void setMacJavaUIElement(Boolean macJavaUIElement) {
+        if (macJavaUIElement != null) {
+            this.macJavaUIElement = macJavaUIElement;
         }
     }
 
@@ -1199,6 +1219,8 @@ public class TerminalTalent extends AbsTalent {
      */
     private CommandResult runCommand(String command, Path workPath, Map<String, String> envs,
                                      Integer timeoutMs, Integer maxOutputChars, Locale locale) {
+        applyMacJavaToolOptions(envs);
+
         String finalCommand;
         try {
             finalCommand = support.translateCommandToEnv(command, envs, sandboxEnabled, sandboxAllowUserHome);
@@ -1239,6 +1261,15 @@ public class TerminalTalent extends AbsTalent {
             }
         }
         return executor.executeCmdResult(workPath, shellCommandFactory.build(finalCommand), envs, timeoutMs, maxOutputChars, null, locale);
+    }
+
+    /**
+     * macOS 下按开关给命令环境注入 {@code JAVA_TOOL_OPTIONS}（见 {@link #setMacJavaUIElement}）
+     */
+    private void applyMacJavaToolOptions(Map<String, String> envs) {
+        if (macJavaUIElement) {
+            EnvironmentResolver.applyMacJavaToolOptions(envs);
+        }
     }
 
     /**
@@ -1300,6 +1331,7 @@ public class TerminalTalent extends AbsTalent {
         if(Assert.isNotEmpty(ndCmd)) {
             envs.put("NODE", ndCmd);
         }
+        applyMacJavaToolOptions(envs);
 
         String finalCommand;
         try {
@@ -2058,7 +2090,7 @@ public class TerminalTalent extends AbsTalent {
         Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnoredInWalk(workPath, target, dir) || guard.isDenied(dir, attrs)
+                if (support.isIgnoredInWalk(workPath, target, dir, true) || guard.isDenied(dir, attrs)
                         || gitignore.isIgnored(dir, true)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
@@ -2074,7 +2106,7 @@ public class TerminalTalent extends AbsTalent {
                     return FileVisitResult.CONTINUE;
                 }
 
-                if (support.isIgnoredInWalk(workPath, target, file) || guard.isDenied(file, attrs)
+                if (support.isIgnoredInWalk(workPath, target, file, attrs) || guard.isDenied(file, attrs)
                         || gitignore.isIgnored(file, attrs.isDirectory())) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -2223,7 +2255,7 @@ public class TerminalTalent extends AbsTalent {
         Files.walkFileTree(walkStart, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnoredInWalk(workPath, target, dir) || guard.isDenied(dir, attrs)
+                if (support.isIgnoredInWalk(workPath, target, dir, true) || guard.isDenied(dir, attrs)
                         || gitignore.isIgnored(dir, true)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
@@ -2237,7 +2269,7 @@ public class TerminalTalent extends AbsTalent {
                 if (!matcher.matches(target.relativize(file)) && !matcher.matches(file)) {
                     return FileVisitResult.CONTINUE;
                 }
-                if (support.isIgnoredInWalk(workPath, target, file) || guard.isDenied(file, attrs)
+                if (support.isIgnoredInWalk(workPath, target, file, attrs) || guard.isDenied(file, attrs)
                         || gitignore.isIgnored(file, attrs.isDirectory())) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -2259,7 +2291,7 @@ public class TerminalTalent extends AbsTalent {
 
     /** 搜索遍历是否跳过该目录（与 glob/grep 的 preVisitDirectory 同一口径，走原实现）。 */
     private boolean isSearchDirSkipped(Path workPath, Path target, Path policyRoot, Path dir, FilesystemConfig fsConfig) {
-        return support.isIgnoredInWalk(workPath, target, dir)
+        return support.isIgnoredInWalk(workPath, target, dir, true)
                 || support.isReadDenied(policyRoot, dir, sandboxEnabled, fsConfig);
     }
 

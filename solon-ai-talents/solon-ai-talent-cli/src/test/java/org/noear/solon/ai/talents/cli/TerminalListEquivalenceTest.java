@@ -126,7 +126,7 @@ class TerminalListEquivalenceTest {
                 java.util.Iterator<Path> it = stream.iterator();
                 while (it.hasNext()) {
                     Path p = it.next();
-                    if (support.isIgnoredInWalk(workPath, target, p)) continue;
+                    if (support.isIgnoredInWalk(workPath, target, p, Files.isDirectory(p))) continue;
                     if (support.isReadDenied(policyRoot, p, sandboxEnabled, fs)) continue;
                     if (!showHidden && p.getFileName().toString().startsWith(".")) continue;
                     boolean isDir = Files.isDirectory(p);

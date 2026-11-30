@@ -8,6 +8,7 @@ import org.noear.solon.ai.ignore.IgnoreRules;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -75,6 +76,26 @@ class TerminalGitignoreTest {
         assertTrue(talent.ls("out", false, false, ws.toString(), null).getContent().contains("gen.java"));
         assertTrue(talent.read("conf/db.secret", null, null, ws.toString(), null).getContent().contains("needle"),
                 "按路径读取不受影响");
+    }
+
+    /**
+     * 排除表只管目录：名为 build 的文件（无扩展名构建脚本）递归 grep/glob/ls 都能看到。
+     */
+    @Test
+    void ignoreListDoesNotHideSameNamedFiles() throws Exception {
+        setUp();
+        write("build", "needle");
+        write("target/classes/T.java", "needle");
+
+        String grep = grep(".");
+        assertTrue(grep.contains("build:"), "grep 应搜到名为 build 的文件: " + grep);
+        assertFalse(grep.contains("T.java"), "同名目录仍跳过: " + grep);
+        String glob = talent.glob("*", ".", ws.toString(), null).getContent();
+        assertTrue(Arrays.asList(glob.split("\n")).contains("[FILE] build"), glob);
+        String ls = talent.ls(".", false, false, ws.toString(), null).getContent();
+        assertTrue(ls.contains("[FILE] build"), ls);
+        assertFalse(ls.contains("target"), ls);
+        assertTrue(talent.ls(".", true, false, ws.toString(), null).getContent().contains("build"));
     }
 
     /**

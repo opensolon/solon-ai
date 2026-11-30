@@ -78,7 +78,7 @@ final class LegacySearch {
         Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnoredInWalk(workPath, target, dir) || support.isReadDenied(policyRoot, dir, sandboxEnabled, null)) {
+                if (support.isIgnoredInWalk(workPath, target, dir, true) || support.isReadDenied(policyRoot, dir, sandboxEnabled, null)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;
@@ -86,7 +86,7 @@ final class LegacySearch {
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (support.isIgnoredInWalk(workPath, target, file) || support.isReadDenied(policyRoot, file, sandboxEnabled, null)) {
+                if (support.isIgnoredInWalk(workPath, target, file, attrs) || support.isReadDenied(policyRoot, file, sandboxEnabled, null)) {
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -134,7 +134,7 @@ final class LegacySearch {
         Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnoredInWalk(workPath, target, dir) || support.isReadDenied(policyRoot, dir, sandboxEnabled, null)) {
+                if (support.isIgnoredInWalk(workPath, target, dir, true) || support.isReadDenied(policyRoot, dir, sandboxEnabled, null)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;
@@ -142,7 +142,7 @@ final class LegacySearch {
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (support.isIgnoredInWalk(workPath, target, file) || support.isReadDenied(policyRoot, file, sandboxEnabled, null)) {
+                if (support.isIgnoredInWalk(workPath, target, file, attrs) || support.isReadDenied(policyRoot, file, sandboxEnabled, null)) {
                     return FileVisitResult.CONTINUE;
                 }
 
