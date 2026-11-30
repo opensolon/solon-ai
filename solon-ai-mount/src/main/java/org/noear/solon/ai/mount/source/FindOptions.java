@@ -17,6 +17,8 @@ package org.noear.solon.ai.mount.source;
 
 import org.noear.solon.lang.Preview;
 
+import java.util.function.Predicate;
+
 /** 
  * 来源无关的查找参数。 
  *
@@ -30,6 +32,7 @@ public final class FindOptions {
     private final int maxEntries;
     private final boolean filesOnly;
     private final boolean directoriesOnly;
+    private final Predicate<String> skipDirectory;
 
     /**
      * 根据构建器创建查找选项。
@@ -42,6 +45,7 @@ public final class FindOptions {
         this.maxEntries = builder.maxEntries;
         this.filesOnly = builder.filesOnly;
         this.directoriesOnly = builder.directoriesOnly;
+        this.skipDirectory = builder.skipDirectory;
     }
 
     /**
@@ -74,6 +78,15 @@ public final class FindOptions {
      * @return 仅查找目录时为 true
      */
     public boolean isDirectoriesOnly() { return directoriesOnly; }
+    /**
+     * 是否跳过指定名字的目录（不返回它，也不进入其子树）。
+     *
+     * @param name 目录名（单个路径段）
+     * @return 应跳过时为 true；未设置跳过条件时恒为 false
+     */
+    public boolean skipsDirectory(String name) {
+        return skipDirectory != null && name != null && skipDirectory.test(name);
+    }
 
     /**
      * 创建查找选项构建器。
@@ -104,6 +117,7 @@ public final class FindOptions {
         private int maxEntries = Integer.MAX_VALUE;
         private boolean filesOnly;
         private boolean directoriesOnly;
+        private Predicate<String> skipDirectory;
 
         /**
          * 设置路径匹配模式。
@@ -140,6 +154,15 @@ public final class FindOptions {
          * @return 当前构建器
          */
         public Builder directoriesOnly(boolean value) { this.directoriesOnly = value; return this; }
+        /**
+         * 设置遍历时要跳过的目录（按目录名判定；命中的目录不返回、不进入，起点本身不受影响）。
+         *
+         * <p>用来在遍历阶段就剪掉 {@code node_modules} 这类大目录，避免它们先占满 {@link #maxEntries(int)} 名额。</p>
+         *
+         * @param value 返回 true 表示跳过该目录；可为 null（不跳过）
+         * @return 当前构建器
+         */
+        public Builder skipDirectory(Predicate<String> value) { this.skipDirectory = value; return this; }
         /**
          * 校验配置并创建查找选项。
          *

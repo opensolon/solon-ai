@@ -71,15 +71,20 @@ public class DefaultSkillCatalog implements SkillCatalog {
      */
     private final ReentrantLock refreshLock = new ReentrantLock();
 
-    /** 目录/名称排除规则（默认取引擎统一下发的规则；未注入时用官方默认） */
-    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
+    /**
+     * 技能文件清单的排除规则：引擎下发的规则（未注入时用官方默认）并入 {@link CatalogDirs#NAMES}。
+     *
+     * <p>清单给模型看、有 500 条名额，技能包里的 {@code node_modules}、{@code .venv} 不该进去；
+     * 只并入与发现阶段相同的窄名单，不跳过 {@code dist}、{@code build}（可能是技能自己的产物目录）。</p>
+     */
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults().ignore(CatalogDirs.NAMES);
 
     /**
-     * 设置排除规则（由 harness 引擎统一下发，热更新）。
+     * 设置排除规则（由 harness 引擎统一下发，热更新）。技能文件清单会再并入 {@link CatalogDirs#NAMES}。
      */
     public DefaultSkillCatalog ignoreRules(IgnoreRules rules) {
         if (rules != null) {
-            this.ignoreRules = rules;
+            this.ignoreRules = rules.ignore(CatalogDirs.NAMES);
         }
         return this;
     }
@@ -349,13 +354,15 @@ public class DefaultSkillCatalog implements SkillCatalog {
         // 都不能向上冒泡，否则会让挂载注册、乃至整个工作区启动失败。
         try {
             markers.addAll(source.find("", FindOptions.builder()
-                    .glob("**/SKILL.md").maxDepth(3).maxEntries(10000).filesOnly(true).build()));
+                    .glob("**/SKILL.md").maxDepth(3).maxEntries(10000).filesOnly(true)
+                    .skipDirectory(CatalogDirs.NAMES::contains).build()));
         } catch (Throwable e) {
             LOG.debug("Scan skill mount failed: {} (SKILL.md)", mount.getAlias(), e);
         }
         try {
             markers.addAll(source.find("", FindOptions.builder()
-                    .glob("**/skill.md").maxDepth(3).maxEntries(10000).filesOnly(true).build()));
+                    .glob("**/skill.md").maxDepth(3).maxEntries(10000).filesOnly(true)
+                    .skipDirectory(CatalogDirs.NAMES::contains).build()));
         } catch (Throwable e) {
             LOG.debug("Scan skill mount failed: {} (skill.md)", mount.getAlias(), e);
         }
@@ -426,14 +433,17 @@ public class DefaultSkillCatalog implements SkillCatalog {
      */
     private String sampleFiles(SkillRecord record) throws IOException {
         StringBuilder result = new StringBuilder();
+        final IgnoreRules rules = ignoreRules;
+        // 遍历时就剪掉被排除的目录：事后再筛，node_modules 会先占满 500 条名额
         for (MountEntry entry : record.source.find(record.sourcePath,
-                FindOptions.builder().maxDepth(3).maxEntries(500).filesOnly(true).build())) {
+                FindOptions.builder().maxDepth(3).maxEntries(500).filesOnly(true)
+                        .skipDirectory(name -> rules.isIgnored(name, true)).build())) {
             String relative = entry.getPath();
             if (!record.sourcePath.isEmpty() && relative.startsWith(record.sourcePath + "/")) {
                 relative = relative.substring(record.sourcePath.length() + 1);
             }
             String name = entry.getName();
-            if (name.equalsIgnoreCase("SKILL.md") || isIgnoredRelative(relative)) continue;
+            if (name.equalsIgnoreCase("SKILL.md") || isIgnoredRelative(rules, relative)) continue;
             result.append("  <file>\n    <rel>").append(relative)
                     .append("</rel>\n    <logicalPath>")
                     .append(record.descriptor.getId()).append('/').append(relative)
@@ -448,9 +458,9 @@ public class DefaultSkillCatalog implements SkillCatalog {
      * <p>枚举的是文件，只看文件名会漏掉 {@code node_modules/x/index.js}、{@code .git/config}
      * 这类「目录应忽略」的条目，白白占掉清单名额。</p>
      */
-    private boolean isIgnoredRelative(String relative) {
+    private static boolean isIgnoredRelative(IgnoreRules rules, String relative) {
         try {
-            return ignoreRules.isIgnoredPath(Paths.get(relative));
+            return rules.isIgnoredPath(Paths.get(relative));
         } catch (InvalidPathException e) {
             return true;
         }

@@ -195,7 +195,8 @@ public final class DefaultAgentCatalog implements AgentCatalog {
         // 发现阶段是尽力而为：任何异常都不能向上冒泡，否则会让挂载注册、乃至整个工作区启动失败。
         try {
             entries = mount.getSource().find("", FindOptions.builder()
-                    .maxDepth(3).maxEntries(10000).filesOnly(true).build());
+                    .maxDepth(3).maxEntries(10000).filesOnly(true)
+                    .skipDirectory(CatalogDirs.NAMES::contains).build());
         } catch (Throwable e) {
             LOG.debug("Scan agent mount failed: {}", mount.getAlias(), e);
             return;

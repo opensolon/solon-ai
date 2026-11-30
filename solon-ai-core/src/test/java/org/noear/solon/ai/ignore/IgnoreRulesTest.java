@@ -31,17 +31,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link IgnoreRules} 语义测试。
  *
  * <p>本类是排除规则的唯一来源，被终端工具、代码清单、技能采样、文件面板与文件监听共用，
- * 因此这里锁死四件事：默认表内容、放行/追加的差异语义、强制项优先级、名称规范化。</p>
+ * 因此这里锁死四件事：默认表内容（只有版本库目录）、放行/追加的差异语义、
+ * 强制项优先级、名称规范化。</p>
  */
 public class IgnoreRulesTest {
 
     @Test
-    void defaultsCoverBuildOutputAndToolMetadata() {
+    void defaultsOnlyCoverVersionControlDirs() {
         IgnoreRules rules = IgnoreRules.defaults();
 
-        for (String name : Arrays.asList(".git", ".svn", ".hg", ".venv", "node_modules", "vendor",
-                "target", "build", "dist", "coverage")) {
+        assertEquals(new HashSet<>(Arrays.asList(".git", ".svn", ".hg", ".jj")), IgnoreRules.defaultIgnoredNames(),
+                "框架默认表只收录版本库目录");
+        for (String name : IgnoreRules.defaultIgnoredNames()) {
             assertTrue(rules.isIgnored(name, true), name + " 必须默认排除");
+        }
+        // 依赖与构建输出交给 .gitignore；默认规则不再按名字排除
+        for (String name : Arrays.asList("node_modules", "vendor", "target", "build", "dist", "coverage")) {
+            assertFalse(rules.isIgnored(name, true), name + " 不在框架默认表里");
         }
         assertFalse(rules.isIgnored("src", true));
         assertFalse(rules.isIgnored("README.md", true));
@@ -51,7 +57,7 @@ public class IgnoreRulesTest {
 
     @Test
     void ignoreListOnlyAppliesToDirectories() {
-        IgnoreRules rules = IgnoreRules.defaults();
+        IgnoreRules rules = IgnoreRules.defaults().ignore(Collections.singletonList("build"));
 
         assertTrue(rules.isIgnored("build", true), "同名目录排除");
         assertFalse(rules.isIgnored("build", false), "名为 build 的文件（构建脚本）不排除");
@@ -75,7 +81,6 @@ public class IgnoreRulesTest {
         assertFalse(rules.getIgnoredNames().contains(".soloncode"), "框架不应内置宿主状态目录");
         assertFalse(rules.getIgnoredNames().contains(".claude"));
         assertFalse(rules.getIgnoredNames().contains(".opencode"));
-        assertTrue(rules.getIgnoredNames().contains("node_modules"), "依赖目录属于技术栈通用名，应该在默认表里");
         assertTrue(rules.getIgnoredNames().contains(".git"));
 
         // 应用层要隐藏时由自己注进去（而不是框架预设）
@@ -85,7 +90,8 @@ public class IgnoreRulesTest {
 
     @Test
     void unignoreReleasesNameAndExemptsDotHiding() {
-        IgnoreRules rules = IgnoreRules.defaults().unignore(Arrays.asList(".venv", "node_modules"));
+        IgnoreRules rules = IgnoreRules.defaults().ignore(Arrays.asList("node_modules", ".venv"))
+                .unignore(Arrays.asList(".venv", "node_modules"));
 
         assertFalse(rules.isIgnored(".venv", true), "放行后不再排除（也不被点号隐藏拦下）");
         assertFalse(rules.isIgnored(".venv", false));
@@ -103,7 +109,7 @@ public class IgnoreRulesTest {
         IgnoreRules rules = IgnoreRules.defaults().ignore(Collections.singletonList("out"));
 
         assertTrue(rules.isIgnored("out", true), "追加项生效");
-        assertTrue(rules.isIgnored("target", true), "默认项不因追加而丢失");
+        assertTrue(rules.isIgnored(".git", true), "默认项不因追加而丢失");
         assertEquals(IgnoreRules.defaultIgnoredNames().size() + 1, rules.getIgnoredNames().size());
     }
 
@@ -197,7 +203,9 @@ public class IgnoreRulesTest {
     void isIgnoredPathMatchesAnySegment() {
         IgnoreRules rules = IgnoreRules.defaults();
 
-        assertTrue(rules.isIgnoredPath(Paths.get("src/node_modules/lib/index.js")));
+        assertTrue(rules.isIgnoredPath(Paths.get("src/.git/objects/ab")));
+        assertTrue(rules.ignore(Collections.singletonList("node_modules"))
+                .isIgnoredPath(Paths.get("src/node_modules/lib/index.js")));
         assertFalse(rules.isIgnoredPath(Paths.get("src/main/App.java")));
         assertFalse(rules.isIgnoredPath(null));
     }

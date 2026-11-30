@@ -368,6 +368,9 @@ public final class FileMountSource implements MountSource {
                     public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                         // 枚举时不跟随符号链接；单个条目异常（越界、无权限、瞬时消失）只跳过该条目，
                         // 发现阶段是尽力而为，绝不能因一个坏条目中断整个来源的扫描。
+                        if (attrs.isDirectory() && actual.skipsDirectory(fileName(file))) {
+                            return FileVisitResult.CONTINUE;
+                        }
                         if (followExternalLinks || !attrs.isSymbolicLink()) {
                             try {
                                 // 到达 maxDepth 的目录也经 visitFile 送达，类型以属性为准（否则 filesOnly 会混入目录）
@@ -395,6 +398,10 @@ public final class FileMountSource implements MountSource {
                             if (!followExternalLinks && !isWithinRoot(realRoot, dir)) {
                                 return FileVisitResult.SKIP_SUBTREE;
                             }
+                            // 调用方要求跳过的目录：不返回、不进入（否则大目录会先占满 maxEntries）
+                            if (actual.skipsDirectory(fileName(dir))) {
+                                return FileVisitResult.SKIP_SUBTREE;
+                            }
 
                             try {
                                 addIfMatches(dir, true, base, matcher, actual, result);
@@ -419,6 +426,11 @@ public final class FileMountSource implements MountSource {
                 });
         result.sort(Comparator.comparing(MountEntry::getPath));
         return result;
+    }
+
+    private static String fileName(Path path) {
+        Path name = path.getFileName();
+        return name == null ? "" : name.toString();
     }
 
     /**

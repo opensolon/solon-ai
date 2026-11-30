@@ -145,11 +145,25 @@ class TerminalGlobPrefixTest {
     // ---------- 剪枝后 glob 的行为 ----------
 
     private static TerminalTalent talent(Path ws, Path cacheRoot) {
+        // 框架默认规则：排除表只有版本库目录（宿主追加名字的用例各自注入）
         return new TerminalTalent(new MountManager(ws.toString()), ShellCommandFactory.detect(), cacheRoot, ".solon/");
     }
 
     private static String glob(TerminalTalent t, String pattern, Path ws) throws IOException {
         return t.glob(pattern, ".", ws.toString(), null).getContent();
+    }
+
+    @Test
+    void defaultRulesDoNotHideDependencyDirs(@TempDir Path tmp) throws IOException {
+        // 框架默认表只有版本库目录：没有 .gitignore 时 node_modules 内的文件照常可见
+        Path ws = Files.createDirectories(tmp.resolve("ws"));
+        SearchFixture.write(ws.resolve("node_modules/pkg/lib/index.java"), "x");
+        SearchFixture.write(ws.resolve("src/main/java/Foo.java"), "x");
+        TerminalTalent t = talent(ws, tmp.resolve("home/.solon/cache/mount"));
+
+        assertEquals("[FILE] node_modules/pkg/lib/index.java", glob(t, "node_modules/pkg/lib/*.java", ws));
+        assertEquals("[FILE] src/main/java/Foo.java", glob(t, "src/main/java/*.java", ws));
+        assertEquals(2, glob(t, "**/*.java", ws).split("\n").length);
     }
 
     @Test
@@ -162,6 +176,8 @@ class TerminalGlobPrefixTest {
         SearchFixture.write(ws.resolve("cache-root/mount/sub/z.txt"), "x");
         SearchFixture.write(ws.resolve("cache-root/other/sub/z.txt"), "x");
         TerminalTalent t = talent(ws, ws.resolve("cache-root/mount"));
+        // 框架默认表不含 target / node_modules，由宿主显式追加后验证「排除表里的中间层」剪枝
+        t.setIgnoreRules(t.getIgnoreRules().ignore(Arrays.asList("target", "node_modules")));
         String none = LegacySearch.glob(t, "no-such-file-anywhere", ".", ws.toString());
 
         assertEquals("[FILE] src/main/java/Foo.java", glob(t, "src/main/java/*.java", ws));

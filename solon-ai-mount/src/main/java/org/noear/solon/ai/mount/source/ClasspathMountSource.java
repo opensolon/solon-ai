@@ -216,6 +216,7 @@ public final class ClasspathMountSource implements MountSource {
             String relative = relative(base, entry.path);
             if (relative.isEmpty() || depth(relative) > actual.getMaxDepth()) continue;
             if (actual.isFilesOnly() && entry.directory || actual.isDirectoriesOnly() && !entry.directory) continue;
+            if (underSkippedDirectory(actual, relative, entry.directory)) continue;
             if (actual.getGlob() != null && !globMatches(actual.getGlob(), relative)) continue;
             result.add(entry.toMountEntry());
         }
@@ -224,6 +225,25 @@ public final class ClasspathMountSource implements MountSource {
             return new ArrayList<>(result.subList(0, actual.getMaxEntries()));
         }
         return result;
+    }
+
+    /**
+     * 相对路径是否落在要跳过的目录下（或本身就是要跳过的目录）。
+     *
+     * @param options   查找选项
+     * @param relative  相对搜索起点的路径
+     * @param directory 末段是否目录
+     * @return 应跳过时为 true
+     */
+    private static boolean underSkippedDirectory(FindOptions options, String relative, boolean directory) {
+        String[] segs = relative.split("/");
+        int last = directory ? segs.length : segs.length - 1;
+        for (int i = 0; i < last; i++) {
+            if (options.skipsDirectory(segs[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

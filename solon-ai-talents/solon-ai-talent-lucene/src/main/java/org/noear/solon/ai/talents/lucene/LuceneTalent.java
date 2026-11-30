@@ -46,6 +46,23 @@ import java.util.stream.Collectors;
  */
 public class LuceneTalent extends AbsTalent {
     private static final Logger LOG = LoggerFactory.getLogger(LuceneTalent.class);
+    /**
+     * 未注入规则时的兜底排除名：依赖、构建输出、运行时缓存。
+     *
+     * <p>索引成本高，而框架默认表只有版本库目录，不叠加一份的话，没有 {@code .gitignore}
+     * 的项目会去索引 {@code node_modules} 等目录。属于本组件的内部选择，不导出成公共 API。</p>
+     *
+     * <p>必须声明在 {@link #instance} 之前：静态字段按书写顺序初始化，放在后面时单例构造会读到 null。</p>
+     */
+    private static final List<String> HEAVY_DIRS = Arrays.asList(
+            // 依赖目录
+            "node_modules", ".pnpm-store", ".yarn", "vendor", ".venv", "venv",
+            // 构建输出
+            "target", "build", "dist", "coverage", ".next", ".turbo", ".gradle",
+            // 运行时缓存
+            "__pycache__", ".pytest_cache"
+    );
+
     private static final LuceneTalent instance = new LuceneTalent();
 
     public static LuceneTalent getInstance() {
@@ -67,8 +84,10 @@ public class LuceneTalent extends AbsTalent {
     }
 
 
-    // 忽略规则：统一由 IgnoreRules 承载（本类不自加名字），由应用侧传入；未传入时用官方默认
-    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
+
+    // 忽略规则：统一由 IgnoreRules 承载，由应用侧传入（整体替换）。
+    // 未传入时：官方默认 + 本组件自带的常见重目录
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults().ignore(HEAVY_DIRS);
 
     // 可配置的可搜索后缀名
     private Set<String> searchableExtensions = new HashSet<>(Arrays.asList(
@@ -76,7 +95,8 @@ public class LuceneTalent extends AbsTalent {
     ));
 
     /**
-     * 设置忽略规则（整体替换；通常传入引擎的 {@code getIgnoreRules()}）。
+     * 设置忽略规则（整体替换）。传入引擎的 {@code getIgnoreRules()} 会整体覆盖本组件的兜底名单，
+     * 如需跳过依赖与构建输出，请自行追加（如 {@code rules.ignore(Arrays.asList("node_modules"))}）。
      */
     public LuceneTalent ignoreRules(IgnoreRules rules) {
         if (rules != null) this.ignoreRules = rules;

@@ -54,8 +54,52 @@ public class SkillSampleFilesIgnoreTest {
         assertFalse(render(catalog).contains("out/report.txt"));
     }
 
+    @Test
+    public void sampleFilesKeepDistAndBuildBecauseTheyMayBeSkillOutputs() throws Exception {
+        // dist / build 可能就是技能自己的产物或脚本目录，藏掉会让模型以为文件不存在
+        Path skill = Files.createDirectories(tempDir.resolve("skills/tool"));
+        write(skill.resolve("SKILL.md"), "---\nname: tool\ndescription: tool skill\n---\nbody");
+        write(skill.resolve("dist/index.js"), "x");
+        write(skill.resolve("build/run.sh"), "x");
+
+        MountManager manager = new MountManager(tempDir.toString());
+        DefaultSkillCatalog catalog = new DefaultSkillCatalog(manager);
+        manager.register(Mount.builder().alias("skills").type(MountType.SKILLS)
+                .source(FileMountSource.of(tempDir.resolve("skills"))).build());
+
+        String xml = render(catalog, "@skills/tool");
+        assertTrue(xml.contains("dist/index.js"), xml);
+        assertTrue(xml.contains("build/run.sh"), xml);
+    }
+
+    @Test
+    public void ignoredDirectoriesArePrunedBeforeTheEntryQuota() throws Exception {
+        // 清单有 500 条名额：事后再筛的话，node_modules 会先把名额占满，真正的脚本反而列不出来
+        Path skill = Files.createDirectories(tempDir.resolve("skills/heavy"));
+        write(skill.resolve("SKILL.md"), "---\nname: heavy\ndescription: heavy skill\n---\nbody");
+        for (int i = 0; i < 600; i++) {
+            write(skill.resolve("node_modules/p" + i + "/a.js"), "x");
+        }
+        write(skill.resolve("zz/run.mjs"), "x");
+
+        MountManager manager = new MountManager(tempDir.toString());
+        DefaultSkillCatalog catalog = new DefaultSkillCatalog(manager);
+        manager.register(Mount.builder().alias("skills").type(MountType.SKILLS)
+                .source(FileMountSource.of(tempDir.resolve("skills"))).build());
+
+        SkillContent content = catalog.readContent("@skills/heavy");
+        assertNotNull(content);
+        String xml = content.getRenderedText();
+        assertTrue(xml.contains("zz/run.mjs"), xml);
+        assertFalse(xml.contains("node_modules"));
+    }
+
     private static String render(DefaultSkillCatalog catalog) {
-        SkillContent content = catalog.readContent("@skills/demo");
+        return render(catalog, "@skills/demo");
+    }
+
+    private static String render(DefaultSkillCatalog catalog, String skillId) {
+        SkillContent content = catalog.readContent(skillId);
         assertNotNull(content);
         return content.getRenderedText();
     }

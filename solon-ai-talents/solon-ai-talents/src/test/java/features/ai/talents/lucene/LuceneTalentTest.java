@@ -90,6 +90,21 @@ class LuceneTalentTest {
     }
 
     @Test
+    void defaultRulesSkipHeavyDirsIncludingSingleton() throws IOException {
+        // 框架默认表只有版本库目录，组件未注入规则时自带兜底名单跳过依赖目录（无 .gitignore 的项目）
+        Path pkg = Files.createDirectories(tempDir.resolve("node_modules/pkg"));
+        Files.write(pkg.resolve("index.js"), "zzheavyneedle".getBytes(StandardCharsets.UTF_8));
+
+        luceneTalent.refreshSearchIndex(null);
+        assertTrue(luceneTalent.full_text_search("zzheavyneedle", null).contains("未找到匹配内容"));
+
+        // 单例同样生效：兜底名单必须在单例构造前完成初始化
+        LuceneTalent singleton = LuceneTalent.getInstance();
+        singleton.refreshSearchIndex(tempDir.toString());
+        assertTrue(singleton.full_text_search("zzheavyneedle", tempDir.toString()).contains("未找到匹配内容"));
+    }
+
+    @Test
     void testExtensionFilter() {
         luceneTalent.refreshSearchIndex(null);
 

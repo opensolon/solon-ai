@@ -181,6 +181,8 @@ public class InMemoryMountSource implements MountSource {
             String[] segs = rest.split("/");
             StringBuilder acc = new StringBuilder();
             for (int i = 0; i < segs.length && i < actual.getMaxDepth(); i++) {
+                // 中间段必然是目录：命中跳过条件则它与其子树都不返回
+                if (i < segs.length - 1 && actual.skipsDirectory(segs[i])) break;
                 if (i > 0) acc.append('/');
                 acc.append(segs[i]);
                 candidates.add(acc.toString());

@@ -39,23 +39,19 @@ import java.util.Set;
  *
  * <p>只承载「名字」（单个路径段），入参经 {@link #normalize(Collection)} 过滤；本类不可变，调整方法都返回新实例。</p>
  *
+ * <p>框架默认表只收录版本库目录（{@code .git .svn .hg .jj}），依赖与构建输出交给 {@code .gitignore}；
+ * 需要兜底的使用方自己用 {@link #ignore(Collection)} 追加（框架不提供公共词表）。详见 solon-ai-core/docs/ignore.md。</p>
+ *
  * @author noear 2026-11-30
  * @since 4.2.0
  */
 public final class IgnoreRules {
 
     /**
-     * 官方默认排除表：只收录技术栈通用的目录名（宿主产品自己的目录由应用层自行追加）。
+     * 官方默认排除表：只收录版本库目录（参照 opencode、VS Code、Zed 的默认排除）。
      */
     private static final String[] DEFAULT_IGNORED_NAMES = {
-            // 版本控制 & 构建工具
-            ".git", ".svn", ".hg", ".gradle", ".mvn",
-            // 运行时缓存
-            ".pytest_cache", "__pycache__",
-            // 依赖目录
-            ".venv", "venv", "node_modules", "vendor",
-            // 构建输出
-            "target", "build", "dist", "coverage"
+            ".git", ".svn", ".hg", ".jj"
     };
 
     private static final IgnoreRules DEFAULTS = new IgnoreRules(
@@ -105,7 +101,7 @@ public final class IgnoreRules {
     }
 
     /**
-     * 官方默认排除表的只读视图（供设置页回显「内置清单」）。
+     * 官方默认排除表的只读视图（版本库目录）。
      */
     public static Set<String> defaultIgnoredNames() {
         return DEFAULTS.ignoredNames;

@@ -84,6 +84,8 @@ class TerminalGitignoreTest {
     @Test
     void ignoreListDoesNotHideSameNamedFiles() throws Exception {
         setUp();
+        // 框架默认表只有版本库目录；排除表里的名字由宿主显式追加
+        talent.setIgnoreRules(IgnoreRules.defaults().ignore(Arrays.asList("build", "target")));
         write("build", "needle");
         write("target/classes/T.java", "needle");
 
@@ -105,6 +107,8 @@ class TerminalGitignoreTest {
     @Test
     void explicitRootUnderIgnoredNameIsSearchable() throws Exception {
         setUp();
+        // 框架默认表只有版本库目录；这里由宿主显式追加依赖目录
+        talent.setIgnoreRules(IgnoreRules.defaults().ignore(Arrays.asList("node_modules")));
         write("node_modules/pkg/index.js", "needle");
         write("node_modules/pkg/lib/util.js", "needle");
 
