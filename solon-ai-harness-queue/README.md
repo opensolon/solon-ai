@@ -95,7 +95,7 @@ sequenceDiagram
 </dependency>
 ```
 
-当前源码版本继承自 `solon-ai-parent`（`4.2.0-SNAPSHOT`）。传递依赖 `solon-ai-harness-core`。`solon-ai-harness-host` 已依赖本模块。
+当前源码版本继承自 `solon-ai-parent`（`4.2.0`）。传递依赖 `solon-ai-harness-core`。`solon-ai-harness-host` 已依赖本模块。
 
 **引入不等于装配**：插件上了类路径不会自己生效，要在构建引擎时挂上（见 4.1）。
 
