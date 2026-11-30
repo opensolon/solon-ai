@@ -24,8 +24,8 @@ import org.noear.solon.ai.mount.ResolvedResource;
 import org.noear.solon.ai.mount.source.MountSource;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
 import org.noear.solon.ai.talents.cli.i18n.CliI18nKeys;
-import org.noear.solon.ai.util.GitIgnores;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.GitIgnoreMatcher;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.core.util.Assert;
 
 import java.io.ByteArrayOutputStream;
@@ -98,7 +98,7 @@ public class TerminalSupport {
 
     TerminalSupport(MountManager mountManager, IgnoreRules ignoreRules, ShellMode shellMode, String harnessHome) {
         this.mountManager = mountManager;
-        this.ignoreRules = ignoreRules == null ? IgnoreRules.fromNames(null) : ignoreRules;
+        this.ignoreRules = ignoreRules == null ? IgnoreRules.none() : ignoreRules;
         this.shellMode = shellMode;
         this.harnessHome = normalizeHarnessHome(harnessHome);
         this.harnessDenyPaths = harnessDenyPaths(this.harnessHome);
@@ -1975,14 +1975,17 @@ public class TerminalSupport {
     }
 
     void generateTreeInternal(Path workPath, Path current, int depth, int maxDepth, String indent, StringBuilder sb, boolean showHidden, boolean sandboxEnabled, FilesystemConfig fs, Locale locale) throws IOException {
+        // 显式指定的列表根本身不按排除表与 .gitignore 过滤（ls target/ 照样可用），只有固定忽略的名字挡住
+        if (isWalkRootBlocked(workPath, current)) {
+            return;
+        }
         // 一次树遍历共用一个判定器：策略根/缓存根的真实路径只算一次（口径见 WalkReadGuard）
         WalkReadGuard guard = newWalkReadGuard(workPath, current, sandboxEnabled, fs);
-        // 显式指定的列表根本身不按 .gitignore 过滤（ls target/ 照样可用）
-        GitIgnores.Matcher gitignore = gitignoreMatcher(current);
+        GitIgnoreMatcher gitignore = gitignoreMatcher(current);
         generateTreeInternal(guard, gitignore, workPath, current, depth, maxDepth, indent, sb, showHidden, locale);
     }
 
-    private void generateTreeInternal(WalkReadGuard guard, GitIgnores.Matcher gitignore, Path workPath, Path current, int depth, int maxDepth, String indent, StringBuilder sb, boolean showHidden, Locale locale) throws IOException {
+    private void generateTreeInternal(WalkReadGuard guard, GitIgnoreMatcher gitignore, Path workPath, Path current, int depth, int maxDepth, String indent, StringBuilder sb, boolean showHidden, Locale locale) throws IOException {
         if (depth >= maxDepth) return;
         guard.enter(current, readAttributesNoFollow(current));
         try (Stream<Path> stream = Files.list(current)) {
@@ -1990,7 +1993,7 @@ public class TerminalSupport {
             Iterator<Path> it = stream.iterator();
             while (it.hasNext()) {
                 Path p = it.next();
-                if (isIgnored(workPath, p)) continue;
+                if (isIgnoredEntry(p)) continue;
                 // 每个条目只读一次属性：读拒绝判定与“是否目录”共用（后者与原 Files.isDirectory 同口径）
                 BasicFileAttributes attrs = readAttributesNoFollow(p);
                 if (guard.isDenied(p, attrs)) continue;
@@ -2057,15 +2060,18 @@ public class TerminalSupport {
     }
 
     String flatListLogic(Path workPath, Path policyRoot, Path target, String inputPath, boolean showHidden, boolean sandboxEnabled, FilesystemConfig fs, Locale locale) throws IOException {
+        if (isWalkRootBlocked(workPath, target)) {
+            return CliI18n.get(locale, CliI18nKeys.TERMINAL_LS_EMPTY);
+        }
         WalkReadGuard guard = newWalkReadGuard(policyRoot, target, sandboxEnabled, fs);
-        GitIgnores.Matcher gitignore = gitignoreMatcher(target);
+        GitIgnoreMatcher gitignore = gitignoreMatcher(target);
         guard.enter(target, readAttributesNoFollow(target));
         try (Stream<Path> stream = Files.list(target)) {
             List<String> lines = new ArrayList<>();
             Iterator<Path> it = stream.iterator();
             while (it.hasNext()) {
                 Path p = it.next();
-                if (isIgnored(workPath, p)) continue;
+                if (isIgnoredEntry(p)) continue;
                 // 每个条目只读一次属性：读拒绝判定与“是否目录”共用（后者与原 Files.isDirectory 同口径）
                 BasicFileAttributes attrs = readAttributesNoFollow(p);
                 if (guard.isDenied(p, attrs)) continue;
@@ -2089,23 +2095,36 @@ public class TerminalSupport {
      *
      * @param walkRoot 用户显式指定的遍历根：它本身及上级不算「被忽略的父目录」（与 ripgrep 对显式路径的处理一致）
      */
-    GitIgnores.Matcher gitignoreMatcher(Path walkRoot) {
+    GitIgnoreMatcher gitignoreMatcher(Path walkRoot) {
         return ignoreRules.gitignoreMatcher(walkRoot);
     }
 
-    boolean isIgnored(Path workPath, Path path) {
-        String name = path.getFileName().toString();
-        IgnoreRules rules = ignoreRules;
-        if (rules.isIgnored(name)) return true;
-        try {
-            // 只有在 workPath 内部时才进行递归片段检查
-            if (path.startsWith(workPath)) {
-                Path relative = workPath.relativize(path);
-                for (Path segment : relative) {
-                    if (rules.isIgnored(segment.toString())) return true;
-                }
+    /**
+     * 递归遍历中是否按名字跳过该条目（与 .gitignore 同口径）：
+     * <ul>
+     *   <li>遍历根之下的条目只看自身名字（父目录在遍历时已经判过）；</li>
+     *   <li>遍历根本身是用户显式指定的，不按排除表过滤（{@code grep path=node_modules/x} 照常可搜），
+     *   只有固定忽略的名字出现在它相对工作区的路径上时仍然挡住。</li>
+     * </ul>
+     */
+    boolean isIgnoredInWalk(Path workPath, Path walkRoot, Path path) {
+        return path.equals(walkRoot) ? isWalkRootBlocked(workPath, walkRoot) : isIgnoredEntry(path);
+    }
+
+    private boolean isIgnoredEntry(Path path) {
+        Path name = path.getFileName();
+        return name != null && ignoreRules.isIgnored(name.toString());
+    }
+
+    private boolean isWalkRootBlocked(Path workPath, Path walkRoot) {
+        Set<String> fixed = ignoreRules.getAlwaysIgnored();
+        if (fixed.isEmpty() || !walkRoot.startsWith(workPath)) {
+            return false;
+        }
+        for (Path segment : workPath.relativize(walkRoot)) {
+            if (fixed.contains(segment.toString())) {
+                return true;
             }
-        } catch (Throwable ignored) {
         }
         return false;
     }

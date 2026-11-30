@@ -19,7 +19,7 @@ import org.noear.solon.ai.mount.*;
 import org.noear.solon.ai.mount.source.FindOptions;
 import org.noear.solon.ai.mount.source.MountEntry;
 import org.noear.solon.ai.mount.source.MountSource;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.util.Markdown;
 import org.noear.solon.ai.util.MarkdownUtil;
 import org.noear.solon.core.util.Assert;

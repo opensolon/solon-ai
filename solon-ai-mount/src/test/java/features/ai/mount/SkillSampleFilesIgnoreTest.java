@@ -8,7 +8,7 @@ import org.noear.solon.ai.mount.MountType;
 import org.noear.solon.ai.mount.catalog.DefaultSkillCatalog;
 import org.noear.solon.ai.mount.catalog.SkillContent;
 import org.noear.solon.ai.mount.source.FileMountSource;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

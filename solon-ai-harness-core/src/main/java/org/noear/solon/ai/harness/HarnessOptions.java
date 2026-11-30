@@ -36,7 +36,7 @@ import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
 import org.noear.solon.ai.talents.lsp.LspServerParameters;
 import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.talents.gateway.openapi.ApiSource;
 import org.noear.solon.core.util.Assert;

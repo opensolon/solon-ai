@@ -35,8 +35,8 @@ import org.noear.solon.ai.mount.source.FindOptions;
 import org.noear.solon.ai.mount.source.WriteOptions;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
 import org.noear.solon.ai.talents.cli.i18n.CliI18nKeys;
-import org.noear.solon.ai.util.GitIgnores;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.GitIgnoreMatcher;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.annotation.Param;
 import org.noear.solon.core.util.Assert;
 
@@ -2054,11 +2054,11 @@ public class TerminalTalent extends AbsTalent {
 
         final TerminalSupport.WalkReadGuard guard = support.newWalkReadGuard(policyRoot, target, sandboxEnabled, fsConfig);
         // 递归搜索遵守 .gitignore；显式指定的搜索根本身不过滤
-        final GitIgnores.Matcher gitignore = support.gitignoreMatcher(target);
+        final GitIgnoreMatcher gitignore = support.gitignoreMatcher(target);
         Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnored(workPath, dir) || support.isIgnored(target, dir) || guard.isDenied(dir, attrs)
+                if (support.isIgnoredInWalk(workPath, target, dir) || guard.isDenied(dir, attrs)
                         || gitignore.isIgnored(dir, true)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
@@ -2074,7 +2074,7 @@ public class TerminalTalent extends AbsTalent {
                     return FileVisitResult.CONTINUE;
                 }
 
-                if (support.isIgnored(workPath, file) || support.isIgnored(target, file) || guard.isDenied(file, attrs)
+                if (support.isIgnoredInWalk(workPath, target, file) || guard.isDenied(file, attrs)
                         || gitignore.isIgnored(file, attrs.isDirectory())) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -2219,11 +2219,11 @@ public class TerminalTalent extends AbsTalent {
         final TerminalSupport.WalkReadGuard guard = support.newWalkReadGuard(policyRoot, walkStart, sandboxEnabled, fsConfig);
         // 遵守 .gitignore：以 target（用户显式指定的搜索根）为遍历根，字面前缀目录被忽略时
         // walkStart 的 preVisitDirectory 会把它作为父目录一并判掉
-        final GitIgnores.Matcher gitignore = support.gitignoreMatcher(target);
+        final GitIgnoreMatcher gitignore = support.gitignoreMatcher(target);
         Files.walkFileTree(walkStart, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnored(workPath, dir) || support.isIgnored(target, dir) || guard.isDenied(dir, attrs)
+                if (support.isIgnoredInWalk(workPath, target, dir) || guard.isDenied(dir, attrs)
                         || gitignore.isIgnored(dir, true)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
@@ -2237,7 +2237,7 @@ public class TerminalTalent extends AbsTalent {
                 if (!matcher.matches(target.relativize(file)) && !matcher.matches(file)) {
                     return FileVisitResult.CONTINUE;
                 }
-                if (support.isIgnored(workPath, file) || support.isIgnored(target, file) || guard.isDenied(file, attrs)
+                if (support.isIgnoredInWalk(workPath, target, file) || guard.isDenied(file, attrs)
                         || gitignore.isIgnored(file, attrs.isDirectory())) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -2259,7 +2259,7 @@ public class TerminalTalent extends AbsTalent {
 
     /** 搜索遍历是否跳过该目录（与 glob/grep 的 preVisitDirectory 同一口径，走原实现）。 */
     private boolean isSearchDirSkipped(Path workPath, Path target, Path policyRoot, Path dir, FilesystemConfig fsConfig) {
-        return support.isIgnored(workPath, dir) || support.isIgnored(target, dir)
+        return support.isIgnoredInWalk(workPath, target, dir)
                 || support.isReadDenied(policyRoot, dir, sandboxEnabled, fsConfig);
     }
 

@@ -69,7 +69,7 @@ import org.noear.solon.ai.mount.source.ClasspathMountSource;
 import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.talents.cli.*;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.talents.code.CodeTalent;
 import org.noear.solon.ai.talents.todo.TodoTalent;
 import org.noear.solon.ai.talents.lsp.LspManager;

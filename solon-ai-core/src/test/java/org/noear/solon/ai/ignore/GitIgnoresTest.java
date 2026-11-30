@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.noear.solon.ai.util;
+package org.noear.solon.ai.ignore;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -109,11 +109,11 @@ public class GitIgnoresTest {
         write(target.resolve("classes/A.class"), "x");
         write(target.resolve("report.txt"), "x");
 
-        GitIgnores.Matcher all = IgnoreRules.defaults().gitignoreMatcher(null);
+        GitIgnoreMatcher all = IgnoreRules.defaults().gitignoreMatcher(null);
         assertTrue(all.isIgnored(target.resolve("report.txt"), false));
 
         // 显式指定 target 为遍历根：target 本身不算「被忽略的父目录」，其下按自身规则判
-        GitIgnores.Matcher explicit = IgnoreRules.defaults().gitignoreMatcher(target);
+        GitIgnoreMatcher explicit = IgnoreRules.defaults().gitignoreMatcher(target);
         assertFalse(explicit.isIgnored(target, true));
         assertFalse(explicit.isIgnored(target.resolve("report.txt"), false));
         assertTrue(explicit.isIgnored(target.resolve("classes/A.class"), false), "子项自身规则照常生效");
@@ -123,7 +123,7 @@ public class GitIgnoresTest {
     void alwaysVisibleDirsOutrankGitignore() throws Exception {
         Path root = repo("r4");
         write(root.resolve(".gitignore"), ".files/\n");
-        GitIgnores.Matcher m = IgnoreRules.defaults().alwaysVisible(Collections.singletonList(".files")).gitignoreMatcher(root);
+        GitIgnoreMatcher m = IgnoreRules.defaults().alwaysVisible(Collections.singletonList(".files")).gitignoreMatcher(root);
 
         assertFalse(m.isIgnored(root.resolve(".files"), true));
         assertFalse(m.isIgnored(root.resolve(".files/uploads/a.png"), false), "固定可见目录下的内容也可见");
@@ -176,9 +176,9 @@ public class GitIgnoresTest {
     @Test
     void ignoreRulesCarriesTheSwitch() {
         assertTrue(IgnoreRules.defaults().isRespectGitignore(), "默认遵守 .gitignore");
-        assertFalse(IgnoreRules.fromNames(null).isRespectGitignore(), "兼容构造不遵守");
+        assertFalse(IgnoreRules.none().isRespectGitignore(), "none() 不遵守");
         IgnoreRules off = IgnoreRules.defaults().respectGitignore(false);
-        assertSame(GitIgnores.NONE, off.gitignoreMatcher(tmp));
+        assertSame(GitIgnoreMatcher.NONE, off.gitignoreMatcher(tmp));
         assertFalse(off.hideDotNames(false).ignore(Arrays.asList("x")).unignore(Arrays.asList("x"))
                 .alwaysVisible(Arrays.asList("y")).alwaysIgnored(Arrays.asList("z")).isRespectGitignore(),
                 "派生方法都要保留开关");
@@ -244,7 +244,7 @@ public class GitIgnoresTest {
         assertTrue(expected.size() < ORACLE_FILES.length, "对照样本必须同时包含不被忽略的文件");
 
         TreeSet<String> actual = new TreeSet<>();
-        GitIgnores.Matcher m = IgnoreRules.defaults().gitignoreMatcher(root);
+        GitIgnoreMatcher m = IgnoreRules.defaults().gitignoreMatcher(root);
         for (String f : listFiles(root)) {
             if (m.isIgnored(root.resolve(f), false)) {
                 actual.add(f);
@@ -255,7 +255,7 @@ public class GitIgnoresTest {
         // 按目录记忆不得依赖查询顺序：倒序、且先查深层目录，结果相同
         List<String> reversed = listFiles(root);
         Collections.reverse(reversed);
-        GitIgnores.Matcher fresh = IgnoreRules.defaults().gitignoreMatcher(root);
+        GitIgnoreMatcher fresh = IgnoreRules.defaults().gitignoreMatcher(root);
         assertTrue(fresh.isIgnored(root.resolve("build"), true));
         assertFalse(fresh.isIgnored(root.resolve("src/main"), true));
         TreeSet<String> again = new TreeSet<>();

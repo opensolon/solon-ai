@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.talents.lucene.LuceneTalent;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -102,7 +102,7 @@ class LuceneTalentTest {
     void testCustomConfiguration() throws IOException {
         // 自定义配置：仅支持 .png，不忽略任何目录
         luceneTalent.searchableExtensions(Arrays.asList("png"))
-                .ignoreRules(IgnoreRules.fromNames(null));
+                .ignoreRules(IgnoreRules.none());
 
         luceneTalent.refreshSearchIndex(null);
 

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.noear.solon.ai.util;
+package org.noear.solon.ai.ignore;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 按 git 的规则判定文件是否被 {@code .gitignore} 忽略（纯 Java，不依赖 git 命令或 JGit）。
  *
- * <p>对外只通过 {@link IgnoreRules#gitignoreMatcher(Path)} 取得 {@link Matcher} 使用。</p>
+ * <p>包内实现：对外只通过 {@link IgnoreRules#gitignoreMatcher(Path)} 取得 {@link GitIgnoreMatcher} 使用。</p>
  *
  * <p><b>规则来源</b>（优先级由高到低）：从路径所在目录一路到仓库根的各层 {@code .gitignore}
  * （深层覆盖上层），最后是 {@code <仓库>/.git/info/exclude}。不读全局 {@code core.excludesFile}。</p>
@@ -50,21 +50,13 @@ import java.util.concurrent.TimeUnit;
  * @author noear 2026-11-30
  * @since 4.2.0
  */
-public final class GitIgnores {
+final class GitIgnores {
     /** 单个规则文件的读取上限：超过按空处理（正常的 .gitignore 远小于此） */
     private static final long MAX_FILE_SIZE = 1024 * 1024;
     /** 规则文件缓存的条数上限：超过整体清空（只是缓存，清空后按需重读） */
     private static final int MAX_CACHED_FILES = 4096;
 
     private static final GitIgnores SHARED = new GitIgnores();
-
-    /** 不做任何过滤的匹配器（关闭「遵守 .gitignore」时使用） */
-    static final Matcher NONE = new Matcher() {
-        @Override
-        public boolean isIgnored(Path path, boolean directory) {
-            return false;
-        }
-    };
 
     private final Map<Path, Cached> cache = new ConcurrentHashMap<>();
 
@@ -83,22 +75,11 @@ public final class GitIgnores {
      *                          与 ripgrep 对显式路径的处理一致；为 null 时检查全部上级
      * @param alwaysVisibleDirs 始终可见的目录名（如附件目录），优先于 {@code .gitignore}；可为 null
      */
-    Matcher matcher(Path walkRoot, Collection<String> alwaysVisibleDirs) {
+    GitIgnoreMatcher matcher(Path walkRoot, Collection<String> alwaysVisibleDirs) {
         Path root = walkRoot == null ? null : walkRoot.toAbsolutePath().normalize();
         Set<String> visible = (alwaysVisibleDirs == null || alwaysVisibleDirs.isEmpty())
                 ? Collections.<String>emptySet() : new HashSet<>(alwaysVisibleDirs);
         return new WalkMatcher(root, visible);
-    }
-
-    /**
-     * 匹配器：只在一次遍历内使用（按目录记忆，目录内容在遍历后的变化不会被感知），非线程安全。
-     */
-    public interface Matcher {
-        /**
-         * @param path      要判定的路径（相对路径按当前目录解析）
-         * @param directory 是否目录
-         */
-        boolean isIgnored(Path path, boolean directory);
     }
 
     // ---------------------------------------------------------------- 规则文件缓存
@@ -234,7 +215,7 @@ public final class GitIgnores {
 
     private static final DirInfo OUTSIDE = new DirInfo(null, null, false, false, false);
 
-    private final class WalkMatcher implements Matcher {
+    private final class WalkMatcher implements GitIgnoreMatcher {
         private final Path walkRoot;
         private final Set<String> alwaysVisibleDirs;
         private final Map<Path, DirInfo> dirs = new HashMap<>();

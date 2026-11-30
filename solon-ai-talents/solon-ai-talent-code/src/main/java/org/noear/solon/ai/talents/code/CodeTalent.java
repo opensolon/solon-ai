@@ -21,8 +21,8 @@ import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.talents.code.i18n.CodeI18n;
 import org.noear.solon.ai.talents.code.i18n.CodeI18nKeys;
 import org.noear.solon.ai.talents.code.impl.*;
-import org.noear.solon.ai.util.GitIgnores;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.GitIgnoreMatcher;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -666,7 +666,7 @@ public class CodeTalent extends AbsTalent {
      */
     private void walkDirs(Path rootPath, int maxDepth, DirVisitor visitor) throws IOException {
         // 遵守 .gitignore（由排除规则的开关决定）：被忽略的构建产物里的标记文件不计入项目识别
-        final GitIgnores.Matcher gitignore = ignoreRules.gitignoreMatcher(rootPath);
+        final GitIgnoreMatcher gitignore = ignoreRules.gitignoreMatcher(rootPath);
         Files.walkFileTree(rootPath, EnumSet.noneOf(FileVisitOption.class), maxDepth, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {

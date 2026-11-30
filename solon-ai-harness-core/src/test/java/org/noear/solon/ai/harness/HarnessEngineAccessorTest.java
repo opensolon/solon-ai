@@ -15,7 +15,7 @@ import org.noear.solon.ai.harness.permission.PermissionRule;
 import org.noear.solon.ai.mount.source.FileMountSource;
 import org.noear.solon.ai.mount.Mount;
 import org.noear.solon.ai.mount.MountType;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 
 import java.lang.reflect.Field;
 import java.net.Proxy;

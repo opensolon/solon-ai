@@ -10,7 +10,7 @@ import java.util.Collections;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.mount.MountManager;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 
 /**
  * Windows 侧自保护护栏：{@code taskkill} / {@code Stop-Process} / 盘符根删除。
@@ -31,7 +31,7 @@ public class TerminalSupportWindowsGuardTest {
         Path workDir = Files.createTempDirectory("solon-ai-guard-test");
         try {
             return new TerminalSupport(
-                    new MountManager(workDir.toString()), IgnoreRules.fromNames(null), mode, null);
+                    new MountManager(workDir.toString()), IgnoreRules.none(), mode, null);
         } finally {
             Files.deleteIfExists(workDir);
         }

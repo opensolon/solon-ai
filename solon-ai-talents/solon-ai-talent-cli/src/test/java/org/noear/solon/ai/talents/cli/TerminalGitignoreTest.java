@@ -3,11 +3,12 @@ package org.noear.solon.ai.talents.cli;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.mount.MountManager;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -74,6 +75,37 @@ class TerminalGitignoreTest {
         assertTrue(talent.ls("out", false, false, ws.toString(), null).getContent().contains("gen.java"));
         assertTrue(talent.read("conf/db.secret", null, null, ws.toString(), null).getContent().contains("needle"),
                 "按路径读取不受影响");
+    }
+
+    /**
+     * 名字规则与 .gitignore 同口径：显式指定的搜索根及其上级不按排除表过滤（递归搜索照常跳过）；
+     * 固定忽略的名字（宿主锁定的版本库目录）即使显式指定也挡住。
+     */
+    @Test
+    void explicitRootUnderIgnoredNameIsSearchable() throws Exception {
+        setUp();
+        write("node_modules/pkg/index.js", "needle");
+        write("node_modules/pkg/lib/util.js", "needle");
+
+        assertFalse(grep(".").contains("index.js"), "递归搜索仍跳过排除表里的目录");
+        assertTrue(grep("node_modules/pkg").contains("index.js"), "显式指定时照常搜索");
+        assertTrue(grep("node_modules/pkg/index.js").contains("index.js"), "显式指定文件时照常搜索");
+        assertTrue(talent.glob("**/*.js", "node_modules/pkg", ws.toString(), null).getContent().contains("util.js"));
+        assertTrue(talent.glob("lib/*.js", "node_modules/pkg", ws.toString(), null).getContent().contains("util.js"),
+                "字面前缀路径同样可用");
+        assertTrue(talent.ls("node_modules/pkg", false, false, ws.toString(), null).getContent().contains("index.js"));
+        assertTrue(talent.ls("node_modules/pkg", true, false, ws.toString(), null).getContent().contains("util.js"));
+        // 显式根之下的排除项照常跳过
+        write("node_modules/pkg/node_modules/dep/dep.js", "needle");
+        assertFalse(grep("node_modules/pkg").contains("dep.js"), "显式根之下仍按名字跳过");
+
+        // 固定忽略：显式指定也挡住（.git 另有沙盒强制拒绝，这里用普通目录名验证规则本身）
+        write("locked/hooks/pre-commit", "needle");
+        talent.setIgnoreRules(IgnoreRules.defaults().alwaysIgnored(Collections.singletonList("locked")));
+        assertFalse(grep("locked/hooks").contains("pre-commit"), "固定忽略的目录显式指定也不搜");
+        assertFalse(talent.ls("locked/hooks", false, false, ws.toString(), null).getContent().contains("pre-commit"));
+        assertFalse(talent.glob("**/*", "locked", ws.toString(), null).getContent().contains("pre-commit"));
+        assertTrue(grep("node_modules/pkg").contains("index.js"), "非固定项不受影响");
     }
 
     @Test

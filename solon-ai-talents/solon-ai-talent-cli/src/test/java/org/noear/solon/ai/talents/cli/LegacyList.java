@@ -43,7 +43,7 @@ final class LegacyList {
 
         try (Stream<Path> stream = Files.list(target)) {
             List<String> lines = stream
-                    .filter(p -> !support.isIgnored(workPath, p))
+                    .filter(p -> !support.isIgnoredInWalk(workPath, target, p))
                     .filter(p -> !support.isReadDenied(policyRoot, p, sandboxEnabled, null))
                     .filter(p -> showHidden || !p.getFileName().toString().startsWith("."))
                     .map(p -> {
@@ -75,7 +75,7 @@ final class LegacyList {
         Locale locale = AiI18n.toLocale(null);
         try (Stream<Path> stream = Files.list(current)) {
             List<Path> children = stream
-                    .filter(p -> !support.isIgnored(workPath, p))
+                    .filter(p -> !support.isIgnoredInWalk(workPath, current, p))
                     .filter(p -> !support.isReadDenied(workPath, p, sandboxEnabled, FS))
                     .filter(p -> showHidden || !p.getFileName().toString().startsWith("."))
                     .sorted((a, b) -> {

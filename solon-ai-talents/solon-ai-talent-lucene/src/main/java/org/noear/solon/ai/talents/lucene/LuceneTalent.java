@@ -25,8 +25,8 @@ import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.noear.solon.ai.annotation.ToolMapping;
 import org.noear.solon.ai.chat.talent.AbsTalent;
-import org.noear.solon.ai.util.GitIgnores;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.GitIgnoreMatcher;
+import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.annotation.Param;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -185,7 +185,7 @@ public class LuceneTalent extends AbsTalent {
         int[] stats = {0};
 
         // 遵守 .gitignore（由排除规则的开关决定）：被忽略的文件不入索引
-        final GitIgnores.Matcher gitignore = ignoreRules.gitignoreMatcher(workPath);
+        final GitIgnoreMatcher gitignore = ignoreRules.gitignoreMatcher(workPath);
 
         try (IndexWriter writer = new IndexWriter(indexDirectory, config)) {
             Files.walkFileTree(workPath, new SimpleFileVisitor<Path>() {

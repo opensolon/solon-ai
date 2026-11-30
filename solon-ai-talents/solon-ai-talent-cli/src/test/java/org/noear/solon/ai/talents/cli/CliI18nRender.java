@@ -13,7 +13,7 @@ import org.noear.solon.ai.mount.source.FileMountSource;
 import org.noear.solon.ai.mount.source.MountCapabilities;
 import org.noear.solon.ai.sandbox.SandboxManager;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
-import org.noear.solon.ai.util.IgnoreRules;
+import org.noear.solon.ai.ignore.IgnoreRules;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Method;
@@ -590,7 +590,7 @@ final class CliI18nRender {
         if (on(part, "virtual")) out.put("terminal_vgrep_skipped" + suffix, run(root, tag, () -> grep(vt, tag, "x", "@big/big.txt")));
 
         // ---- 编辑匹配诊断 / 执行期失败 / 策略拒绝（内部方法） ----
-        TerminalSupport s = new TerminalSupport(new MountManager(work.toString()), IgnoreRules.fromNames(null), ShellMode.UNIX_SHELL, null);
+        TerminalSupport s = new TerminalSupport(new MountManager(work.toString()), IgnoreRules.none(), ShellMode.UNIX_SHELL, null);
         String content = "a\nb\nc\n";
         if (on(part, "support")) out.put("support_loose_no_content" + suffix, String.valueOf(loose(s, tag, content, "a", 99)));
         if (on(part, "support")) out.put("support_loose_blank" + suffix, String.valueOf(loose(s, tag, content, "\n\n", 1)));
@@ -620,18 +620,18 @@ final class CliI18nRender {
         MountManager memMounts = new MountManager(work.toString());
         memMounts.register(Mount.builder().alias("@mem").type(MountType.FILES).source(MemSource.readWrite()).build());
         memMounts.register(Mount.builder().alias("@rootless").type(MountType.FILES).source(new RootlessSource(pool)).writable(true).build());
-        TerminalSupport ms = new TerminalSupport(memMounts, IgnoreRules.fromNames(null), ShellMode.UNIX_SHELL, null);
+        TerminalSupport ms = new TerminalSupport(memMounts, IgnoreRules.none(), ShellMode.UNIX_SHELL, null);
         if (on(part, "support")) out.put("support_mount_not_local" + suffix, run(root, tag, () -> resolve(ms, tag, work, "@mem/a.txt", false, true, null)));
         if (on(part, "support")) out.put("support_mount_no_root" + suffix, run(root, tag, () -> resolve(ms, tag, work, "@rootless/a.txt", false, true, null)));
         StaleMountManager ghost = new StaleMountManager(work.toString(), "@ghost", null, FileMountSource.of(pool));
-        TerminalSupport gs = new TerminalSupport(ghost, IgnoreRules.fromNames(null), ShellMode.UNIX_SHELL, null);
+        TerminalSupport gs = new TerminalSupport(ghost, IgnoreRules.none(), ShellMode.UNIX_SHELL, null);
         if (on(part, "support")) out.put("support_mount_unknown" + suffix, run(root, tag, () -> resolve(gs, tag, work, "@ghost/a.txt", false, true, null)));
         StaleMountManager stale = new StaleMountManager(work.toString(), "@gone",
                 Mount.builder().alias("@gone").type(MountType.FILES).source(MemSource.readWrite()).enabled(false).build(), MemSource.readWrite());
         TerminalTalent staleTalent = terminal(stale, ShellMode.UNIX_SHELL, "bash");
         if (on(part, "support")) out.put("terminal_v_unavailable" + suffix, run(root, tag, () -> read(staleTalent, tag, "@gone/a.txt", null, null)));
         Path cacheRoot = Files.createDirectories(root.resolve("cache2"));
-        TerminalSupport cached = new TerminalSupport(new MountManager(work.toString()), IgnoreRules.fromNames(null), ShellMode.UNIX_SHELL, null);
+        TerminalSupport cached = new TerminalSupport(new MountManager(work.toString()), IgnoreRules.none(), ShellMode.UNIX_SHELL, null);
         cached.setMaterializer(new MountMaterializer(cacheRoot));
         if (on(part, "support")) out.put("support_cache_path" + suffix, run(root, tag, () -> resolve(cached, tag, work,
                 cacheRoot.resolve("x").toString(), false, false, null)));
