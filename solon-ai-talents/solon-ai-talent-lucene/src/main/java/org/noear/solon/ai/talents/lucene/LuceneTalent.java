@@ -25,6 +25,7 @@ import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.noear.solon.ai.annotation.ToolMapping;
 import org.noear.solon.ai.chat.talent.AbsTalent;
+import org.noear.solon.ai.util.GitIgnores;
 import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.annotation.Param;
 import org.slf4j.Logger;
@@ -66,14 +67,8 @@ public class LuceneTalent extends AbsTalent {
     }
 
 
-    // 可配置的忽略规则：官方默认表 + 索引场景特有的额外项（日志/临时/SVN/二进制输出）
-    private IgnoreRules ignoreRules = buildDefaultIgnoreRules();
-
-    private static IgnoreRules buildDefaultIgnoreRules() {
-        Set<String> names = new HashSet<>(IgnoreRules.defaultIgnoredNames());
-        names.addAll(Arrays.asList(".svn", ".log", ".tmp", "bin"));
-        return IgnoreRules.fromNames(names);
-    }
+    // 忽略规则：统一由 IgnoreRules 承载（本类不自加名字），由应用侧传入；未传入时用官方默认
+    private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
 
     // 可配置的可搜索后缀名
     private Set<String> searchableExtensions = new HashSet<>(Arrays.asList(
@@ -81,18 +76,7 @@ public class LuceneTalent extends AbsTalent {
     ));
 
     /**
-     * 追加忽略的文件名或目录名（叠加在默认规则之上，不会丢掉默认表）。
-     *
-     * <p>取叠加而非全量替换，与字段默认值保持一致：未调用时是「默认 + 索引特有额外项」，
-     * 调用后仍然以它们为基，只多出调用方给的名字。</p>
-     */
-    public LuceneTalent ignoreNames(Collection<String> names) {
-        if (names != null) this.ignoreRules = buildDefaultIgnoreRules().ignore(names);
-        return this;
-    }
-
-    /**
-     * 设置统一的忽略规则（推荐；由 harness 引擎统一下发）
+     * 设置忽略规则（整体替换；通常传入引擎的 {@code getIgnoreRules()}）。
      */
     public LuceneTalent ignoreRules(IgnoreRules rules) {
         if (rules != null) this.ignoreRules = rules;
@@ -200,12 +184,16 @@ public class LuceneTalent extends AbsTalent {
         // 使用数组或 AtomicInteger 来绕过匿名内部类的变量捕获限制
         int[] stats = {0};
 
+        // 遵守 .gitignore（由排除规则的开关决定）：被忽略的文件不入索引
+        final GitIgnores.Matcher gitignore = ignoreRules.gitignoreMatcher(workPath);
+
         try (IndexWriter writer = new IndexWriter(indexDirectory, config)) {
             Files.walkFileTree(workPath, new SimpleFileVisitor<Path>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    // 排除忽略目录
-                    if (ignoreRules.isIgnored(dir.getFileName().toString())) {
+                    // 排除忽略目录（工作区根本身不判：根目录可能恰好以点开头，如 ~/.config）
+                    if (!dir.equals(workPath) && (ignoreRules.isIgnored(dir.getFileName().toString())
+                            || gitignore.isIgnored(dir, true))) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     return FileVisitResult.CONTINUE;
@@ -217,7 +205,8 @@ public class LuceneTalent extends AbsTalent {
                     int lastDot = name.lastIndexOf('.');
                     String ext = (lastDot == -1) ? "" : name.substring(lastDot + 1);
 
-                    if (searchableExtensions.contains(ext)) {
+                    // 先按后缀筛（最便宜），再看 .gitignore
+                    if (searchableExtensions.contains(ext) && !gitignore.isIgnored(file, false)) {
                         try {
                             byte[] bytes = Files.readAllBytes(file);
                             String content = new String(bytes, StandardCharsets.UTF_8);

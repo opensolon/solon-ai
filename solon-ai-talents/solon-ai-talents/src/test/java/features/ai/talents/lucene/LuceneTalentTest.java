@@ -19,13 +19,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.talents.lucene.LuceneTalent;
+import org.noear.solon.ai.util.IgnoreRules;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,7 +68,7 @@ class LuceneTalentTest {
     void testRefreshSearchIndexAndSearch() {
         // 执行索引刷新
         String refreshResult = luceneTalent.refreshSearchIndex(null);
-        assertTrue(refreshResult.contains("索引刷新完成"), "索引刷新应成功");
+        assertTrue(refreshResult.contains("索引刷新成功"), "索引刷新应成功");
 
         // 测试搜索存在的代码片段
         String searchResult = luceneTalent.full_text_search("login", null);
@@ -102,7 +102,7 @@ class LuceneTalentTest {
     void testCustomConfiguration() throws IOException {
         // 自定义配置：仅支持 .png，不忽略任何目录
         luceneTalent.searchableExtensions(Arrays.asList("png"))
-                .ignoreNames(Collections.emptyList());
+                .ignoreRules(IgnoreRules.fromNames(null));
 
         luceneTalent.refreshSearchIndex(null);
 

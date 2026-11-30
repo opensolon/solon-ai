@@ -39,7 +39,8 @@ public class IgnoreRulesTest {
     void defaultsCoverBuildOutputAndToolMetadata() {
         IgnoreRules rules = IgnoreRules.defaults();
 
-        for (String name : Arrays.asList(".git", ".svn", ".venv", "node_modules", "vendor", "target", "build")) {
+        for (String name : Arrays.asList(".git", ".svn", ".hg", ".venv", "node_modules", "vendor",
+                "target", "build", "dist", "coverage")) {
             assertTrue(rules.isIgnored(name), name + " 必须默认排除");
         }
         assertFalse(rules.isIgnored("src"));
@@ -80,9 +81,9 @@ public class IgnoreRulesTest {
 
     @Test
     void ignoreAddsOnTopOfDefaults() {
-        IgnoreRules rules = IgnoreRules.defaults().ignore(Collections.singletonList("dist"));
+        IgnoreRules rules = IgnoreRules.defaults().ignore(Collections.singletonList("out"));
 
-        assertTrue(rules.isIgnored("dist"), "追加项生效");
+        assertTrue(rules.isIgnored("out"), "追加项生效");
         assertTrue(rules.isIgnored("target"), "默认项不因追加而丢失");
         assertEquals(IgnoreRules.defaultIgnoredNames().size() + 1, rules.getIgnoredNames().size());
     }
@@ -98,6 +99,24 @@ public class IgnoreRulesTest {
         assertTrue(rules.isIgnored(".soloncode"), "强制排除优先于放行");
         assertTrue(rules.getAlwaysIgnored().contains(".soloncode"));
         assertFalse(rules.getAlwaysVisible().contains(".soloncode"), "强制排除项不得同时留在白名单里");
+    }
+
+    @Test
+    void alwaysIgnoredAccumulatesAcrossCalls() {
+        // 应用层与消费方可能先后叠加：后一次不能覆盖前一次，否则前面的「固定」就能被放行掉
+        IgnoreRules rules = IgnoreRules.defaults()
+                .alwaysIgnored(Collections.singletonList(".git"))
+                .alwaysIgnored(Collections.singletonList(".hg"))
+                .unignore(Arrays.asList(".git", ".hg"));
+
+        assertEquals(new HashSet<>(Arrays.asList(".git", ".hg")), rules.getAlwaysIgnored());
+        assertTrue(rules.isIgnored(".git"), "先加的固定项仍然放行不掉");
+        assertTrue(rules.isIgnored(".hg"));
+        assertTrue(rules.getIgnoredNames().contains(".git"), "排除表仍含固定项（getIgnoredNames 约定）");
+        assertFalse(rules.getAlwaysVisible().contains(".git"), "放行不得把固定项加进白名单");
+
+        // 固定忽略也优先于之后的固定可见
+        assertTrue(rules.alwaysVisible(Collections.singletonList(".git")).isIgnored(".git"));
     }
 
     @Test
@@ -135,10 +154,14 @@ public class IgnoreRulesTest {
     @Test
     void normalizeDropsBlankPathLikeAndDuplicateEntries() {
         List<String> input = Arrays.asList(
-                " dist ", "", "   ", null, "..", ".", "a/b", "a\\b", "dist", "coverage");
+                " dist ", "", "   ", null, "..", ".", "a/b", "a\\b", "dist", "coverage",
+                "*.log", "tmp?", "[ab]", "{a,b}", "!keep");
 
         assertEquals(new HashSet<>(Arrays.asList("dist", "coverage")),
-                IgnoreRules.normalize(input), "去空白、丢空串与路径片段、去重");
+                IgnoreRules.normalize(input), "去空白、丢空串、路径片段与通配符、去重");
+        assertTrue(IgnoreRules.isValidName(".idea"));
+        assertFalse(IgnoreRules.isValidName("*.log"));
+        assertFalse(IgnoreRules.isValidName(null));
         assertTrue(IgnoreRules.normalize(null).isEmpty());
         assertTrue(IgnoreRules.normalize(Collections.<String>emptyList()).isEmpty());
     }
@@ -156,10 +179,10 @@ public class IgnoreRulesTest {
     void instancesAreImmutable() {
         // 引擎持有后整体热替换：调整方法必须返回新实例，不能改到共享引用
         IgnoreRules base = IgnoreRules.defaults();
-        IgnoreRules changed = base.ignore(Collections.singletonList("dist"));
+        IgnoreRules changed = base.ignore(Collections.singletonList("out"));
 
-        assertFalse(base.isIgnored("dist"), "原实例不受影响");
-        assertTrue(changed.isIgnored("dist"));
+        assertFalse(base.isIgnored("out"), "原实例不受影响");
+        assertTrue(changed.isIgnored("out"));
         assertTrue(IgnoreRules.defaults() == base, "默认实例可复用（无状态）");
     }
 }

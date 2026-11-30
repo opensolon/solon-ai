@@ -35,6 +35,7 @@ import org.noear.solon.ai.mount.source.FindOptions;
 import org.noear.solon.ai.mount.source.WriteOptions;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
 import org.noear.solon.ai.talents.cli.i18n.CliI18nKeys;
+import org.noear.solon.ai.util.GitIgnores;
 import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.annotation.Param;
 import org.noear.solon.core.util.Assert;
@@ -175,17 +176,18 @@ public class TerminalTalent extends AbsTalent {
     private final MountMaterializer materializer;
 
     /**
-     * 宿主配置目录（规范化后以 / 结尾，如 {@code .solon/}）。受保护的 commands / agents 子目录、
-     * 物化缓存目录与搜索忽略目录都由它推导；经 harness 引擎构建时等于引擎的 harnessHome。
+     * 宿主配置目录（规范化后以 / 结尾，如 {@code .solon/}）。受保护的 commands / agents 子目录
+     * 与物化缓存目录都由它推导；经 harness 引擎构建时等于引擎的 harnessHome。
      */
     private final String harnessHome;
 
     /**
      * 目录/文件名排除规则。默认取 {@link IgnoreRules#defaults()}，由 harness 引擎构建时注入
-     * 应用侧配置（设置页可编辑）；harnessHome 顶层目录另外叠加为强制排除项。
+     * 应用侧配置（设置页可编辑），本类不再自加名字。
      *
-     * <p>注意：终端工具的 ls 有独立的 {@code show_hidden} 参数，因此这里关闭“点号名一律隐藏”，
-     * 只按排除表名字匹配（否则该参数会永远失效）。</p>
+     * <p>唯一的调整：终端工具的 ls 有独立的 {@code show_hidden} 参数，因此关闭“点号名一律隐藏”，
+     * 只按排除表名字匹配（否则该参数会永远失效）。harnessHome 里的会话、记忆等状态由
+     * 受保护路径（读写拒绝）负责，不靠排除规则。</p>
      */
     private volatile IgnoreRules ignoreRules = IgnoreRules.defaults().hideDotNames(false);
 
@@ -199,17 +201,13 @@ public class TerminalTalent extends AbsTalent {
     /**
      * 设置排除规则（热更新）。
      *
-     * <p>只影响后续的文件工具遍历，不影响已返回的结果；harnessHome 顶层目录由本类保证始终排除。</p>
+     * <p>只影响后续的文件工具遍历，不影响已返回的结果。</p>
      */
     public void setIgnoreRules(IgnoreRules rules) {
         if (rules == null) {
             return;
         }
         IgnoreRules next = rules.hideDotNames(false);
-        String hhTop = TerminalSupport.harnessHomeTopDir(this.harnessHome);
-        if (hhTop != null) {
-            next = next.alwaysIgnored(Collections.singletonList(hhTop));
-        }
         this.ignoreRules = next;
         this.support.setIgnoreRules(next);
     }
@@ -663,11 +661,6 @@ public class TerminalTalent extends AbsTalent {
         }
         this.mountManager = mountManager;
         this.harnessHome = TerminalSupport.normalizeHarnessHome(harnessHome);
-        // harnessHome 顶层目录（如 .soloncode）是宿主状态目录，始终排除（管理员配置也不能放行）
-        String hhTop = TerminalSupport.harnessHomeTopDir(this.harnessHome);
-        if (hhTop != null) {
-            this.ignoreRules = IgnoreRules.defaults().hideDotNames(false).alwaysIgnored(Collections.singletonList(hhTop));
-        }
 
         this.shellCommandFactory = shellCommandFactory;
         this.shellMode = shellCommandFactory.getShellMode();
@@ -2060,10 +2053,13 @@ public class TerminalTalent extends AbsTalent {
         final FilesystemConfig fsConfig = fs();
 
         final TerminalSupport.WalkReadGuard guard = support.newWalkReadGuard(policyRoot, target, sandboxEnabled, fsConfig);
+        // 递归搜索遵守 .gitignore；显式指定的搜索根本身不过滤
+        final GitIgnores.Matcher gitignore = support.gitignoreMatcher(target);
         Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnored(workPath, dir) || support.isIgnored(target, dir) || guard.isDenied(dir, attrs)) {
+                if (support.isIgnored(workPath, dir) || support.isIgnored(target, dir) || guard.isDenied(dir, attrs)
+                        || gitignore.isIgnored(dir, true)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 guard.enter(dir, attrs);
@@ -2078,7 +2074,8 @@ public class TerminalTalent extends AbsTalent {
                     return FileVisitResult.CONTINUE;
                 }
 
-                if (support.isIgnored(workPath, file) || support.isIgnored(target, file) || guard.isDenied(file, attrs)) {
+                if (support.isIgnored(workPath, file) || support.isIgnored(target, file) || guard.isDenied(file, attrs)
+                        || gitignore.isIgnored(file, attrs.isDirectory())) {
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -2220,10 +2217,14 @@ public class TerminalTalent extends AbsTalent {
         }
 
         final TerminalSupport.WalkReadGuard guard = support.newWalkReadGuard(policyRoot, walkStart, sandboxEnabled, fsConfig);
+        // 遵守 .gitignore：以 target（用户显式指定的搜索根）为遍历根，字面前缀目录被忽略时
+        // walkStart 的 preVisitDirectory 会把它作为父目录一并判掉
+        final GitIgnores.Matcher gitignore = support.gitignoreMatcher(target);
         Files.walkFileTree(walkStart, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (support.isIgnored(workPath, dir) || support.isIgnored(target, dir) || guard.isDenied(dir, attrs)) {
+                if (support.isIgnored(workPath, dir) || support.isIgnored(target, dir) || guard.isDenied(dir, attrs)
+                        || gitignore.isIgnored(dir, true)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 guard.enter(dir, attrs);
@@ -2236,7 +2237,8 @@ public class TerminalTalent extends AbsTalent {
                 if (!matcher.matches(target.relativize(file)) && !matcher.matches(file)) {
                     return FileVisitResult.CONTINUE;
                 }
-                if (support.isIgnored(workPath, file) || support.isIgnored(target, file) || guard.isDenied(file, attrs)) {
+                if (support.isIgnored(workPath, file) || support.isIgnored(target, file) || guard.isDenied(file, attrs)
+                        || gitignore.isIgnored(file, attrs.isDirectory())) {
                     return FileVisitResult.CONTINUE;
                 }
 

@@ -21,6 +21,7 @@ import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.talents.code.i18n.CodeI18n;
 import org.noear.solon.ai.talents.code.i18n.CodeI18nKeys;
 import org.noear.solon.ai.talents.code.impl.*;
+import org.noear.solon.ai.util.GitIgnores;
 import org.noear.solon.ai.util.IgnoreRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,7 +105,7 @@ public class CodeTalent extends AbsTalent {
     private final String codeDir;
     private final String codeMdPath;
     private final List<LanguageProvider> providers;
-    /** 目录/名称排除规则（默认取引擎统一下发的规则；未注入时用官默认） */
+    /** 目录/名称排除规则（默认取引擎统一下发的规则；未注入时用官方默认） */
     private volatile IgnoreRules ignoreRules = IgnoreRules.defaults();
     private final Map<String, Cached<InitResult>> initCache = new ConcurrentHashMap<>();
     private final Map<String, Cached<Boolean>> supportCache = new ConcurrentHashMap<>();
@@ -664,12 +665,14 @@ public class CodeTalent extends AbsTalent {
      * 单趟遍历目录树（跳过忽略项与不可读目录），每个目录仅列举一次条目名后回调
      */
     private void walkDirs(Path rootPath, int maxDepth, DirVisitor visitor) throws IOException {
+        // 遵守 .gitignore（由排除规则的开关决定）：被忽略的构建产物里的标记文件不计入项目识别
+        final GitIgnores.Matcher gitignore = ignoreRules.gitignoreMatcher(rootPath);
         Files.walkFileTree(rootPath, EnumSet.noneOf(FileVisitOption.class), maxDepth, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                 if (!dir.equals(rootPath)) {
                     // 无权限的目录直接跳过，避免抛异常中断整趟遍历
-                    if (isIgnored(dir) || !Files.isReadable(dir)) {
+                    if (isIgnored(dir) || !Files.isReadable(dir) || gitignore.isIgnored(dir, true)) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                 }

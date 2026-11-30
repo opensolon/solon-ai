@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.sandbox.config.FilesystemConfig;
+import org.noear.solon.ai.util.IgnoreRules;
 
 import java.lang.reflect.Method;
 import java.nio.file.Files;
@@ -33,8 +34,6 @@ class TerminalTalentHarnessHomeTest {
         assertEquals(".solon/", TerminalSupport.normalizeHarnessHome(".solon"));
         assertEquals(".app/", TerminalSupport.normalizeHarnessHome("./.app"));
         assertEquals("conf/.app/", TerminalSupport.normalizeHarnessHome("conf\\.app\\"));
-        assertEquals(".solon", TerminalSupport.harnessHomeTopDir(".solon/"));
-        assertEquals("conf", TerminalSupport.harnessHomeTopDir("conf/.app/"));
     }
 
     @Test
@@ -79,16 +78,22 @@ class TerminalTalentHarnessHomeTest {
     }
 
     @Test
-    void cacheRootAndIgnoreDirsFollowHarnessHome(@TempDir Path tmp) {
+    void cacheRootFollowsHarnessHomeButIgnoreRulesDoNot(@TempDir Path tmp) {
         Path cache = TerminalSupport.defaultMaterializeCacheRoot(tmp.toString(), ".solon/");
         assertNotNull(cache);
         assertTrue(cache.toString().replace('\\', '/').endsWith(".solon/cache/mount"), cache.toString());
 
         TerminalTalent talent = new TerminalTalent(new MountManager(tmp.toString()), ".solon");
         assertEquals(".solon/", talent.getHarnessHome());
-        // harnessHome 顶层目录必须始终排除（强制项，应用层配置不能放行）
-        assertTrue(talent.getIgnoreRules().isIgnored(".solon"));
-        assertTrue(talent.getIgnoreRules().getAlwaysIgnored().contains(".solon"));
+        // 排除规则只来自应用侧配置（参照 opencode / deepseek-harness 都不排除自身目录）；
+        // 状态数据由受保护路径读写拒绝，不靠排除规则
+        assertFalse(talent.getIgnoreRules().isIgnored(".solon"));
+        assertFalse(talent.getIgnoreRules().getAlwaysIgnored().contains(".solon"));
+
+        talent.setIgnoreRules(IgnoreRules.defaults());
+        assertFalse(talent.getIgnoreRules().isIgnored(".solon"), "注入后也不自加");
+        assertFalse(talent.getIgnoreRules().isIgnored(".env"), "点号名交给 show_hidden 参数");
+        assertTrue(talent.getIgnoreRules().isIgnored(".git"));
     }
 
     @Test

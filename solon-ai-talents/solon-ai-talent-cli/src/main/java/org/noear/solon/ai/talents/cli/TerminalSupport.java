@@ -24,6 +24,7 @@ import org.noear.solon.ai.mount.ResolvedResource;
 import org.noear.solon.ai.mount.source.MountSource;
 import org.noear.solon.ai.talents.cli.i18n.CliI18n;
 import org.noear.solon.ai.talents.cli.i18n.CliI18nKeys;
+import org.noear.solon.ai.util.GitIgnores;
 import org.noear.solon.ai.util.IgnoreRules;
 import org.noear.solon.core.util.Assert;
 
@@ -1458,19 +1459,6 @@ public class TerminalSupport {
         return hh.endsWith("/") ? hh : hh + "/";
     }
 
-    /**
-     * harnessHome 的首段目录名（如 {@code .solon/} → {@code .solon}），用于搜索忽略；无法取得时返回 null。
-     */
-    static String harnessHomeTopDir(String harnessHome) {
-        String hh = normalizeHarnessHome(harnessHome);
-        if (hh.startsWith("/")) {
-            return null;
-        }
-        int idx = hh.indexOf('/');
-        String top = idx < 0 ? hh : hh.substring(0, idx);
-        return top.isEmpty() || ".".equals(top) || "..".equals(top) ? null : top;
-    }
-
     /** 由 harnessHome 推导受保护的相对路径：命令定义、子代理定义、物化缓存。 */
     static List<String> harnessDenyPaths(String harnessHome) {
         String hh = normalizeHarnessHome(harnessHome);
@@ -1989,10 +1977,12 @@ public class TerminalSupport {
     void generateTreeInternal(Path workPath, Path current, int depth, int maxDepth, String indent, StringBuilder sb, boolean showHidden, boolean sandboxEnabled, FilesystemConfig fs, Locale locale) throws IOException {
         // 一次树遍历共用一个判定器：策略根/缓存根的真实路径只算一次（口径见 WalkReadGuard）
         WalkReadGuard guard = newWalkReadGuard(workPath, current, sandboxEnabled, fs);
-        generateTreeInternal(guard, workPath, current, depth, maxDepth, indent, sb, showHidden, locale);
+        // 显式指定的列表根本身不按 .gitignore 过滤（ls target/ 照样可用）
+        GitIgnores.Matcher gitignore = gitignoreMatcher(current);
+        generateTreeInternal(guard, gitignore, workPath, current, depth, maxDepth, indent, sb, showHidden, locale);
     }
 
-    private void generateTreeInternal(WalkReadGuard guard, Path workPath, Path current, int depth, int maxDepth, String indent, StringBuilder sb, boolean showHidden, Locale locale) throws IOException {
+    private void generateTreeInternal(WalkReadGuard guard, GitIgnores.Matcher gitignore, Path workPath, Path current, int depth, int maxDepth, String indent, StringBuilder sb, boolean showHidden, Locale locale) throws IOException {
         if (depth >= maxDepth) return;
         guard.enter(current, readAttributesNoFollow(current));
         try (Stream<Path> stream = Files.list(current)) {
@@ -2005,7 +1995,9 @@ public class TerminalSupport {
                 BasicFileAttributes attrs = readAttributesNoFollow(p);
                 if (guard.isDenied(p, attrs)) continue;
                 if (!showHidden && p.getFileName().toString().startsWith(".")) continue;
-                children.add(new LsEntry(p, isDirectoryFollow(p, attrs)));
+                boolean isDir = isDirectoryFollow(p, attrs);
+                if (gitignore.isIgnored(p, isDir)) continue;
+                children.add(new LsEntry(p, isDir));
             }
             // 目录在前、再按名字：与原比较器一致
             Collections.sort(children, (a, b) -> {
@@ -2018,7 +2010,7 @@ public class TerminalSupport {
                 boolean isLast = (i == children.size() - 1);
                 sb.append(indent).append(isLast ? "└── " : "├── ").append(child.path.getFileName()).append("\n");
                 if (child.directory)
-                    generateTreeInternal(guard, workPath, child.path, depth + 1, maxDepth, indent + (isLast ? "    " : "│   "), sb, showHidden, locale);
+                    generateTreeInternal(guard, gitignore, workPath, child.path, depth + 1, maxDepth, indent + (isLast ? "    " : "│   "), sb, showHidden, locale);
             }
         } catch (AccessDeniedException e) {
             sb.append(indent).append("└── ").append(CliI18n.get(locale, CliI18nKeys.TERMINAL_LS_DENIED)).append("\n");
@@ -2066,6 +2058,7 @@ public class TerminalSupport {
 
     String flatListLogic(Path workPath, Path policyRoot, Path target, String inputPath, boolean showHidden, boolean sandboxEnabled, FilesystemConfig fs, Locale locale) throws IOException {
         WalkReadGuard guard = newWalkReadGuard(policyRoot, target, sandboxEnabled, fs);
+        GitIgnores.Matcher gitignore = gitignoreMatcher(target);
         guard.enter(target, readAttributesNoFollow(target));
         try (Stream<Path> stream = Files.list(target)) {
             List<String> lines = new ArrayList<>();
@@ -2078,6 +2071,7 @@ public class TerminalSupport {
                 if (guard.isDenied(p, attrs)) continue;
                 if (!showHidden && p.getFileName().toString().startsWith(".")) continue;
                 boolean isDir = isDirectoryFollow(p, attrs);
+                if (gitignore.isIgnored(p, isDir)) continue;
                 String displayPath = formatDisplayPath(workPath, inputPath, target, p, sandboxEnabled);
                 lines.add((isDir ? "[DIR] " : "[FILE] ") + displayPath + (isDir ? "/" : ""));
             }
@@ -2089,6 +2083,15 @@ public class TerminalSupport {
         }
     }
 
+
+    /**
+     * 一次递归遍历用的 .gitignore 匹配器（排除规则关闭「遵守 .gitignore」时不过滤）。
+     *
+     * @param walkRoot 用户显式指定的遍历根：它本身及上级不算「被忽略的父目录」（与 ripgrep 对显式路径的处理一致）
+     */
+    GitIgnores.Matcher gitignoreMatcher(Path walkRoot) {
+        return ignoreRules.gitignoreMatcher(walkRoot);
+    }
 
     boolean isIgnored(Path workPath, Path path) {
         String name = path.getFileName().toString();

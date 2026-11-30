@@ -41,6 +41,9 @@ import java.util.Set;
  *   <li>以上都没命中时，点号开头的名字按 {@link #hideDotNames(boolean)} 决定是否隐藏。</li>
  * </ol>
  *
+ * <p>名字规则之外，还携带「是否遵守 .gitignore」开关（{@link #respectGitignore(boolean)}）：
+ * 它按路径与仓库判定，由遍历方通过 {@link #gitignoreMatcher(Path)} 取得匹配器，与名字规则叠加使用。</p>
+ *
  * <p>本类是<b>不可变</b>的：所有调整方法都返回新实例，便于引擎持有后整体热替换，
  * 不会出现「改了共享引用、其它使用者跟着变」的隐式耦合。</p>
  *
@@ -63,19 +66,20 @@ public final class IgnoreRules {
      */
     private static final String[] DEFAULT_IGNORED_NAMES = {
             // 版本控制 & 构建工具
-            ".git", ".svn", ".gradle", ".mvn",
+            ".git", ".svn", ".hg", ".gradle", ".mvn",
             // 运行时缓存
             ".pytest_cache", "__pycache__",
             // 依赖目录
             ".venv", "venv", "node_modules", "vendor",
             // 构建输出
-            "target", "build", "dist"
+            "target", "build", "dist", "coverage"
     };
 
     private static final IgnoreRules DEFAULTS = new IgnoreRules(
             new HashSet<String>(Arrays.asList(DEFAULT_IGNORED_NAMES)),
             Collections.<String>emptySet(),
             Collections.<String>emptySet(),
+            true,
             true);
 
     /** 排除表（会被 {@link #unignore(Collection)} 放行、{@link #ignore(Collection)} 追加） */
@@ -86,13 +90,16 @@ public final class IgnoreRules {
     private final Set<String> alwaysIgnored;
     /** 是否把点号开头的名字一律视为隐藏（默认规则打开；“只给名字”的兼容构造关闭） */
     private final boolean hideDotNames;
+    /** 是否遵守 .gitignore（默认规则打开；“只给名字”的兼容构造关闭） */
+    private final boolean respectGitignore;
 
     private IgnoreRules(Set<String> ignoredNames, Set<String> alwaysVisible,
-                        Set<String> alwaysIgnored, boolean hideDotNames) {
+                        Set<String> alwaysIgnored, boolean hideDotNames, boolean respectGitignore) {
         this.ignoredNames = Collections.unmodifiableSet(ignoredNames);
         this.alwaysVisible = Collections.unmodifiableSet(alwaysVisible);
         this.alwaysIgnored = Collections.unmodifiableSet(alwaysIgnored);
         this.hideDotNames = hideDotNames;
+        this.respectGitignore = respectGitignore;
     }
 
     /**
@@ -110,7 +117,7 @@ public final class IgnoreRules {
     }
 
     /**
-     * “只按名字排除”的兼容构造：不含默认表、不把点号名称视为隐藏。
+     * “只按名字排除”的兼容构造：不含默认表、不把点号名称视为隐藏、不遵守 .gitignore。
      *
      * <p>给只关心「忽略这几个名字」的调用方（如测试里的空表、旧接口传入的裸名字集合）使用，
      * 行为与旧的单纯名字集合一致。<b>注意它不包含</b> {@link #defaults()} 的默认表。</p>
@@ -119,6 +126,7 @@ public final class IgnoreRules {
         return new IgnoreRules(new HashSet<>(normalize(names)),
                 Collections.<String>emptySet(),
                 Collections.<String>emptySet(),
+                false,
                 false);
     }
 
@@ -129,7 +137,39 @@ public final class IgnoreRules {
      * 而终端 ls 有独立的 {@code show_hidden} 参数，不能在这里提前把点号名排掉，否则参数会失效。</p>
      */
     public IgnoreRules hideDotNames(boolean enabled) {
-        return new IgnoreRules(new HashSet<>(ignoredNames), alwaysVisible, alwaysIgnored, enabled);
+        return new IgnoreRules(new HashSet<>(ignoredNames), alwaysVisible, alwaysIgnored, enabled, respectGitignore);
+    }
+
+    /**
+     * 开关「遵守 .gitignore」（参照 ripgrep / opencode / deepseek-harness 的搜索默认行为）。
+     *
+     * <p>打开时，递归遍历（AI 的 ls/grep/glob、代码清单扫描、全文索引、文件搜索）跳过被
+     * {@code .gitignore} 忽略的条目；按路径直接读写不受影响。具体判定见 {@link GitIgnores}。</p>
+     */
+    public IgnoreRules respectGitignore(boolean enabled) {
+        return new IgnoreRules(new HashSet<>(ignoredNames), alwaysVisible, alwaysIgnored, hideDotNames, enabled);
+    }
+
+    /**
+     * 是否遵守 .gitignore。
+     */
+    public boolean isRespectGitignore() {
+        return respectGitignore;
+    }
+
+    /**
+     * 为一次遍历创建 .gitignore 匹配器；未开启时返回 {@link GitIgnores#NONE}。
+     *
+     * <p>{@link #getAlwaysVisible() 固定可见} 的目录优先于 .gitignore（如附件目录即使被写进
+     * .gitignore 也照常可见、可搜）。</p>
+     *
+     * @param walkRoot 遍历根（用户显式指定的目录）：它本身及上级不参与「父目录被忽略」判定；可为 null
+     */
+    public GitIgnores.Matcher gitignoreMatcher(Path walkRoot) {
+        if (!respectGitignore) {
+            return GitIgnores.NONE;
+        }
+        return GitIgnores.shared().matcher(walkRoot, alwaysVisible);
     }
 
     /**
@@ -144,7 +184,7 @@ public final class IgnoreRules {
         next.addAll(normalize(names));
         Set<String> visible = new HashSet<>(alwaysVisible);
         visible.removeAll(next);
-        return new IgnoreRules(next, visible, alwaysIgnored, hideDotNames);
+        return new IgnoreRules(next, visible, alwaysIgnored, hideDotNames, respectGitignore);
     }
 
     /**
@@ -158,6 +198,8 @@ public final class IgnoreRules {
     public IgnoreRules unignore(Collection<String> names) {
         Set<String> next = new HashSet<>(ignoredNames);
         next.removeAll(normalize(names));
+        // 固定忽略项放行不掉，排除表里也要保留（保持 getIgnoredNames 含固定忽略项的约定）
+        next.addAll(alwaysIgnored);
         // 放行的点号目录仍需进白名单，否则依旧会被「点号开头即隐藏」拦下
         Set<String> visible = new HashSet<>(alwaysVisible);
         for (String name : normalize(names)) {
@@ -166,7 +208,7 @@ public final class IgnoreRules {
             }
         }
         visible.removeAll(next);
-        return new IgnoreRules(next, visible, alwaysIgnored, hideDotNames);
+        return new IgnoreRules(next, visible, alwaysIgnored, hideDotNames, respectGitignore);
     }
 
     /**
@@ -178,9 +220,11 @@ public final class IgnoreRules {
     public IgnoreRules alwaysVisible(Collection<String> names) {
         Set<String> visible = new HashSet<>(alwaysVisible);
         visible.addAll(normalize(names));
+        // 固定忽略优先于固定可见
+        visible.removeAll(alwaysIgnored);
         Set<String> next = new HashSet<>(ignoredNames);
         next.removeAll(visible);
-        return new IgnoreRules(next, visible, alwaysIgnored, hideDotNames);
+        return new IgnoreRules(next, visible, alwaysIgnored, hideDotNames, respectGitignore);
     }
 
     /**
@@ -191,11 +235,14 @@ public final class IgnoreRules {
      */
     public IgnoreRules alwaysIgnored(Collection<String> names) {
         Set<String> added = normalize(names);
+        // 与已有固定忽略名单合并（多处叠加时不能互相覆盖）
+        Set<String> fixed = new HashSet<>(alwaysIgnored);
+        fixed.addAll(added);
         Set<String> next = new HashSet<>(ignoredNames);
-        next.addAll(added);
+        next.addAll(fixed);
         Set<String> visible = new HashSet<>(alwaysVisible);
         visible.removeAll(next);
-        return new IgnoreRules(next, visible, added, hideDotNames);
+        return new IgnoreRules(next, visible, fixed, hideDotNames, respectGitignore);
     }
 
     /**
@@ -273,9 +320,10 @@ public final class IgnoreRules {
     }
 
     /**
-     * 名称规范化：去空白、丢空串、去重、丢弃含路径分隔符或 {@code ..} 的非法项。
+     * 名称规范化：去空白、丢空串、去重、丢弃含路径分隔符、{@code ..} 或通配符的非法项。
      *
-     * <p>排除表只承载「名字」，不允许出现路径片段，否则会把整段相对路径误当成名字。</p>
+     * <p>排除表只承载「字面名字」，不允许出现路径片段（否则会把整段相对路径误当成名字），
+     * 也不支持通配符（{@code * ? [ ] { } !}，按字面匹配永远不会命中，收进来只会让人误以为生效）。</p>
      */
     public static Set<String> normalize(Collection<String> names) {
         if (names == null || names.isEmpty()) {
@@ -287,8 +335,7 @@ public final class IgnoreRules {
                 continue;
             }
             String name = item.trim();
-            if (name.isEmpty() || ".".equals(name) || "..".equals(name)
-                    || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            if (!isValidName(name)) {
                 continue;
             }
             out.add(name);
@@ -296,10 +343,32 @@ public final class IgnoreRules {
         return out;
     }
 
+    /**
+     * 是否合法的排除名（单个路径段的字面名字）。
+     *
+     * <p>不合法：null/空串、{@code .}、{@code ..}、含 {@code / \}、含通配符 {@code * ? [ ] { } !}。
+     * 应用层保存配置时可以用它给出明确提示，而不是静默丢弃。</p>
+     *
+     * @param name 已去除首尾空白的名字
+     */
+    public static boolean isValidName(String name) {
+        if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            if ("/\\*?[]{}!".indexOf(name.charAt(i)) >= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override
     public String toString() {
         return "IgnoreRules{ignoredNames=" + ignoredNames.size()
                 + ", alwaysVisible=" + alwaysVisible
-                + ", alwaysIgnored=" + alwaysIgnored + '}';
+                + ", alwaysIgnored=" + alwaysIgnored
+                + ", hideDotNames=" + hideDotNames
+                + ", respectGitignore=" + respectGitignore + '}';
     }
 }

@@ -31,6 +31,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -431,13 +433,27 @@ public class DefaultSkillCatalog implements SkillCatalog {
                 relative = relative.substring(record.sourcePath.length() + 1);
             }
             String name = entry.getName();
-            if (name.equalsIgnoreCase("SKILL.md") || ignoreRules.isIgnored(name) || name.startsWith(".")) continue;
+            if (name.equalsIgnoreCase("SKILL.md") || isIgnoredRelative(relative)) continue;
             result.append("  <file>\n    <rel>").append(relative)
                     .append("</rel>\n    <logicalPath>")
                     .append(record.descriptor.getId()).append('/').append(relative)
                     .append("</logicalPath>\n  </file>\n");
         }
         return result.toString();
+    }
+
+    /**
+     * 技能内相对路径是否忽略：任一路径段命中即忽略。
+     *
+     * <p>枚举的是文件，只看文件名会漏掉 {@code node_modules/x/index.js}、{@code .git/config}
+     * 这类「目录应忽略」的条目，白白占掉清单名额。</p>
+     */
+    private boolean isIgnoredRelative(String relative) {
+        try {
+            return ignoreRules.isIgnoredPath(Paths.get(relative));
+        } catch (InvalidPathException e) {
+            return true;
+        }
     }
 
     /**
