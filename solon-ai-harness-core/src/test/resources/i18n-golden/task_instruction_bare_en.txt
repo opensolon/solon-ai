@@ -2,9 +2,9 @@
 <available_agents>
   - "bare": bare desc [available tools: none]
   - "bash": Bash command expert for command-line and terminal tasks such as git operations, builds, and tests [available tools: ls, read, bash]
-  - "explore": Exploration expert: a composite agent capable of deep local file system analysis and web research (read-only: the shell may only run read-only commands such as git log/show/diff/blame/status; does not modify files) [available tools: ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
+  - "explore": Exploration expert: a composite agent capable of deep local file system analysis and web research (read-only; does not modify files) [available tools: ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
   - "general": General-purpose all-round expert for researching complex questions and executing multi-step tasks; also suited to handling several independent units of work in parallel [available tools: read, write, edit, glob, grep, ls, bash, skill, todo, codesearch, websearch, webfetch, lsp, mcp]
-  - "plan": Planning expert for designing the logical path, execution steps, and resource plan of complex tasks (read-only: the shell may only run read-only commands such as git log/show/diff/blame/status; does not modify files) [available tools: todo, ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
+  - "plan": Planning expert for designing the logical path, execution steps, and resource plan of complex tasks (read-only; does not modify files) [available tools: todo, ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
 </available_agents>
 
 ## Task Assignment Strategy:
