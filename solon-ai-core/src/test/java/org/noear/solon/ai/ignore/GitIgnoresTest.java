@@ -67,12 +67,41 @@ public class GitIgnoresTest {
     }
 
     @Test
-    void notInRepositoryMeansNothingIgnored() throws Exception {
+    void notInRepositoryUsesWalkRootAsAnchor() throws Exception {
         Path ws = Files.createDirectories(tmp.resolve("plain"));
-        write(ws.resolve(".gitignore"), "*.log\n");
+        write(ws.resolve(".gitignore"), "*.log\nbuild/\n");
         write(ws.resolve("a.log"), "x");
+        write(ws.resolve("sub/b.log"), "x");
+        write(ws.resolve("sub/.gitignore"), "!b.log\n*.tmp\n");
+        write(ws.resolve("sub/c.tmp"), "x");
 
-        assertFalse(ignored(ws.resolve("a.log"), false), "不在 git 仓库里时 .gitignore 不生效");
+        // 不在 git 仓库内：以遍历根充当规则锚点，只读它及其下各层的 .gitignore
+        GitIgnoreMatcher m = IgnoreRules.defaults().gitignoreMatcher(ws);
+        assertTrue(m.isIgnored(ws.resolve("a.log"), false), "没有 .git 时 .gitignore 照样生效");
+        assertFalse(m.isIgnored(ws.resolve("sub/b.log"), false), "深层取反覆盖上层");
+        assertTrue(m.isIgnored(ws.resolve("sub/c.tmp"), false));
+        assertTrue(m.isIgnored(ws.resolve("build/x.txt"), false), "父目录被忽略时子项一律忽略");
+        assertFalse(m.isIgnored(ws.resolve("src/App.java"), false));
+
+        // 遍历根之上的 .gitignore 不参与（否则会把别人的规则当成自己的）
+        write(tmp.resolve(".gitignore"), "*.java\n");
+        GitIgnoreMatcher inner = IgnoreRules.defaults().gitignoreMatcher(ws);
+        assertFalse(inner.isIgnored(ws.resolve("src/App.java"), false), "锚点之上的规则不生效");
+        assertTrue(IgnoreRules.defaults().gitignoreMatcher(tmp).isIgnored(ws.resolve("src/App.java"), false),
+                "以更上层为锚点时才生效");
+
+        // 只遍历其中一个子目录时，传入锚点（工作区根）即沿用同一套规则；不传则只读子目录及以下
+        write(ws.resolve("src/x.log"), "x");
+        assertTrue(IgnoreRules.defaults().gitignoreMatcher(ws, ws.resolve("src")).isIgnored(ws.resolve("src/x.log"), false),
+                "以工作区为锚点时，只搜子目录也遵守工作区根的 .gitignore");
+        assertFalse(IgnoreRules.defaults().gitignoreMatcher(ws.resolve("src")).isIgnored(ws.resolve("src/x.log"), false),
+                "不传锚点时以遍历根为锚点");
+        assertFalse(IgnoreRules.defaults().gitignoreMatcher(ws.resolve("sub"), ws.resolve("src"))
+                        .isIgnored(ws.resolve("src/x.log"), false), "锚点不是遍历根的上级时退回遍历根");
+
+        // 没有遍历根的随机查询：不在仓库内时一律不忽略
+        assertFalse(IgnoreRules.defaults().gitignoreMatcher(null).isIgnored(ws.resolve("a.log"), false),
+                "无遍历根且不在仓库内时无从失效，一律不忽略");
     }
 
     @Test
@@ -265,6 +294,95 @@ public class GitIgnoresTest {
             }
         }
         assertEquals(expected, again);
+    }
+
+    /**
+     * 已跟踪的文件永不被忽略（与 git 一致）：{@code git add -f} 进来的文件不因命中规则而变灰。
+     * 目录里有已跟踪的文件时目录本身也不算被忽略；git add -N（扩展标志）与子模块（gitlink）同样算已跟踪；
+     * 索引两种常用格式（v2 / v4）都要对。
+     */
+    @Test
+    void trackedFilesAreNeverIgnored() throws Exception {
+        assumeTrue(gitAvailable(), "环境里没有 git，跳过对照");
+        Path root = Files.createDirectories(tmp.resolve("tracked"));
+        Path home = Files.createDirectories(tmp.resolve("home"));
+        git(root, home, "init", "-q");
+        git(root, home, "config", "core.ignorecase", "false");
+        write(root.resolve("README.md"), "x");
+        write(root.resolve("README.ar.md"), "x");
+        write(root.resolve("notes.md"), "x");
+        write(root.resolve("build/keep.txt"), "x");
+        write(root.resolve("build/other.txt"), "x");
+        write(root.resolve("src/App.java"), "x");
+        write(root.resolve("intent.md"), "x");
+        write(root.resolve("zz.md"), "x");
+        Files.createDirectories(root.resolve("vendor"));
+        write(root.resolve(".gitignore"), "*.md\nbuild/\nvendor/\n");
+        git(root, home, "add", "-f", "README.md", "README.ar.md", "build/keep.txt", "src/App.java");
+        // add -N 的条目带扩展标志（v3 起），排在它后面的 zz.md 用来验证解析没有错位
+        git(root, home, "add", "-f", "-N", "intent.md");
+        git(root, home, "add", "-f", "zz.md");
+        // 子模块在外层索引里是一条 gitlink（mode 160000），名字就是目录名
+        git(root, home, "update-index", "--add", "--cacheinfo",
+                "160000,1111111111111111111111111111111111111111,vendor");
+
+        for (String version : new String[]{"2", "4"}) {
+            git(root, home, "update-index", "--index-version", version);
+
+            TreeSet<String> expected = new TreeSet<>(Arrays.asList(
+                    git(root, home, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0")));
+            expected.remove("");
+            assertEquals(new TreeSet<>(Arrays.asList("notes.md", "build/other.txt")), expected,
+                    "对照前提：已跟踪的不在被忽略里（index v" + version + "）");
+
+            GitIgnoreMatcher m = IgnoreRules.defaults().gitignoreMatcher(root);
+            assertFalse(m.isIgnored(root.resolve("README.md"), false), "被跟踪的 README.md 不能被判成忽略");
+            assertFalse(m.isIgnored(root.resolve("README.ar.md"), false), "同上");
+            assertFalse(m.isIgnored(root.resolve("build/keep.txt"), false), "被跟踪的文件在忽略目录里也不忽略");
+            assertFalse(m.isIgnored(root.resolve("build"), true), "目录里有被跟踪的文件时不算被忽略");
+            assertTrue(m.isIgnored(root.resolve("notes.md"), false), "未跟踪且命中规则的照常忽略");
+            assertTrue(m.isIgnored(root.resolve("build/other.txt"), false));
+            assertFalse(m.isIgnored(root.resolve("src/App.java"), false));
+            assertFalse(m.isIgnored(root.resolve("intent.md"), false), "git add -N 的条目也算已跟踪");
+            assertFalse(m.isIgnored(root.resolve("zz.md"), false), "扩展标志之后的条目解析不能错位");
+            assertFalse(m.isIgnored(root.resolve("vendor"), true), "已登记的子模块目录不算被忽略");
+
+            TreeSet<String> actual = new TreeSet<>();
+            for (String f : listFiles(root)) {
+                if (m.isIgnored(root.resolve(f), false)) {
+                    actual.add(f);
+                }
+            }
+            assertEquals(expected, actual, "判定结果必须与 git ls-files --others --ignored 一致（index v" + version + "）");
+        }
+    }
+
+    /**
+     * 链接工作树（git worktree）各有一份索引，info/exclude 则在公共目录：两者不能取错。
+     */
+    @Test
+    void worktreeUsesItsOwnIndex() throws Exception {
+        assumeTrue(gitAvailable(), "环境里没有 git，跳过对照");
+        Path main = Files.createDirectories(tmp.resolve("wt-main"));
+        Path home = Files.createDirectories(tmp.resolve("home"));
+        git(main, home, "init", "-q");
+        write(main.resolve(".gitignore"), "*.md\n");
+        write(main.resolve("a.md"), "x");
+        write(main.resolve(".git/info/exclude"), "local.txt\n");
+        git(main, home, "add", "-f", "a.md", ".gitignore");
+        git(main, home, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "init");
+        Path wt = tmp.resolve("wt-linked");
+        git(main, home, "worktree", "add", "-q", "-b", "wt", wt.toString());
+        write(wt.resolve("wt.md"), "x");
+        write(wt.resolve("other.md"), "x");
+        write(wt.resolve("local.txt"), "x");
+        git(wt, home, "add", "-f", "wt.md");
+
+        GitIgnoreMatcher m = IgnoreRules.defaults().gitignoreMatcher(wt);
+        assertFalse(m.isIgnored(wt.resolve("a.md"), false), "提交过的文件在工作树索引里");
+        assertFalse(m.isIgnored(wt.resolve("wt.md"), false), "只在工作树里 add 的文件不能按主仓库索引判");
+        assertTrue(m.isIgnored(wt.resolve("other.md"), false));
+        assertTrue(m.isIgnored(wt.resolve("local.txt"), false), "info/exclude 取公共目录下的");
     }
 
     private static List<String> listFiles(Path root) throws IOException {

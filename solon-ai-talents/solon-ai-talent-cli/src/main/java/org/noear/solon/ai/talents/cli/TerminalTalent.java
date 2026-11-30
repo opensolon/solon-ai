@@ -2086,7 +2086,7 @@ public class TerminalTalent extends AbsTalent {
 
         final TerminalSupport.WalkReadGuard guard = support.newWalkReadGuard(policyRoot, target, sandboxEnabled, fsConfig);
         // 递归搜索遵守 .gitignore；显式指定的搜索根本身不过滤
-        final GitIgnoreMatcher gitignore = support.gitignoreMatcher(target);
+        final GitIgnoreMatcher gitignore = support.gitignoreMatcher(policyRoot, target);
         Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
@@ -2251,7 +2251,7 @@ public class TerminalTalent extends AbsTalent {
         final TerminalSupport.WalkReadGuard guard = support.newWalkReadGuard(policyRoot, walkStart, sandboxEnabled, fsConfig);
         // 遵守 .gitignore：以 target（用户显式指定的搜索根）为遍历根，字面前缀目录被忽略时
         // walkStart 的 preVisitDirectory 会把它作为父目录一并判掉
-        final GitIgnoreMatcher gitignore = support.gitignoreMatcher(target);
+        final GitIgnoreMatcher gitignore = support.gitignoreMatcher(policyRoot, target);
         Files.walkFileTree(walkStart, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {

@@ -34,8 +34,8 @@ import java.util.Set;
  *   <li>点号开头的名字按 {@link #hideDotNames(boolean)} 隐藏，被放行过的名字除外。</li>
  * </ol>
  *
- * <p>名字之外还携带「是否遵守 .gitignore」开关：它按路径与仓库判定，由遍历方通过
- * {@link #gitignoreMatcher(Path)} 取得匹配器，与名字规则叠加使用。</p>
+ * <p>名字之外还携带「是否遵守 .gitignore」开关：它按路径与仓库判定（不在 git 仓库内时以锚点目录充当仓库根），
+ * 由遍历方通过 {@link #gitignoreMatcher(Path, Path)} 取得匹配器，与名字规则叠加使用。</p>
  *
  * <p>只承载「名字」（单个路径段），入参经 {@link #normalize(Collection)} 过滤；本类不可变，调整方法都返回新实例。</p>
  *
@@ -182,15 +182,27 @@ public final class IgnoreRules {
     }
 
     /**
-     * 为一次遍历创建 .gitignore 匹配器；未开启时返回 {@link GitIgnoreMatcher#NONE}。
+     * 为一次遍历创建 .gitignore 匹配器，以遍历根作锚点；等同 {@code gitignoreMatcher(walkRoot, walkRoot)}。
      *
-     * @param walkRoot 遍历根（用户显式指定的目录）：它本身及上级不参与「父目录被忽略」判定；可为 null
+     * <p>遍历根就是工作区（或挂载）根时用它；可能只遍历其中一个子目录时用 {@link #gitignoreMatcher(Path, Path)}。</p>
      */
     public GitIgnoreMatcher gitignoreMatcher(Path walkRoot) {
+        return gitignoreMatcher(walkRoot, walkRoot);
+    }
+
+    /**
+     * 为一次遍历创建 .gitignore 匹配器；未开启时返回 {@link GitIgnoreMatcher#NONE}。
+     *
+     * @param anchor   不在 git 仓库内时充当仓库根的目录（一般是工作区或挂载根）：只读它及其下各层的 {@code .gitignore}，
+     *                 使遍历其中任一子目录都用同一套规则；在仓库内时不起作用（以仓库根为准）。
+     *                 为 null 或不是遍历根的上级时用遍历根
+     * @param walkRoot 遍历根（用户显式指定的目录）：它本身及上级不参与「父目录被忽略」判定；可为 null
+     */
+    public GitIgnoreMatcher gitignoreMatcher(Path anchor, Path walkRoot) {
         if (!respectGitignore) {
             return GitIgnoreMatcher.NONE;
         }
-        return GitIgnores.shared().matcher(walkRoot, alwaysVisible);
+        return GitIgnores.shared().matcher(anchor, walkRoot, alwaysVisible);
     }
 
     /**

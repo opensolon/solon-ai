@@ -30,10 +30,10 @@ public interface GitIgnoreMatcher {
     GitIgnoreMatcher NONE = (path, directory) -> false;
 
     /**
-     * 是否被 {@code .gitignore} 忽略。
+     * 是否被 {@code .gitignore} 忽略（与 git 同口径：已跟踪的文件永不被忽略）。
      *
      * @param path      要判定的路径（相对路径按当前目录解析）
-     * @param directory 是否目录
+     * @param directory 是否目录（目录里有已跟踪的条目时不算忽略）
      */
     boolean isIgnored(Path path, boolean directory);
 }

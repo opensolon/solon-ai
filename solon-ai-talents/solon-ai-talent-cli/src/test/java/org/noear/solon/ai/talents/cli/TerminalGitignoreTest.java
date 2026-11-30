@@ -138,4 +138,26 @@ class TerminalGitignoreTest {
         assertTrue(grep.contains("gen.java"), grep);
         assertTrue(grep.contains("db.secret"), grep);
     }
+
+    /**
+     * 不在 git 仓库内（没有 .git）也遵守 .gitignore：以搜索根为锚点读它及其下各层的规则。
+     */
+    @Test
+    void gitignoreAppliesOutsideRepository() throws Exception {
+        ws = Files.createDirectories(tmp.resolve("plain")).toRealPath();
+        write(".gitignore", "out/\n*.secret\n");
+        write("src/App.java", "needle");
+        write("out/gen.java", "needle");
+        write("conf/db.secret", "needle");
+        talent = new TerminalTalent(new MountManager(ws.toString()));
+
+        String grep = grep(".");
+        assertTrue(grep.contains("App.java"), grep);
+        assertFalse(grep.contains("gen.java"), "没有 .git 也跳过被忽略的目录: " + grep);
+        assertFalse(grep.contains("db.secret"), "没有 .git 也跳过被忽略的文件: " + grep);
+        assertFalse(talent.glob("**/*", ".", ws.toString(), null).getContent().contains("gen.java"));
+        // 只搜子目录时仍以工作区根为锚点：根目录 .gitignore 里的 *.secret 照样生效
+        assertFalse(grep("conf").contains("db.secret"), "显式搜子目录也遵守工作区根的规则: " + grep("conf"));
+        assertFalse(talent.ls("conf", true, false, ws.toString(), null).getContent().contains("db.secret"));
+    }
 }

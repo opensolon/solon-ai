@@ -1981,7 +1981,7 @@ public class TerminalSupport {
         }
         // 一次树遍历共用一个判定器：策略根/缓存根的真实路径只算一次（口径见 WalkReadGuard）
         WalkReadGuard guard = newWalkReadGuard(workPath, current, sandboxEnabled, fs);
-        GitIgnoreMatcher gitignore = gitignoreMatcher(current);
+        GitIgnoreMatcher gitignore = gitignoreMatcher(workPath, current);
         generateTreeInternal(guard, gitignore, workPath, current, depth, maxDepth, indent, sb, showHidden, locale);
     }
 
@@ -2064,7 +2064,7 @@ public class TerminalSupport {
             return CliI18n.get(locale, CliI18nKeys.TERMINAL_LS_EMPTY);
         }
         WalkReadGuard guard = newWalkReadGuard(policyRoot, target, sandboxEnabled, fs);
-        GitIgnoreMatcher gitignore = gitignoreMatcher(target);
+        GitIgnoreMatcher gitignore = gitignoreMatcher(policyRoot, target);
         guard.enter(target, readAttributesNoFollow(target));
         try (Stream<Path> stream = Files.list(target)) {
             List<String> lines = new ArrayList<>();
@@ -2093,10 +2093,12 @@ public class TerminalSupport {
     /**
      * 一次递归遍历用的 .gitignore 匹配器（排除规则关闭「遵守 .gitignore」时不过滤）。
      *
-     * @param walkRoot 用户显式指定的遍历根：它本身及上级不算「被忽略的父目录」（与 ripgrep 对显式路径的处理一致）
+     * @param policyRoot 工作区或挂载根（{@link #getSandboxPolicyRoot}）：不在 git 仓库内时以它为规则锚点，
+     *                   只搜某个子目录与搜整个工作区用同一套规则
+     * @param walkRoot   用户显式指定的遍历根：它本身及上级不算「被忽略的父目录」（与 ripgrep 对显式路径的处理一致）
      */
-    GitIgnoreMatcher gitignoreMatcher(Path walkRoot) {
-        return ignoreRules.gitignoreMatcher(walkRoot);
+    GitIgnoreMatcher gitignoreMatcher(Path policyRoot, Path walkRoot) {
+        return ignoreRules.gitignoreMatcher(policyRoot, walkRoot);
     }
 
     /**
