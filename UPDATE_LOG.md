@@ -11,6 +11,12 @@
 
 *  mcp channel 概念改为 transport （并保持兼容）???
 
+
+### v4.2.1
+
+* 添加 solon-ai-core 才能（Talent）按 index 顺序激活，
+* 修复 solon-ai-talent-text2sql Text2SqlTalent 手动 schemaMode 被覆盖问题、支持非只读写操作，补充相关单测
+
 ### v4.2.0
 
 * 新增 solon-ai-harness-host 模块（HarnessHost 宿主骨架：提交、停止、流式输出、多租户与会话管理）
@@ -63,11 +69,15 @@
 * 调整 solon-ai-harness `prompt` / `resume` 系列标为弃用（改用 `handle`），`createSubagent` 改为 `getAgentBuilder`
 * 调整 solon-ai-harness 子代理定义里的 `enabled: false`、`skills`、`mcpServers` 开始生效（原来只解析不生效）（有行为变化）
 * 调整 solon-ai-harness 默认审批把 `bash_start` 与 `bash` 一同登记（原来 `bash_start` 不经审批）
+* 调整 solon-ai-harness 工具权限 `*`（`TOOL_ALL_PUBLIC`）不再包含 `task`（`task` 归入私域，只在 `**` 中）（有行为变化）
+* 调整 solon-ai-harness 沙盒默认值：`sandboxAllowUserHome` 改为 false、`sandboxSystemRestrict` 改为 true（有行为变化）
 * 调整 solon-ai-talents 工具方法签名：末尾增加 `__locale` 等参数，多数改为返回 `ToolResult`，原签名删除（直接调用时末尾补 `null`，取 `getContent()`）（**不兼容变更**）
 * 调整 solon-ai-talent-gateway 阈值按所在模式命名（`dynamicThreshold` → `fullThreshold`、`searchThreshold` → `listThreshold`，旧方法标为弃用）；原 `listThreshold` 含义改变，需改为 `summaryThreshold`（**不兼容变更**）
 * 调整 solon-ai-talent-gateway MCP 网关 LIST 模式由列工具名改为列服务目录（`searchThreshold` 不再起作用）
 * 调整 solon-ai-talent-code `CodeTalent.init(cwd)` 改为 `init(cwd, locale)`
 * 移除 solon-ai-harness 已弃用的 `ToolPermission`、`getModelOrMain`、`compressionModel`，以及 `Channel`、`getHarnessDownload`、无参 `prompt()`
+* 修复 solon-ai-core `talentAdd(index, talent)` / `defaultTalentAdd(index, talent)` 的 index 不生效的问题（现按 index 从小到大激活，同 index 保持注册顺序）
+* 修复 solon-ai-talent-text2sql `Text2SqlTalent` 手动指定的 `schemaMode` 被表数量覆盖、`readOnly(false)` 时提示词仍写“只读”且写操作无法执行的问题
 * 修复 solon-ai-agent `VectorStoreCompressionStrategy` 的 `recall_history` 每次检索都报错的问题（过滤表达式写成了 `=`）
 * 修复 solon-ai-agent 会话落盘遇线程中断时报 `ClosedByInterruptException` 的问题
 * 修复 solon-ai-harness 停止父代理时子代理停不下的问题

@@ -24,7 +24,10 @@ import org.noear.solon.core.util.RankEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -39,7 +42,11 @@ public class TalentUtil {
      * 激活工具包
      */
     public static StringBuilder activeTalents(ModelOptionsAmend<?, ?> modelOptions, Prompt prompt, StringBuilder builder) {
-        for (RankEntity<Talent> item : modelOptions.talents()) {
+        //按 index 从小到大激活（稳定排序：index 相同的保持注册顺序）
+        List<RankEntity<Talent>> talents = new ArrayList<>(modelOptions.talents());
+        Collections.sort(talents);
+
+        for (RankEntity<Talent> item : talents) {
             Talent talent = item.target;
 
             try {

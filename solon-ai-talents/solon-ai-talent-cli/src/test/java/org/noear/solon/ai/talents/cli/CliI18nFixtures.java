@@ -1,6 +1,7 @@
 package org.noear.solon.ai.talents.cli;
 
 import org.noear.solon.Utils;
+import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.mount.catalog.SkillCatalog;
 import org.noear.solon.ai.mount.catalog.SkillContent;
 import org.noear.solon.ai.mount.catalog.SkillDescriptor;
@@ -261,7 +262,7 @@ final class CliI18nFixtures {
     /**
      * 让解析结果携带指定挂载（模拟挂载在解析后被移除或停用）
      */
-    static class StaleMountManager extends org.noear.solon.ai.mount.MountManager {
+    static class StaleMountManager extends MountManager {
         final String alias;
         final org.noear.solon.ai.mount.Mount mount;
         final MountSource source;

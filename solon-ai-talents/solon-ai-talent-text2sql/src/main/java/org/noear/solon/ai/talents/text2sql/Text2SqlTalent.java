@@ -69,7 +69,7 @@ public class Text2SqlTalent extends AbsTalent {
     protected String cachedSchemaInfo;
     protected int maxRows = 50;
     protected int maxContextLength = 8000;
-    protected SchemaMode schemaMode = SchemaMode.FULL;
+    protected SchemaMode schemaMode; //null 表示自动：表多于 20 张用 DYNAMIC，否则 FULL
     protected boolean readOnly = true;
 
     public Text2SqlTalent(DataSource dataSource, String... tables) {
@@ -99,8 +99,10 @@ public class Text2SqlTalent extends AbsTalent {
             // 1. 初始化方言适配器与元数据
             initDialectAndMetadata();
 
-            // 2. 根据表数量决定 Schema 模式
-            this.schemaMode = tableNames.size() > 20 ? SchemaMode.DYNAMIC : SchemaMode.FULL;
+            // 2. 未手动指定时，根据表数量决定 Schema 模式
+            if (schemaMode == null) {
+                schemaMode = tableNames.size() > 20 ? SchemaMode.DYNAMIC : SchemaMode.FULL;
+            }
             this.cachedSchemaInfo = (schemaMode == SchemaMode.FULL) ? extractSchemaInfo(tableNames) : null;
         } finally {
             Utils.locker().unlock();
@@ -181,6 +183,10 @@ public class Text2SqlTalent extends AbsTalent {
                 .append("- **系统时间**: ").append(now).append("\n\n");
 
         if (schemaMode == SchemaMode.FULL) {
+            if (cachedSchemaInfo == null) {
+                //挂载后才切到 FULL 的情况
+                cachedSchemaInfo = extractSchemaInfo(tableNames);
+            }
             sb.append("## 2. 数据库结构 (Schema)\n").append(cachedSchemaInfo);
         } else {
             sb.append("## 2. 数据库目录与关系地图\n");
@@ -195,7 +201,9 @@ public class Text2SqlTalent extends AbsTalent {
         }
 
         sb.append("\n## 3. 执行准则\n")
-                .append("1. **权限**: 只读模式，严禁写操作。\n")
+                .append(readOnly
+                        ? "1. **权限**: 只读模式，严禁写操作。\n"
+                        : "1. **权限**: 允许写操作（INSERT / UPDATE / DELETE），执行前务必确认条件，避免误改数据。\n")
                 .append("2. **方言特供指引**: ").append(dialect.getCustomInstruction()).append("\n")
                 .append("3. **结果截断**: 默认必须分页，仅展示前 ").append(maxRows).append(" 条。\n")
                 .append("4. **纠错逻辑**: 若执行报错，请对比方言要求检查引号、函数名或保留字。");
@@ -213,7 +221,19 @@ public class Text2SqlTalent extends AbsTalent {
         // 自动防御：为 AI 容易遗漏引号的别名加引号
         cleanSql = repairAliases(cleanSql);
 
-        if (readOnly && !cleanSql.toUpperCase().startsWith("SELECT")) return "Error: Restricted to SELECT only.";
+        boolean isQuery = cleanSql.toUpperCase().startsWith("SELECT");
+
+        if (readOnly && !isQuery) return "Error: Restricted to SELECT only.";
+
+        if (!isQuery) {
+            //非只读模式下的写操作（查询接口不能执行 INSERT / UPDATE / DELETE）
+            try {
+                int rows = sqlUtils.sql(cleanSql).update();
+                return "Update OK. " + rows + " rows affected.";
+            } catch (SQLException e) {
+                return "SQL Error: " + e.getMessage() + "\nHint: " + dialect.getErrorHint(e);
+            }
+        }
 
         // 分页补全
         if (!dialect.hasLimit(cleanSql.toUpperCase())) {
