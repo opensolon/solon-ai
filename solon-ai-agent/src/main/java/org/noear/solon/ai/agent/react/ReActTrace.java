@@ -120,6 +120,10 @@ public class ReActTrace implements AgentTrace {
      * 工具调用计数器
      */
     private AtomicInteger toolCounter = new AtomicInteger(0);
+    /**
+     * 上下文压缩计数器（工作记忆被压缩改写的次数）
+     */
+    private AtomicInteger compressionCounter = new AtomicInteger(0);
 
     /**
      * 连续空响应计数器（仅统计连续；任一有效响应或新一次执行都会归零）
@@ -245,6 +249,7 @@ public class ReActTrace implements AgentTrace {
         // 1. 基础计数器重置
         turnCounter.set(0);
         toolCounter.set(0);
+        compressionCounter.set(0);
         emptyRetryCounter.set(0);
 
         // 2. 核心状态重置（非常重要，防止直接跳过推理进入上一次的 END 状态）
@@ -812,6 +817,26 @@ public class ReActTrace implements AgentTrace {
      */
     public int getToolCallCount() {
         return toolCounter.get();
+    }
+
+    /**
+     * 增加上下文压缩计数（由压缩拦截器在工作记忆确实被改写后调用）
+     *
+     * @since 4.2.1
+     */
+    public void incrementCompressionCount() {
+        compressionCounter.incrementAndGet();
+    }
+
+    /**
+     * 获取本次任务上下文被压缩的次数（新任务清零，续流沿用）
+     *
+     * <p>常规压缩、模型报上下文超长后的强制压缩、单条超大消息截断，每次改写工作记忆都计一次。</p>
+     *
+     * @since 4.2.1
+     */
+    public int getCompressionCount() {
+        return compressionCounter.get();
     }
 
     public AtomicInteger getEmptyRetryCounter() {

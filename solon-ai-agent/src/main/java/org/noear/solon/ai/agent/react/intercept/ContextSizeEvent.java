@@ -62,6 +62,10 @@ public class ContextSizeEvent extends AbsReActEvent {
      * 压缩后 token 数（估算，未压缩时为 0）
      */
     private final int afterTokenCount;
+    /**
+     * 本次任务累计压缩次数（构造时的快照，已含本次）
+     */
+    private final int compressionCount;
 
     public ContextSizeEvent(ReActTrace trace, long contextLength, int messageCount, int tokenCount,
                             boolean compressed,
@@ -77,6 +81,7 @@ public class ContextSizeEvent extends AbsReActEvent {
         this.afterMessageCount = afterMessageCount;
         this.beforeTokenCount = beforeTokenCount;
         this.afterTokenCount = afterTokenCount;
+        this.compressionCount = trace.getCompressionCount();
     }
 
     /**
@@ -133,5 +138,14 @@ public class ContextSizeEvent extends AbsReActEvent {
      */
     public int getAfterTokenCount() {
         return afterTokenCount;
+    }
+
+    /**
+     * 获取本次任务累计的压缩次数（本次若发生压缩已计入）
+     *
+     * @since 4.2.1
+     */
+    public int getCompressionCount() {
+        return compressionCount;
     }
 }

@@ -1657,11 +1657,19 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         }
     }
 
-    /** 推送上下文压缩事件到流式接收端。 */
+    /**
+     * 记录压缩次数，并推送上下文大小事件到流式接收端。
+     *
+     * <p>{@link #compressContext} 的每个出口都经过这里且只经过一次，故在此统一计数；
+     * 计数早于事件构造，使事件快照到的次数已包含本次；没有流式接收端时也计数。</p>
+     */
     private void pushContextChunk(ReActTrace trace, int msgCount, int tokenCount,
                                   boolean compressed,
                                   int beforeMessageCount, int afterMessageCount,
                                   int beforeTokenCount, int afterTokenCount) {
+        if (compressed) {
+            trace.incrementCompressionCount();
+        }
 
         if (trace.hasStreamSink()) {
             ChatModel chatModel = trace.getOptions().getChatModel();
