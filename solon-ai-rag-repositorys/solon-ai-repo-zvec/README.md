@@ -23,7 +23,6 @@
 <dependency>
     <groupId>org.noear</groupId>
     <artifactId>solon-ai-repo-zvec</artifactId>
-    <version>4.2.0</version>
 </dependency>
 ```
 
