@@ -18,6 +18,8 @@
 
     <modules>
         <!-- 变化 -->
+        <module>../../solon-ai-parent</module>
+
         <module>../../solon-ai-core</module>
         <module>../../solon-ai-agent</module>
         <module>../../solon-ai-harness-core</module>
