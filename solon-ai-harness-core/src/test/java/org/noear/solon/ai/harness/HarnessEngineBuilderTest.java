@@ -3,12 +3,16 @@ package org.noear.solon.ai.harness;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.react.ReActAgent;
+import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.intercept.HITLInterceptor;
 import org.noear.solon.ai.agent.react.intercept.StopLoopInterceptor;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatConfig;
+import org.noear.solon.ai.chat.message.AssistantMessage;
+import org.noear.solon.ai.chat.tool.ToolCall;
+import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
 import org.noear.solon.ai.harness.permission.PermissionRule;
@@ -132,6 +136,28 @@ class HarnessEngineBuilderTest {
         assertSame(compress, e.getCompressionInterceptor());
         assertSame(stop, e.getStopLoopInterceptor());
         assertNotNull(e.getMemoryProvider());
+        // 自定义的循环拦截器不替用户加排除项
+        assertTrue(loopDetected(stop, TaskTalent.TOOL_TASK_WAIT));
+    }
+
+    @Test
+    void defaultStopLoopInterceptorExcludesTaskWait() {
+        StopLoopInterceptor stop = builder().build().getStopLoopInterceptor();
+
+        assertFalse(loopDetected(stop, TaskTalent.TOOL_TASK_WAIT));
+        assertTrue(loopDetected(stop, "read"), "其余工具仍受检测");
+    }
+
+    /** 同一个无参调用连续三次后，工作记忆里是否出现循环提醒 */
+    private static boolean loopDetected(StopLoopInterceptor stop, String toolName) {
+        ReActTrace trace = new ReActTrace();
+        AssistantMessage call = new AssistantMessage("", "",
+                Collections.singletonList(new ToolCall("0", "c", toolName, "{}", Collections.emptyMap())), null);
+        for (int i = 0; i < 3; i++) {
+            stop.onReasonEnd(trace, null, call, 0L);
+            stop.onActionEnd(trace, Collections.emptyList());
+        }
+        return trace.getWorkingMemory().isEmpty() == false;
     }
 
     @Test

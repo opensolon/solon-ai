@@ -296,6 +296,116 @@ public class StopLoopInterceptorTest {
         assertFalse(workingMemory.isEmpty());
     }
 
+    @Test
+    @DisplayName("排除工具的同参与无参重复调用都不计数")
+    public void testExcludedNativeToolIsNotCounted() {
+        interceptor.excludeTools("task_wait");
+
+        AssistantMessage timedWait = toolCall("task_wait", "{\"timeout_ms\":600000}");
+        record(interceptor, timedWait);
+        record(interceptor, timedWait);
+        record(interceptor, timedWait);
+
+        AssistantMessage anyWait = toolCall("task_wait", "{}");
+        record(interceptor, anyWait);
+        record(interceptor, anyWait);
+        record(interceptor, anyWait);
+
+        assertTrue(workingMemory.isEmpty());
+        assertFalse(extras.containsKey("stoploop_history"), "全部被排除的推理不应进入窗口");
+    }
+
+    @Test
+    @DisplayName("排除工具不影响其余动作的循环检测")
+    public void testExcludedToolDoesNotHideOtherLoops() {
+        interceptor.excludeTools("task_wait");
+
+        // 混合调用：只按未排除的调用计算身份，被排除调用的参数变化不影响指纹
+        record(interceptor, mixedToolCalls("{}", "A"));
+        record(interceptor, mixedToolCalls("{\"task_id\":\"t1\"}", "A"));
+        assertTrue(workingMemory.isEmpty());
+        record(interceptor, mixedToolCalls("{\"task_id\":\"t2\"}", "A"));
+        assertFalse(workingMemory.isEmpty());
+
+        // 穿插：被排除的调用不占窗口，也不打断其余动作的累计
+        resetLoopState();
+        AssistantMessage read = toolCall("read", "{\"file\":\"A\"}");
+        AssistantMessage anyWait = toolCall("task_wait", "{}");
+        record(interceptor, read);
+        record(interceptor, anyWait);
+        record(interceptor, read);
+        record(interceptor, anyWait);
+        assertTrue(workingMemory.isEmpty());
+        record(interceptor, read);
+        assertFalse(workingMemory.isEmpty());
+    }
+
+    @Test
+    @DisplayName("文本 Action 模式同样跳过排除工具")
+    public void testExcludedTextAction() {
+        interceptor.excludeTools("task_wait");
+
+        AssistantMessage jsonWait = textAction("task_wait", "{}", "");
+        record(interceptor, jsonWait);
+        record(interceptor, jsonWait);
+        record(interceptor, jsonWait);
+
+        AssistantMessage plainWait = new AssistantMessage("Thought: wait\nAction: task_wait");
+        record(interceptor, plainWait);
+        record(interceptor, plainWait);
+        record(interceptor, plainWait);
+
+        assertTrue(workingMemory.isEmpty());
+        assertFalse(extras.containsKey("stoploop_history"));
+
+        // 多个 Action：只按未排除的计算身份
+        record(interceptor, new AssistantMessage("Action: "
+                + actionJson("task_wait", "{}", "") + actionJson("read", "{\"file\":\"A\"}", "")));
+        record(interceptor, new AssistantMessage("Action: "
+                + actionJson("task_wait", "{\"task_id\":\"t1\"}", "") + actionJson("read", "{\"file\":\"A\"}", "")));
+        assertTrue(workingMemory.isEmpty());
+        record(interceptor, textAction("read", "{\"file\":\"A\"}", ""));
+        assertFalse(workingMemory.isEmpty());
+    }
+
+    @Test
+    @DisplayName("本次运行已取消时不注入提醒，待注入项由 Agent 结束时清掉")
+    public void testCancelledRunDoesNotInject() {
+        AssistantMessage message = toolCall("get_weather", "{}");
+        triggerPending(message, 1);
+        when(trace.isCancelled()).thenReturn(true);
+
+        workingMemory.addMessage(message);
+        workingMemory.addMessage(ChatMessage.ofUser("Observation: interrupted"));
+        interceptor.onActionEnd(trace, Collections.emptyList());
+
+        assertEquals(2, workingMemory.getMessages().size());
+        assertEquals("Observation: interrupted", workingMemory.getLastMessage().getContent());
+
+        interceptor.onAgentEnd(trace);
+        assertPendingCleared();
+    }
+
+    @Test
+    @DisplayName("已被新一轮接管时不注入，也不动新一轮的待注入项")
+    public void testTakenOverRunLeavesNewRoundAlone() {
+        triggerPending(toolCall("get_weather", "{}"), 1);
+        when(trace.isTakenOver()).thenReturn(true);
+
+        interceptor.onActionEnd(trace, Collections.emptyList());
+
+        assertTrue(workingMemory.isEmpty());
+        assertTrue(extras.containsKey("stoploop_pending_prompt"));
+        assertTrue(extras.containsKey("stoploop_pending_turn"));
+    }
+
+    private AssistantMessage mixedToolCalls(String waitArgs, String file) {
+        ToolCall wait = new ToolCall("0", "call-1", "task_wait", waitArgs, Collections.emptyMap());
+        ToolCall read = new ToolCall("1", "call-2", "read",
+                "{\"file\":\"" + file + "\"}", Collections.emptyMap());
+        return new AssistantMessage("call", "", Arrays.asList(wait, read), null);
+    }
+
     private void triggerPending(AssistantMessage message, int turn) {
         when(trace.getTurnCount()).thenReturn(turn);
         record(interceptor, message);

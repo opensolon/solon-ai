@@ -19,6 +19,8 @@
     <modules>
         <!-- 变化 -->
         <module>../../solon-ai-core</module>
+        <module>../../solon-ai-agent</module>
+        <module>../../solon-ai-harness-core</module>
         <module>../../solon-ai-talents/solon-ai-talent-cli</module>
         <module>../../solon-ai-talents/solon-ai-talent-gateway</module>
         <module>../../solon-ai-talents/solon-ai-talent-text2sql</module>
@@ -34,11 +36,9 @@
         <module>../../solon-ai</module>
         <module>../../solon-ai-testkit</module>
         <module>../../solon-ai-router</module>
-        <module>../../solon-ai-agent</module>
         <module>../../solon-ai-acp</module>
         <module>../../solon-ai-flow</module>
         <module>../../solon-ai-harness</module>
-        <module>../../solon-ai-harness-core</module>
         <module>../../solon-ai-harness-goal</module>
         <module>../../solon-ai-harness-queue</module>
         <module>../../solon-ai-harness-steer</module>

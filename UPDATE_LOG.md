@@ -16,6 +16,9 @@
 
 * 添加 solon-ai-core 才能（Talent）按 index 顺序激活，
 * 修复 solon-ai-talent-text2sql Text2SqlTalent 手动 schemaMode 被覆盖问题、支持非只读写操作，补充相关单测
+* 添加 solon-ai-agent `StopLoopInterceptor.excludeTools(...)`，被排除工具的调用不参与循环检测（原生与文本 Action 两种模式）
+* 修复 solon-ai-agent `StopLoopInterceptor` 在用户停止后（工具捕获中断正常返回时）仍向工作记忆注入循环提醒并落盘的问题；被新一轮接管时也不再读写新一轮的状态（gitee IKZS18）
+* 优化 solon-ai-harness 默认的 `StopLoopInterceptor` 排除 `task_wait`（长轮询与逐个收结果不再被误判为死循环；自定义拦截器不受影响，需自行 `excludeTools`）（gitee IKZS18）
 
 ### v4.2.0
 

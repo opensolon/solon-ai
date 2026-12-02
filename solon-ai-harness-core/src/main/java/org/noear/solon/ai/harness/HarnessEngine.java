@@ -1865,9 +1865,11 @@ public class HarnessEngine {
                     strategy));
         }
 
-        //停止循环拦截器默认处理
+        //停止循环拦截器默认处理（task_wait 是合法的长轮询：同参反复等待、无参逐个收结果都不是死循环；
+        //自定义的拦截器不替用户改，由用户自行 excludeTools）
         if (options.getStopLoopInterceptor() == null) {
-            options.setStopLoopInterceptor(new StopLoopInterceptor(3, 8));
+            options.setStopLoopInterceptor(new StopLoopInterceptor(3, 8)
+                    .excludeTools(TaskTalent.TOOL_TASK_WAIT));
         }
 
         //人工介入拉截器默认处理

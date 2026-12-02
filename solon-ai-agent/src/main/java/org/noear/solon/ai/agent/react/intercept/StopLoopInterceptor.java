@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.StringReader;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * 避免逻辑死循环拦截器 (Loop Breaker)
@@ -49,6 +50,8 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
 
     private final int maxRepeatCount;
     private final int windowSize;
+    /** 不参与循环检测的工具名（合法的重复调用，如长轮询） */
+    private final Set<String> excludedTools = new CopyOnWriteArraySet<>();
 
     public StopLoopInterceptor(int maxRepeatCount, int windowSize) {
         this.maxRepeatCount = Math.max(2, maxRepeatCount);
@@ -57,6 +60,19 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
 
     public StopLoopInterceptor() {
         this(3, 8); // 稍微放大窗口，增加容错
+    }
+
+    /**
+     * 排除工具：这些工具的调用不参与循环检测（用于合法的重复调用，如等待后台任务的长轮询）。
+     *
+     * <p>一次推理里的调用全部属于排除工具时，本次推理不计数；部分属于时，只按其余调用计算动作身份。
+     * 代价是被排除的工具即使真的空转（如反复立即返回）也不会被本拦截器发现，只能靠最大轮次兜底。</p>
+     *
+     * @since 4.2.1
+     */
+    public StopLoopInterceptor excludeTools(String... toolNames) {
+        Collections.addAll(excludedTools, toolNames);
+        return this;
     }
 
     @Override
@@ -102,6 +118,12 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
 
     @Override
     public void onActionEnd(ReActTrace trace, Collection<ToolExchanger> toolCalls) {
+        if (trace.isCancelled() || trace.isTakenOver()) {
+            // 已停止：工具可能捕获中断后正常返回（路由不转 END），提醒不能落进工作记忆与快照；
+            // 已被接管：extras 与工作记忆属于新一轮。都不碰，待注入项由 onAgentEnd 或新一轮的重置清掉
+            return;
+        }
+
         String breakMsg = trace.getExtraAs(EXTRAS_PENDING_PROMPT_KEY);
         Number pendingTurn = trace.getExtraAs(EXTRAS_PENDING_TURN_KEY);
         clearPendingPrompt(trace);
@@ -130,7 +152,7 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
             // 工具名与规范化参数共同定义动作身份；调用 id 等协议字段不参与指纹。
             StringBuilder sb = new StringBuilder();
             for (ToolCall call : message.getToolCalls()) {
-                if (call == null) {
+                if (call == null || excludedTools.contains(call.getName())) {
                     continue;
                 }
                 if (sb.length() > 0) {
@@ -173,12 +195,14 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
     private String canonicalTextAction(String action) {
         int braceIdx = action.indexOf('{');
         if (braceIdx < 0) {
-            return action;
+            // 与 ActionTask 纯文本模式一致："Action:" 之后的整段是工具名
+            return excludedTools.contains(action.substring("Action:".length()).trim()) ? null : action;
         }
 
         // 与 ActionTask 保持同一语义：只采用每个对象中的 name 与 arguments。
         JsonReader reader = new JsonReader(new StringReader(action.substring(braceIdx)));
         StringBuilder buf = new StringBuilder();
+        boolean parsedAny = false;
         while (true) {
             ONode parsed;
             try {
@@ -190,6 +214,12 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
                 break;
             }
 
+            parsedAny = true;
+            String toolName = parsed.get("name").getString();
+            if (excludedTools.contains(toolName)) {
+                continue;
+            }
+
             if (buf.length() > 0) {
                 buf.append('|');
             }
@@ -197,10 +227,15 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
             if (!args.isObject()) {
                 args = ONode.ofBean(Collections.emptyMap());
             }
-            buf.append("tool:").append(parsed.get("name").getString())
+            buf.append("tool:").append(toolName)
                     .append("|args:").append(canonicalJson(args));
         }
-        return buf.length() == 0 ? action : buf.toString();
+
+        if (buf.length() > 0) {
+            return buf.toString();
+        }
+        // 解析出的动作全部被排除：不计数；一个都没解析出：按原文区分
+        return parsedAny ? null : action;
     }
 
     private ONode parseSingleObject(String raw) {
