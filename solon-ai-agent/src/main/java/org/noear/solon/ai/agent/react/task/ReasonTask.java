@@ -22,6 +22,7 @@ import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
 import org.noear.solon.ai.agent.history.HistoryRecorder;
 import org.noear.solon.ai.agent.react.*;
+import org.noear.solon.ai.chat.ChatOptions;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
 import org.noear.solon.ai.chat.content.ContentBlock;
@@ -397,16 +398,9 @@ public class ReasonTask {
                         //半截文本只记当前这次物理请求流出的正文（文本模式下正文夹着半截 Action 指令，不保留）
                         trace.clearPartialText();
                         final boolean keepPartial = trace.getConfig().getStyle() == ReActStyle.NATIVE_TOOL;
-                        List<ChatMessage> messages = new ArrayList<>();
-                        messages.add(ChatMessage.ofSystem(systemPrompt));
-                        //中断标记并进紧跟它的用户消息（有的服务要求角色严格交替；只改请求副本）
-                        messages.addAll(HistoryRecorder.foldInterruptedMarkers(trace.getWorkingMemory().getMessages()));
-
                         // 每次物理请求都重新渲染计划状态，避免重试拦截器修改计划后使用旧看板。
-                        String planContext = PlanContextRenderer.render(trace);
-                        if (Assert.isNotEmpty(planContext)) {
-                            messages.add(ChatMessage.ofUser(planContext));
-                        }
+                        List<ChatMessage> messages = buildRequestMessages(trace, systemPrompt,
+                                trace.getWorkingMemory().getMessages());
 
                         ChatRequestDesc req = buildRequest(trace, messages);
                         final ChatResponse response;
@@ -481,15 +475,9 @@ public class ReasonTask {
         return trace.getOptions().getChatModel()
                 .prompt(messages)
                 .options(o -> {
-                    o.httpCustomizeAdd(trace.getOptions().getModelOptions().httpCustomize());
                     o.agentName(trace.getAgentName());
                     o.autoToolCall(false);
                     o.toolContextPut(trace.getOptions().getToolContext());
-
-                    if (trace.getConfig().getStyle() == ReActStyle.NATIVE_TOOL) {
-                        o.toolAdd(trace.getOptions().getTools());
-                        o.toolAdd(trace.getProtocolTools());
-                    }
 
                     for (RankEntity<ReActInterceptor> entity : trace.getOptions().getInterceptors()) {
                         o.interceptorAdd(entity.index, entity.target);
@@ -499,11 +487,49 @@ public class ReasonTask {
                         trace.getOptions().getChatModel().getDialect().prepareOutputFormatOptions(o);
                     }
 
-                    o.optionSet(trace.getOptions().getModelOptions().options());
-                    if (trace.getOptions().getCacheControl() != null) {
-                        o.cacheControl(trace.getOptions().getCacheControl());
-                    }
+                    applyRequestOptions(trace, o);
                 });
+    }
+
+    /**
+     * 推理请求的消息：系统提示 + 工作记忆（中断标记并入紧随的用户消息）+ 计划看板。
+     * <p>复用推理请求前缀的请求（如上下文压缩的整段对话模式）也用它组装，保证提示词缓存前缀一致。</p>
+     *
+     * @param memory 工作记忆消息
+     * @since 4.2.1
+     */
+    public static List<ChatMessage> buildRequestMessages(ReActTrace trace, String systemPrompt, List<ChatMessage> memory) {
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(ChatMessage.ofSystem(systemPrompt));
+        //中断标记并进紧跟它的用户消息（有的服务要求角色严格交替；只改请求副本）
+        messages.addAll(HistoryRecorder.foldInterruptedMarkers(memory));
+
+        String planContext = PlanContextRenderer.render(trace);
+        if (Assert.isNotEmpty(planContext)) {
+            messages.add(ChatMessage.ofUser(planContext));
+        }
+        return messages;
+    }
+
+    /**
+     * 推理请求中影响请求体的选项：工具定义（原生工具模式）、模型选项、缓存控制、HTTP 定制。
+     * <p>复用推理请求前缀的请求共用它，保证工具定义与顺序一致（工具定义变化会使提示词缓存失效）。
+     * 不含拦截器与输出格式。</p>
+     *
+     * @since 4.2.1
+     */
+    public static void applyRequestOptions(ReActTrace trace, ChatOptions o) {
+        o.httpCustomizeAdd(trace.getOptions().getModelOptions().httpCustomize());
+
+        if (trace.getConfig().getStyle() == ReActStyle.NATIVE_TOOL) {
+            o.toolAdd(trace.getOptions().getTools());
+            o.toolAdd(trace.getProtocolTools());
+        }
+
+        o.optionSet(trace.getOptions().getModelOptions().options());
+        if (trace.getOptions().getCacheControl() != null) {
+            o.cacheControl(trace.getOptions().getCacheControl());
+        }
     }
 
     private ChatResponse handleLastException(ReActTrace trace, Throwable lastException) {

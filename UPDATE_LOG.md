@@ -19,6 +19,21 @@
 * 添加 solon-ai-agent `StopLoopInterceptor.excludeTools(...)`，被排除工具的调用不参与循环检测（原生与文本 Action 两种模式）
 * 修复 solon-ai-agent `StopLoopInterceptor` 在用户停止后（工具捕获中断正常返回时）仍向工作记忆注入循环提醒并落盘的问题；被新一轮接管时也不再读写新一轮的状态（gitee IKZS18）
 * 优化 solon-ai-harness 默认的 `StopLoopInterceptor` 排除 `task_wait`（长轮询与逐个收结果不再被误判为死循环；自定义拦截器不受影响，需自行 `excludeTools`）（gitee IKZS18）
+* 修复 solon-ai-agent `ContextCompressionInterceptor` 压缩时有历史消息既没进摘要也没保留的问题：按条数切分时为摘要预留名额，语义补齐不再突破条数预算（原来会在保留区中间造成断档），原子组对齐超预算时把多出的消息交给策略总结；收敛阶段仍删未总结消息时告警（gitee IKZUUD）
+* 修复 solon-ai-agent `HierarchicalCompressionStrategy` 滚动压缩时上一代摘要被重复交给摘要模型的问题（已有自身滚动摘要时跳过旧压缩消息；没有时仍以旧压缩消息为起点）（gitee IKZUUD）
+* 优化 solon-ai-agent `HierarchicalCompressionStrategy` 默认 `maxSummaryLength` 由 500 调为 2000 Token，超长时保留头尾（原来只留开头，会丢掉“下一步”），并按拦截器分配的摘要预算收紧；截断标记改为按语言输出（原 `...[Truncated]`）（gitee IKZUUD）
+* 添加 solon-ai-agent 压缩策略任务锚点：`Hierarchical` / `KeyInfoExtraction` / `LLM` 三个策略把本轮任务作为只读参考交给摘要模型，预算有剩余时再附上最近至多 3 条之前轮次的用户请求（不含助手回复；“继续”等请求因此有上下文），合计最多 1000 Token、本轮任务优先，可用 `taskAnchor(false)` 关闭；`KeyInfoExtraction` / `LLM` 的输入里旧摘要单独成段（gitee IKZUUD）
+* 添加 solon-ai-agent `CompressionUtil.truncateHeadTail`、`taskAnchor`、`summaryBudgetOf`、`compressWithPTLRetry(..., leading, ...)`、`META_SUMMARY_TRUNCATED` / `META_SUMMARY_INCOMPLETE`，`HierarchicalCompressionStrategy.hasRequiredSections(String)`
+* 添加 solon-ai-agent 压缩指标：`ContextSizeEvent` 新增 `getTrigger()`（NONE / MESSAGES / TOKENS / MESSAGES_AND_TOKENS / FORCE）、`getSummaryTokenCount()`、`isSummaryTruncated()`、`isSummaryIncomplete()`（内置层级摘要缺“当前断点 / 下一步”时为 true，只记录不重试），并在每次触发时输出一行 debug 日志 `compression stats`，用于按真实会话评估阈值；原构造函数保留（gitee IKZUUD）
+* 优化 solon-ai-agent 三个压缩策略的内置系统指令改为“交接记录”写法（层级摘要把“当前断点 / 下一步”放在最后，头尾截断时不丢、组合使用时也不被截在中间，且紧邻最近消息；只保留与任务相关的路径、命令、ID；不照抄工具输出、文档和目录清单；参照 opencode 要求每节用简短单行要点，能从文件重新读到的细节只写出处），中英同步（gitee IKZUUD）
+* 添加 solon-ai-agent `ContextCompressionInterceptor.setTokenTargetRatio(double)`（默认 0.7）：参照 opencode（压缩后保持在预算约 2/3 以下），非强制压缩后含固定开销（系统提示、工具定义）的总量以触发阈值 × 比例为目标，固定开销很大时可变部分至少保留可用预算的一半；原来贴着阈值，32k 上下文长摘要时每 2 轮压缩一次；每次压缩保留的近期原文相应减少，设为 1.0 接近旧行为；强制压缩不受影响（有行为变化，gitee IKZUUD）
+* `CompressionStrategy.compress(...)` 增加 `CompressionContext` 参数（系统提示、完整工作记忆、估算 Token、上下文窗口、是否强制；可为 null）；拦截器传入，`CompositeCompressionStrategy` 转交子策略
+* 添加 solon-ai-agent `HierarchicalCompressionStrategy.conversationMode(boolean)`（默认 false）：整段对话模式，沿用推理请求的系统提示、工具定义与原始消息并追加摘要指令，可复用提示词缓存；放不下时截短较早工具输出（最新一组不动）再试，未写出文本或缺必写节时提醒一次，仍不行回退文本稿方式（参考 opencode）
+* 添加 solon-ai-agent `ReasonTask.buildRequestMessages(...)` / `applyRequestOptions(...)`：推理请求的消息与请求体选项组装，供复用推理请求前缀的请求共用
+* 修复 solon-ai-agent `ContextCompressionInterceptor` 最新一组消息（如一轮并行读多个大文件）单独超过预算时被整组删除或整组交给摘要的问题：参照 opencode“最新一轮只缩短不省略”，最新一组始终原样保留，收敛时按比例截短其中的工具结果（头尾保留），仍放不下才删除（gitee IKZUUD）
+* 优化 solon-ai-agent `ContextCompressionInterceptor` 过期区与保护段合并为一次摘要调用（原来各调一次、各分一半摘要预算，摘要容易被截断）；有压缩策略时摘要预留至少 2000 Token（原为可用预算的 10%，32k 上下文实测近半数摘要被截断），但不超过本次可变目标的一半；无策略时预留不变（有行为变化，gitee IKZUUD）
+* 修复 solon-ai-harness `HarnessEngine.Builder.compressionDefaultContextLength(...)` 构建时未下发到默认压缩拦截器的问题（原来只有运行时调用 `setCompressionDefaultContextLength` 才生效，未配置 contextLength 的模型一直按 128k 计算阈值）（有行为变化）
+* 调整 solon-ai-harness 默认压缩策略由 `KeyInfoExtraction + Hierarchical` 组合改为单一 `HierarchicalCompressionStrategy`（每次压缩由 2 次模型调用降为 1 次，上下文里不再有“已确认的关键信息”一节；需要组合策略时用 `Builder.compressionInterceptor(...)` 自行装配），并设消息数触发滞后 1.2（达到上限后不再每轮都压缩）（有行为变化，gitee IKZUUD）
 
 ### v4.2.0
 

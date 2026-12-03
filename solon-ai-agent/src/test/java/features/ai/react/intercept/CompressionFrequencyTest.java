@@ -1,0 +1,121 @@
+package features.ai.react.intercept;
+
+import org.junit.jupiter.api.Test;
+import org.noear.solon.ai.agent.AgentTrace;
+import org.noear.solon.ai.agent.react.ReActAgentConfig;
+import org.noear.solon.ai.agent.react.ReActOptions;
+import org.noear.solon.ai.agent.react.ReActStyle;
+import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.intercept.CompressionStrategy;
+import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
+import org.noear.solon.ai.chat.ChatModel;
+import org.noear.solon.ai.chat.message.ChatMessage;
+import org.noear.solon.ai.chat.prompt.Prompt;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * 压缩频率：Token 维度触发后，压缩结果应低于触发阈值，留出增长空间（gitee IKZUUD）。
+ * <p>否则压缩后总量贴着阈值，下一两轮就再次触发，摘要被反复改写。</p>
+ */
+public class CompressionFrequencyTest {
+    private static final int TURNS = 120;
+
+    /** 模拟一段长任务，返回每次压缩发生的轮次 */
+    private List<Integer> run(long contextLength, int summaryWords, Double tokenTargetRatio, double messageFactor) {
+        int[] calls = {0};
+        CompressionStrategy strategy = (m, r, t, msgs, ctx) -> {
+            calls[0]++;
+            return ChatMessage.ofUser("summary-" + calls[0] + " " + repeat("word ", summaryWords));
+        };
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(100, strategy);
+        interceptor.setDefaultContextLength(contextLength);
+        interceptor.setMessageTriggerFactor(messageFactor);
+        if (tokenTargetRatio != null) {
+            interceptor.setTokenTargetRatio(tokenTargetRatio);
+        }
+
+        Prompt memory = Prompt.of();
+        memory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
+        ReActTrace trace = mock(ReActTrace.class);
+        when(trace.getWorkingMemory()).thenReturn(memory);
+        when(trace.getAgentName()).thenReturn("T");
+        ReActAgentConfig cfg = mock(ReActAgentConfig.class);
+        when(cfg.getStyle()).thenReturn(ReActStyle.STRUCTURED_TEXT);
+        when(trace.getConfig()).thenReturn(cfg);
+        when(trace.getOptions()).thenReturn(new ReActOptions(mock(ChatModel.class)));
+
+        List<Integer> turns = new ArrayList<>();
+        for (int turn = 0; turn < TURNS; turn++) {
+            // 每轮：一条思考 + 一条约 600 Token 的观察
+            memory.addMessage(ChatMessage.ofAssistant("Thought: t" + turn + "\nAction: read"));
+            memory.addMessage(ChatMessage.ofUser("Observation: " + repeat("word ", 600)));
+            int before = calls[0];
+            interceptor.onReasonStart(trace, null);
+            if (calls[0] > before) {
+                turns.add(turn);
+            }
+        }
+        return turns;
+    }
+
+    private static int minGap(List<Integer> turns) {
+        int min = Integer.MAX_VALUE;
+        for (int i = 1; i < turns.size(); i++) {
+            min = Math.min(min, turns.get(i) - turns.get(i - 1));
+        }
+        return min;
+    }
+
+    @Test
+    public void smallContextLongSummaryDoesNotThrash() {
+        // 32k 上下文 + 接近 2000 Token 上限的长摘要：旧行为每 2 轮压缩一次
+        List<Integer> turns = run(32_000, 1500, null, 1.2);
+        assertTrue(turns.size() >= 3, "应发生多次压缩: " + turns);
+        assertTrue(minGap(turns) >= 5, "压缩间隔过短（抖动）: " + turns);
+    }
+
+    @Test
+    public void smallContextShortSummaryDoesNotThrash() {
+        List<Integer> turns = run(32_000, 20, null, 1.2);
+        assertTrue(turns.size() >= 3, "应发生多次压缩: " + turns);
+        assertTrue(minGap(turns) >= 5, "压缩间隔过短（抖动）: " + turns);
+    }
+
+    @Test
+    public void ratioOneKeepsOldBehaviorAndThrashes() {
+        // 故障注入：关掉滞后（1.0 = 旧行为），本测试的判据必须能识别出抖动
+        List<Integer> turns = run(32_000, 1500, 1.0, 1.2);
+        assertTrue(minGap(turns) <= 2, "1.0 应复现旧的频繁压缩: " + turns);
+    }
+
+    @Test
+    public void largeContextIsNotWorse() {
+        // 128k 上下文由消息数先触发（1.2 滞后），Token 目标比例不应让它更频繁
+        List<Integer> base = run(128_000, 400, 1.0, 1.2);
+        List<Integer> now = run(128_000, 400, null, 1.2);
+        assertTrue(minGap(now) >= minGap(base), "base=" + base + " now=" + now);
+        assertTrue(now.size() <= base.size(), "base=" + base + " now=" + now);
+    }
+
+    @Test
+    public void invalidRatioRejected() {
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor();
+        assertThrows(IllegalArgumentException.class, () -> interceptor.setTokenTargetRatio(0));
+        assertThrows(IllegalArgumentException.class, () -> interceptor.setTokenTargetRatio(1.01));
+        assertThrows(IllegalArgumentException.class, () -> interceptor.setTokenTargetRatio(Double.NaN));
+        assertDoesNotThrow(() -> interceptor.setTokenTargetRatio(1.0));
+    }
+
+    private static String repeat(String s, int n) {
+        StringBuilder b = new StringBuilder(s.length() * n);
+        for (int i = 0; i < n; i++) {
+            b.append(s);
+        }
+        return b.toString();
+    }
+}

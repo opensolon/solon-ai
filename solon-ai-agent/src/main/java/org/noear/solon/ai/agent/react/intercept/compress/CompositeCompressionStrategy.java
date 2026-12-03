@@ -16,6 +16,7 @@
 package org.noear.solon.ai.agent.react.intercept.compress;
 
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.intercept.CompressionContext;
 import org.noear.solon.ai.agent.react.intercept.CompressionStrategy;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.chat.ChatModel;
@@ -70,14 +71,15 @@ public class CompositeCompressionStrategy implements CompressionStrategy {
     }
 
     @Override
-    public ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace, List<ChatMessage> messagesToCompress) {
+    public ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace,
+                                List<ChatMessage> messagesToCompress, CompressionContext context) {
         if (messagesToCompress == null || messagesToCompress.isEmpty()) return null;
 
         StringBuilder buf = new StringBuilder(1024);
         Map<String, Object> mergedMetadata = null;
         for (CompressionStrategy strategy : strategies) {
             try {
-                ChatMessage result = strategy.compress(chatModel, maxRetries, trace, messagesToCompress);
+                ChatMessage result = strategy.compress(chatModel, maxRetries, trace, messagesToCompress, context);
                 if (result != null && Assert.isNotEmpty(result.getContent())) {
                     if (buf.length() > 0) {
                         buf.append("\n\n---\n\n"); // 使用明显的 Markdown 分割线

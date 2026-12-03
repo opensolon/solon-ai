@@ -88,6 +88,10 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     private static final int MAX_REQUEST_PREPARATION_RESERVE = 2_000;
     // 摘要预算过小时不生成只有标点/截断标记的无意义摘要。
     private static final int MIN_SUMMARY_TOKENS = 32;
+    // 摘要预留下限（与 HierarchicalCompressionStrategy 默认上限一致；交接记录通常 1000~1500 Token）
+    private static final int MIN_SUMMARY_RESERVE = 2_000;
+    // 收敛时截短最新一组工具结果，每条至少保留的 Token 数
+    private static final int MIN_SHRINK_TOKENS = 128;
 
     // ⭐ minReservedMessages 动态推导参数（仅当未显式设置时生效）。
     //    保护段目标占 windowBudget 的比例：从保留窗口尾部向前累加，能装进该预算的最近条数即为动态下限。
@@ -115,6 +119,11 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     //    两者解耦后，可通过调高本系数引入滞后带，避免在临界点反复抖动（每多一条就触发一次压缩）。
     //    默认 1.0（无滞后，保持向后兼容；需要滞后时显式调高，如 1.5）。
     private double messageTriggerFactor = 1.0D;
+    // ⭐ Token 维度的压缩目标比例（滞后带）。
+    //    非强制压缩时，保留窗口 + 摘要的目标 = 可用预算 × tokenTargetRatio，压缩后总量低于触发阈值，
+    //    为后续轮次留出增长空间；否则压缩后贴着阈值，下一两轮就会再次触发，摘要被反复改写（gitee IKZUUD）。
+    //    收敛阶段仍按完整预算兜底，不会因此多删未总结的消息。设为 1.0 等同旧行为。
+    private double tokenTargetRatio = 0.7D;
     // maxContextLengthRatio: 模型上下文窗口比例（默认 75%），用于计算最终 Token 阈值：contextLength × maxContextLengthRatio
     private double maxContextLengthRatio = 0.75D;
     // 重试次数（默认 3）
@@ -149,6 +158,22 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             throw new IllegalArgumentException("messageTriggerFactor must be greater than or equal to 1.0");
         }
         this.messageTriggerFactor = messageTriggerFactor;
+    }
+
+    /**
+     * 设置 Token 维度的压缩目标比例（(0, 1]，默认 0.7）。
+     * <p>非强制压缩时，压缩后（保留窗口 + 摘要）的目标为可用预算 × ratio，低于触发阈值，
+     * 为后续轮次留出增长空间，避免压缩后很快再次触发。设为 1.0 表示无滞后（等同旧行为）。
+     * 强制压缩（服务端报上下文超限）不受影响，按失败次数逐级收紧。
+     *
+     * @since 4.2.1
+     */
+    public void setTokenTargetRatio(double tokenTargetRatio) {
+        if (Double.isNaN(tokenTargetRatio) || Double.isInfinite(tokenTargetRatio)
+                || tokenTargetRatio <= 0D || tokenTargetRatio > 1D) {
+            throw new IllegalArgumentException("tokenTargetRatio must be greater than 0 and less than or equal to 1");
+        }
+        this.tokenTargetRatio = tokenTargetRatio;
     }
 
     /** 设置上下文窗口使用比例（(0, 1]）。 */
@@ -226,6 +251,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         tmp.perMessageCap = this.perMessageCap;
         tmp.defaultContextLength = this.defaultContextLength;
         tmp.messageTriggerFactor = this.messageTriggerFactor;
+        tmp.tokenTargetRatio = this.tokenTargetRatio;
 
         return tmp;
     }
@@ -374,11 +400,19 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         long messageTriggerThreshold = (long) Math.ceil(maxMessages * messageTriggerFactor);
 
         // 消息数量与 Token 任一维度超过阈值即触发；强制模式不受本地阈值限制
-        if (!force && messageSize <= messageTriggerThreshold && currentTokens <= compressionTokenThreshold) {
+        boolean messageExceeded = messageSize > messageTriggerThreshold;
+        boolean tokenExceeded = currentTokens > compressionTokenThreshold;
+        if (!force && !messageExceeded && !tokenExceeded) {
             pushContextChunk(trace, messages.size(), currentTokens, microCompacted,
-                    originalMessageCount, messages.size(), originalTokenCount, currentTokens);
+                    originalMessageCount, messages.size(), originalTokenCount, currentTokens,
+                    ContextSizeEvent.Trigger.NONE, null);
             return microCompacted;
         }
+        // 触发原因（压缩指标）
+        ContextSizeEvent.Trigger trigger = force ? ContextSizeEvent.Trigger.FORCE
+                : messageExceeded && tokenExceeded ? ContextSizeEvent.Trigger.MESSAGES_AND_TOKENS
+                : messageExceeded ? ContextSizeEvent.Trigger.MESSAGES
+                : ContextSizeEvent.Trigger.TOKENS;
 
         // 1. 提取固定前缀。META_FIRST 理论上连续出现在工作记忆开头；若出现非连续标记，
         // 将最后一个 META_FIRST 之前的所有消息一并视为固定前缀，保持原始顺序并避免中间历史无声丢失。
@@ -411,7 +445,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             }
             int afterTokens = estimateTokens(firstList, systemPrompt) + fixedRequestTokens;
             pushContextChunk(trace, firstList.size(), afterTokens, changed,
-                    originalMessageCount, firstList.size(), originalTokenCount, afterTokens);
+                    originalMessageCount, firstList.size(), originalTokenCount, afterTokens, trigger, null);
             return changed;
         }
 
@@ -436,23 +470,41 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
                 trace.getWorkingMemory().replaceMessages(new ArrayList<>(firstList));
                 int afterTokens = estimateTokens(firstList, systemPrompt) + fixedRequestTokens;
                 pushContextChunk(trace, firstList.size(), afterTokens, true,
-                        originalMessageCount, firstList.size(), originalTokenCount, afterTokens);
+                        originalMessageCount, firstList.size(), originalTokenCount, afterTokens, trigger, null);
                 return true;
             }
             log.warn("ReActAgent [{}] fixed context ({} tokens) exceeds compression budget ({}), " +
                             "cannot recover context-length error", trace.getAgentName(), fixedTokens, compressionBudget);
             pushContextChunk(trace, messages.size(), currentTokens, microCompacted,
-                    originalMessageCount, messages.size(), originalTokenCount, currentTokens);
+                    originalMessageCount, messages.size(), originalTokenCount, currentTokens, trigger, null);
             return microCompacted;
         }
-        int summaryReserve = Math.min(availableTokens,
-                Math.max(200, (int) (availableTokens * 0.1)));
-        int windowBudget = Math.max(0, availableTokens - summaryReserve);
+        // 压缩后可变部分（摘要 + 保留窗口）的目标。
+        // 非强制压缩参照 opencode（压缩后保持在预算约 2/3 以下，给后续轮次留空间）：
+        // 按含固定开销的总量计算 compressionBudget × tokenTargetRatio。只按可变部分打折时，固定开销大（系统提示与工具定义
+        // 占阈值三四成）的小窗口压完只空出一两步的空间（gitee IKZUUD 实测）。固定开销超过预算 (1-ratio) 时，
+        // 可变部分至少留可用预算的一半。强制模式已按失败次数收紧，不再叠加。收敛阶段仍用 compressionBudget 兜底。
+        int variableTarget = availableTokens;
+        if (!force) {
+            int totalTarget = (int) (compressionBudget * tokenTargetRatio);
+            variableTarget = Math.min(availableTokens, Math.max(totalTarget - fixedTokens, availableTokens / 2));
+        }
+        // 摘要预留：至少 MIN_SUMMARY_RESERVE（交接记录通常 1000~1500 Token，只给可用预算的 10% 时
+        // 32k 窗口有近半数摘要被截断），但不超过可变目标的一半，给近期原文留位。
+        // 没有压缩策略时不会生成新摘要，沿用原预留（只为可能保留的旧摘要留位）。
+        int summaryReserve = Math.min(availableTokens, Math.max(200, (int) (availableTokens * 0.1)));
+        if (compressionStrategy != null) {
+            summaryReserve = Math.min(variableTarget / 2, Math.max(MIN_SUMMARY_RESERVE, summaryReserve));
+        }
+        int windowBudget = Math.max(0, variableTarget - summaryReserve);
 
         // 4. 双维度确定截断点
         //    - targetByCount ：按消息数量维度的截断位置
         //    - targetByTokens：按 Token 预算维度的截断位置（从尾向前累加）
         //    - minReservedIdx：保留窗口的绝对下限，防止 Token 维度过度截断
+        //    - summarySlots  ：压缩结果（摘要）本身也占一个消息名额，按条数切分时须先为它留位；
+        //      否则收敛阶段会删掉从未交给策略的消息（既没进摘要也没保留，见 gitee IKZUUD）
+        int summarySlots = compressionStrategy != null ? 1 : 0;
         int targetByCount;
         int messageBudget;
         if (force) {
@@ -460,11 +512,11 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             int forceMessageBudget = Math.max(1,
                     (int) Math.ceil(variableSize * forceRatio));
             messageBudget = forceMessageBudget;
-            targetByCount = Math.max(firstList.size(), messages.size() - forceMessageBudget);
         } else {
             messageBudget = maxMessages;
-            targetByCount = Math.max(firstList.size(), messages.size() - maxMessages);
         }
+        targetByCount = Math.max(firstList.size(),
+                messages.size() - Math.max(0, messageBudget - summarySlots));
 
         int targetByTokens = firstList.size();
         int runningTokens = 0;
@@ -510,13 +562,17 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         //    使 LLM 获得完整的推理上下文（排除空壳消息：既无 content 也无 tool_calls 的不应纳入）
         //    强制 PTL 收敛时不额外扩张窗口，避免语义补齐抵消按失败级别计算出的缩减比例。
         ChatMessage semanticAnchor = null;
-        if (!force && targetIdx > firstList.size()) {
+        int semanticAnchorIdx = -1;
+        // 补齐后窗口（含摘要名额）仍须不超过消息预算，否则收敛阶段会“留旧删新”，在保留区中间造成断档
+        if (!force && targetIdx > firstList.size()
+                && (messages.size() - targetIdx + 1) + summarySlots <= messageBudget) {
             ChatMessage prev = messages.get(targetIdx - 1);
             if (prev instanceof AssistantMessage
                     && Assert.isEmpty(((AssistantMessage) prev).getToolCalls())
                     && Assert.isNotEmpty(((AssistantMessage) prev).getText())) {
                 targetIdx--;
                 semanticAnchor = prev;
+                semanticAnchorIdx = targetIdx;
             }
         }
 
@@ -543,22 +599,39 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             }
         }
 
-        int summarySegmentsRemaining = 0;
-        if (compressionStrategy != null && targetIdx > firstList.size()) {
-            summarySegmentsRemaining++;
+        // 6.2 条数兜底：原子组对齐可能把起点前移，使保留窗口（含摘要名额）超出消息预算。
+        //     此时按原子组把起点向后推，让多出的消息进入过期区交给策略总结，而不是在收敛阶段被直接删除。
+        if (!protectedSummaryApplied) {
+            targetIdx = fitWindowToMessageBudget(messages, targetIdx, firstList.size(),
+                    messageBudget, summarySlots, nativeToolMode);
+            if (semanticAnchorIdx >= 0 && semanticAnchorIdx < targetIdx) {
+                semanticAnchor = null;
+            }
         }
-        if (compressionStrategy != null && protectedSummaryApplied
-                && rawTargetByTokens > targetIdx) {
-            summarySegmentsRemaining++;
-        }
-        int summaryBudgetRemaining = summaryReserve;
+
+        boolean anySummaryAdded = false;
+        // 本次新生成的摘要（压缩指标用）
+        List<ChatMessage> newSummaries = new ArrayList<>();
 
         // 7. 重构 WorkingMemory
+        //    过期区与保护段（minReserved 保护起效且超预算时的 [targetIdx..rawTargetByTokens)）合并为一次摘要调用：
+        //    只产生一份摘要、独占摘要预算。原来两段各调一次模型、各分一半预算，摘要容易被截断
+        //    （参照 opencode：保留尾部之前的历史一次总结）。
+        int summarizeEnd = protectedSummaryApplied ? rawTargetByTokens : targetIdx;
+
+        // 7.0 最新一组（最后一条消息所在的原子组）始终原样保留，不交给策略：模型刚执行的动作及其结果是继续执行最需要的上下文。
+        //     它单独就超过窗口预算时（如一轮并行读多个大文件），由收敛阶段截短其中的工具结果（参照 opencode：最新一轮只缩短不省略）。
+        //     条数预算放不下这一组时不做保护，仍按条数切分。
+        int newestGroupStart = alignStartToToolCallGroup(messages, messages.size() - 1, firstList.size(), nativeToolMode);
+        if (newestGroupStart > firstList.size() && summarizeEnd > newestGroupStart
+                && (messages.size() - newestGroupStart) + summarySlots <= messageBudget) {
+            summarizeEnd = newestGroupStart;
+        }
         List<ChatMessage> compressed = new ArrayList<>();
         compressed.addAll(firstList);
 
-        if (targetIdx > firstList.size() && targetIdx <= messages.size()) {
-            List<ChatMessage> expired = new ArrayList<>(messages.subList(firstList.size(), targetIdx));
+        if (summarizeEnd > firstList.size() && summarizeEnd <= messages.size()) {
+            List<ChatMessage> expired = new ArrayList<>(messages.subList(firstList.size(), summarizeEnd));
             // 旧摘要不能无声丢失：与新增过期历史一起交给策略，形成滚动摘要。
             // 策略可以据此合并上一代摘要和本轮新增内容，避免摘要链被截断。
             List<ChatMessage> historyToCompress = new ArrayList<>(expired);
@@ -569,15 +642,15 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             if (!historyToCompress.isEmpty()) {
                 boolean summaryAdded = false;
                 if (compressionStrategy != null) {
-                    int segmentBudget = summarySegmentsRemaining > 0
-                            ? summaryBudgetRemaining / summarySegmentsRemaining : 0;
-                    summarySegmentsRemaining = Math.max(0, summarySegmentsRemaining - 1);
-                    ChatMessage summaryMsg = safeCompress(chatModel, trace, historyToCompress, segmentBudget);
+                    CompressionContext compressionContext = new CompressionContext(systemPrompt, messages,
+                            currentTokens, finalContextLength(chatModel), force);
+                    ChatMessage summaryMsg = safeCompress(chatModel, trace, historyToCompress, summaryReserve,
+                            compressionContext);
                     if (summaryMsg != null) {
                         compressed.add(summaryMsg);
-                        summaryBudgetRemaining = Math.max(0,
-                                summaryBudgetRemaining - estimateMessageTokens(summaryMsg));
+                        newSummaries.add(summaryMsg);
                         summaryAdded = true;
+                        anySummaryAdded = true;
                     }
                 }
                 if (!summaryAdded) {
@@ -602,6 +675,13 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
                     // 甚至多轮交错调用如 [Assistant(tc=A), Tool(A1), Assistant(tc=B), Tool(B)]。
                     // 需要保留从最后一个源头 Assistant(with tc) 到末尾的全部消息。
                     int captureStart = findFallbackStart(pureHistory, nativeToolMode);
+                    if (protectedSummaryApplied && targetIdx < summarizeEnd) {
+                        // 保护段本应由 minReserved 保留，只是为了省 Token 才交给策略；没有摘要时整段保留，交由收敛阶段处理预算
+                        int protectedStart = indexOfIdentity(pureHistory, messages.get(targetIdx));
+                        if (protectedStart >= 0) {
+                            captureStart = Math.min(captureStart, protectedStart);
+                        }
+                    }
                     for (int i = captureStart; i < pureHistory.size(); i++) {
                         compressed.add(pureHistory.get(i));
                     }
@@ -610,60 +690,26 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             }
         }
 
-        // 7.1 ⭐ 保护段摘要压缩（minReserved 保护起效且预算超限时触发）
-        //    当 minReserved 保护将本应被 Token 截断的消息保留下来，
-        //    但保留窗口实际 Token 超预算时，需要对保护段 [targetIdx..rawTargetByTokens)
-        //    做摘要压缩，而非简单丢弃。这样代码 Agent 之前读取的文件内容可以通过摘要保留关键信息。
-        if (protectedSummaryApplied) {
-            List<ChatMessage> protectedSegment = new ArrayList<>(messages.subList(targetIdx, rawTargetByTokens));
-            List<ChatMessage> protectedToCompress = new ArrayList<>(protectedSegment);
-            List<ChatMessage> pureProtected = protectedSegment.stream()
-                    .filter(m -> !m.hasMetadata(META_COMPRESSED))
-                    .collect(Collectors.toList());
-
-            if (!protectedToCompress.isEmpty()) {
-                boolean protectedSummaryAdded = false;
-                if (compressionStrategy != null) {
-                    int segmentBudget = summarySegmentsRemaining > 0
-                            ? summaryBudgetRemaining / summarySegmentsRemaining : 0;
-                    summarySegmentsRemaining = Math.max(0, summarySegmentsRemaining - 1);
-                    ChatMessage summaryMsg = safeCompress(chatModel, trace, protectedToCompress, segmentBudget);
-                    if (summaryMsg != null) {
-                        compressed.add(summaryMsg);
-                        summaryBudgetRemaining = Math.max(0,
-                                summaryBudgetRemaining - estimateMessageTokens(summaryMsg));
-                        protectedSummaryAdded = true;
-                    }
-                }
-                if (!protectedSummaryAdded) {
-                    // 策略失败时保留已有摘要，避免滚动压缩过程中丢失状态。
-                    for (ChatMessage oldSummary : protectedSegment) {
-                        if (oldSummary.hasMetadata(META_COMPRESSED)) {
-                            compressed.add(oldSummary);
-                        }
-                    }
-                    if (!pureProtected.isEmpty()) {
-                        // fallback：原子序列追溯（零成本裁剪路径，不调用 LLM）
-                        int captureStart = findFallbackStart(pureProtected, nativeToolMode);
-                        for (int i = captureStart; i < pureProtected.size(); i++) {
-                            compressed.add(pureProtected.get(i));
-                        }
-                    }
-                }
-            }
-
-            // 保留窗口尾部（rawTargetByTokens..end）
-            compressed.addAll(messages.subList(rawTargetByTokens, messages.size()));
-        } else {
-            compressed.addAll(messages.subList(targetIdx, messages.size()));
-        }
+        // 保留窗口尾部
+        compressed.addAll(messages.subList(summarizeEnd, messages.size()));
 
         // 8. 更新工作区
         int beforeSize = messages.size();
         compressed = removeDanglingToolOutputs(compressed, nativeToolMode);
+        int ordinaryBeforeConverge = countOrdinaryMessages(compressed, protectedMessages);
         compressed = convergeToBudget(compressed, systemPrompt,
                 fixedRequestTokens, compressionBudget,
-                messageBudget, nativeToolMode, protectedMessages, semanticAnchor);
+                messageBudget, nativeToolMode, protectedMessages, semanticAnchor,
+                CompressionUtil.localeOf(trace));
+        if (anySummaryAdded && log.isWarnEnabled()) {
+            // 摘要已成功生成，收敛阶段却仍删除了未交给策略的普通消息：这些内容既不在摘要里也不在上下文里
+            int dropped = ordinaryBeforeConverge - countOrdinaryMessages(compressed, protectedMessages);
+            if (dropped > 0) {
+                log.warn("ReActAgent [{}] {} unsummarized message(s) dropped while converging to budget " +
+                                "(tokens: {}, messages: {})",
+                        trace.getAgentName(), dropped, compressionBudget, messageBudget);
+            }
+        }
         int afterTokens = estimateTokens(compressed, systemPrompt) + fixedRequestTokens;
         boolean changed = microCompacted || !compressed.equals(messages);
         if (changed) {
@@ -688,11 +734,11 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
 
             pushContextChunk(trace, compressed.size(), afterTokens, true,
                             originalMessageCount, compressed.size(),
-                            originalTokenCount, afterTokens);
+                            originalTokenCount, afterTokens, trigger, retained(newSummaries, compressed));
         } else {
             // 压缩条件触发但实际未变更（兜底），仍推送当前状态（前后值一致，表示未发生改变）
             pushContextChunk(trace, messages.size(), currentTokens, false,
-                    originalMessageCount, messages.size(), originalTokenCount, currentTokens);
+                    originalMessageCount, messages.size(), originalTokenCount, currentTokens, trigger, null);
         }
         return changed;
     }
@@ -707,13 +753,34 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * Assistant(tool_calls) 与其连续工具结果始终整组删除，避免产生错位消息；
      * META_FIRST 属于固定上下文，不参与删除；若固定上下文本身超限则保留并告警。</p>
      */
+    /** 兼容内部测试及旧反射调用（无请求上下文） */
     private ChatMessage safeCompress(ChatModel chatModel, ReActTrace trace, List<ChatMessage> messages,
                                      int summaryTokenBudget) {
+        return safeCompress(chatModel, trace, messages, summaryTokenBudget, null);
+    }
+
+    private ChatMessage safeCompress(ChatModel chatModel, ReActTrace trace, List<ChatMessage> messages,
+                                     int summaryTokenBudget, CompressionContext compressionContext) {
         if (summaryTokenBudget < MIN_SUMMARY_TOKENS) {
             return null;
         }
         try {
-            ChatMessage strategyResult = compressionStrategy.compress(chatModel, Math.max(1, maxRetries), trace, messages);
+            // 把本段摘要预算告诉策略（不改接口：经 trace extras 传递，调用结束即清除），
+            // 策略可据此在自身限长时就收紧，避免存下的滚动摘要比上下文里的更长。
+            Map<String, Object> extras = trace.getExtras();
+            ChatMessage strategyResult;
+            if (extras != null) {
+                extras.put(CompressionUtil.SUMMARY_BUDGET_KEY, Math.max(1, Math.min(summaryTokenBudget,
+                        this.perMessageCap > 0 ? this.perMessageCap : summaryTokenBudget)));
+            }
+            try {
+                strategyResult = compressionStrategy.compress(chatModel, Math.max(1, maxRetries), trace,
+                        messages, compressionContext);
+            } finally {
+                if (extras != null) {
+                    extras.remove(CompressionUtil.SUMMARY_BUDGET_KEY);
+                }
+            }
             if (strategyResult == null) {
                 return null;
             }
@@ -755,6 +822,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
                 return null;
             }
             bounded.addMetadata(META_COMPRESSED, 1);
+            bounded.addMetadata(CompressionUtil.META_SUMMARY_TRUNCATED, 1);
             return bounded;
         } catch (Exception e) {
             log.warn("ReActAgent [{}] compression strategy failed, fallback to safe trimming",
@@ -856,9 +924,11 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     private List<ChatMessage> convergeToBudget(List<ChatMessage> messages, String systemPrompt,
                                                int toolsTokens, int budget, int messageBudget,
                                                boolean nativeToolMode, Set<ChatMessage> protectedMessages,
-                                               ChatMessage semanticAnchor) {
+                                               ChatMessage semanticAnchor, Locale locale) {
         List<ChatMessage> result = new ArrayList<>(messages);
-        while (estimateTokens(result, systemPrompt) + toolsTokens > budget
+        boolean newestShrunk = false;
+        int tokens;
+        while ((tokens = estimateTokens(result, systemPrompt) + toolsTokens) > budget
                 || countVariableMessages(result, protectedMessages) > messageBudget) {
             int latestSummaryIdx = -1;
             for (int i = result.size() - 1; i >= 0; i--) {
@@ -901,6 +971,22 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             }
 
             int[] removeRange = findAtomicRemovalRange(result, removableIdx, nativeToolMode, protectedMessages);
+
+            // 最新一轮只缩短、不省略（参照 opencode：最新一轮是继续执行最需要的上下文）：
+            // 要删的是最后一组普通消息、且超的只是 Token 时，先按比例截短其中的工具结果，仍超才删除。
+            // 否则模型一轮并行读多个大文件时，整组结果会被删掉（既没进摘要也没留下），只能重读（gitee IKZUUD 实测）。
+            if (!newestShrunk && tokens > budget
+                    && countVariableMessages(result, protectedMessages) <= messageBudget
+                    && isNewestOrdinaryGroup(result, removeRange[1], protectedMessages)) {
+                newestShrunk = true;
+                List<ChatMessage> shrunk = shrinkToolOutputs(result, removeRange[0], removeRange[1],
+                        tokens - budget, nativeToolMode, locale);
+                if (shrunk != null) {
+                    result = shrunk;
+                    continue;
+                }
+            }
+
             result.subList(removeRange[0], removeRange[1]).clear();
             result = removeDanglingToolOutputs(result, nativeToolMode);
         }
@@ -911,7 +997,106 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     private List<ChatMessage> convergeToBudget(List<ChatMessage> messages, String systemPrompt,
                                                int toolsTokens, int budget) {
         return convergeToBudget(messages, systemPrompt, toolsTokens, budget,
-                Integer.MAX_VALUE, false, Collections.emptySet(), null);
+                Integer.MAX_VALUE, false, Collections.emptySet(), null, null);
+    }
+
+    private static int indexOfIdentity(List<ChatMessage> list, ChatMessage target) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** [end, size) 之后再没有普通消息（受保护消息与压缩产物除外），即 [.., end) 是最新的一组普通消息 */
+    private boolean isNewestOrdinaryGroup(List<ChatMessage> messages, int end, Set<ChatMessage> protectedMessages) {
+        for (int i = end; i < messages.size(); i++) {
+            ChatMessage m = messages.get(i);
+            if (!isProtectedMessage(m, protectedMessages) && !m.hasMetadata(META_COMPRESSED)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 按比例截短 [start, end) 中的工具结果，使总量约减少 overTokens；每条至少保留 {@value #MIN_SHRINK_TOKENS} Token。
+     * 只处理纯文本结果（多模态等无法安全重建的保持原样）。
+     *
+     * @return 截短后的新列表；没有可截短的结果时返回 null
+     */
+    private List<ChatMessage> shrinkToolOutputs(List<ChatMessage> messages, int start, int end, int overTokens,
+                                                boolean nativeToolMode, Locale locale) {
+        List<Integer> idx = new ArrayList<>();
+        long total = 0;
+        for (int i = start; i < end; i++) {
+            ChatMessage m = messages.get(i);
+            if (isToolOutputForMode(m, nativeToolMode)) {
+                int t = estimateMessageTokens(m);
+                if (t > MIN_SHRINK_TOKENS) {
+                    idx.add(i);
+                    total += t;
+                }
+            }
+        }
+        if (idx.isEmpty()) {
+            return null;
+        }
+        // 截断标记与估算误差留些余量
+        long allowed = Math.max((long) MIN_SHRINK_TOKENS * idx.size(), total - overTokens - 32L * idx.size());
+        List<ChatMessage> result = new ArrayList<>(messages);
+        boolean changed = false;
+        for (int i : idx) {
+            ChatMessage m = messages.get(i);
+            int t = estimateMessageTokens(m);
+            int cap = (int) Math.max(MIN_SHRINK_TOKENS, t * allowed / total);
+            if (cap >= t || m.getContent() == null) {
+                continue;
+            }
+            ChatMessage rebuilt = rebuildWithContent(m, truncateTextToTokens(m.getContent(), cap, locale));
+            if (rebuilt != null) {
+                result.set(i, rebuilt);
+                changed = true;
+            }
+        }
+        if (changed && log.isDebugEnabled()) {
+            log.debug("Newest tool results shrunk to fit compression budget: {} message(s), {} -> ~{} tokens",
+                    idx.size(), total, allowed);
+        }
+        return changed ? result : null;
+    }
+
+    /** 统计普通历史消息数（排除受保护消息与压缩产物）。 */
+    private int countOrdinaryMessages(List<ChatMessage> messages, Set<ChatMessage> protectedMessages) {
+        int count = 0;
+        for (ChatMessage message : messages) {
+            if (!isProtectedMessage(message, protectedMessages) && !message.hasMetadata(META_COMPRESSED)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 按原子组向后推进保留窗口起点，直到“窗口条数 + 摘要名额”不超过消息预算。
+     * 起点之前的消息进入过期区交给策略总结；只向后推，不拆开 Action 与其连续结果。
+     */
+    private int fitWindowToMessageBudget(List<ChatMessage> messages, int startIdx, int firstSize,
+                                         int messageBudget, int summarySlots, boolean nativeToolMode) {
+        int idx = startIdx;
+        while (idx < messages.size()) {
+            int slots = idx > firstSize ? summarySlots : 0;
+            if ((messages.size() - idx) + slots <= messageBudget) {
+                break;
+            }
+            int next = idx + 1;
+            while (next < messages.size() && isToolOutputForMode(messages.get(next), nativeToolMode)) {
+                next++;
+            }
+            idx = next;
+        }
+        return idx;
     }
 
     /** 统计可变消息数（排除受保护消息）。 */
@@ -1381,52 +1566,8 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 以字符切分逼近，再用编码器精确收敛，确保结果不超过 tokenThreshold。
      */
     private String truncateTextToTokens(String text, int tokenThreshold, Locale locale) {
-        if (text == null || ENCODING_FOR_MODEL.countTokens(text) <= tokenThreshold) {
-            return text;
-        }
-
-        String marker = "\n" + AgentI18n.get(locale, AgentI18nKeys.COMPRESS_INTERCEPTOR_TRUNCATED) + "\n";
-        int markerTokens = ENCODING_FOR_MODEL.countTokens(marker);
-        if (markerTokens > tokenThreshold) {
-            String shortMarker = AgentI18n.get(locale, AgentI18nKeys.COMPRESS_INTERCEPTOR_TRUNCATED_SHORT);
-            while (!shortMarker.isEmpty() && ENCODING_FOR_MODEL.countTokens(shortMarker) > tokenThreshold) {
-                shortMarker = shortMarker.substring(0, shortMarker.length() - 1);
-            }
-            return shortMarker;
-        }
-        int budget = tokenThreshold - markerTokens;
-        int headTokens = budget / 2;
-        int tailTokens = budget - headTokens;
-
-        // 字符与 Token 的经验比例因语言而异（英文约 4、CJK 接近 1~2），
-        // 故初始字符上界取较宽的 4 倍估算作为起点，再由编码器精确收敛。
-        // head 与 tail 采用完全对称的“保留0%”节奏逐步逐近，避免首尾保留量因语言失衡。
-        int headChars = Math.min(text.length(), headTokens * 4);
-        int tailChars = Math.min(text.length() - headChars, tailTokens * 4);
-
-        String head = shrinkToTokenBudget(text.substring(0, headChars), headTokens, true);
-        String tail = shrinkToTokenBudget(text.substring(text.length() - tailChars), tailTokens, false);
-
-        return head + marker + tail;
-    }
-
-    /**
-     * 将文本按“每次保留 90%”的对称节奏逐步收敛至不超过 tokenBudget。
-     *
-     * @param text       待收敛文本
-     * @param tokenBudget 目标 Token 上限
-     * @param keepHead   true 保留头部（从尾部裁剪），false 保留尾部（从头部裁剪）
-     * @return 收敛后的文本
-     */
-    private String shrinkToTokenBudget(String text, int tokenBudget, boolean keepHead) {
-        while (text.length() > 0 && ENCODING_FOR_MODEL.countTokens(text) > tokenBudget) {
-            // 对称节奏：每次保留 90%（至少裁剪 1 字符），防止陆陆无法前进。
-            int newLen = Math.min(text.length() - 1, text.length() * 9 / 10);
-            newLen = Math.max(0, newLen);
-            text = keepHead ? text.substring(0, newLen)
-                    : text.substring(text.length() - newLen);
-        }
-        return text;
+        // 与压缩策略共用同一实现；保留本方法签名供内部及测试反射调用
+        return CompressionUtil.truncateHeadTail(text, tokenThreshold, locale);
     }
 
     /** 估算消息列表（含 systemPrompt）的总 Token 数。 */
@@ -1657,18 +1798,59 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         }
     }
 
+    /** 新摘要中经收敛后仍留在上下文里的（按引用判断） */
+    private static List<ChatMessage> retained(List<ChatMessage> newSummaries, List<ChatMessage> compressed) {
+        if (newSummaries.isEmpty()) {
+            return newSummaries;
+        }
+        List<ChatMessage> kept = new ArrayList<>(newSummaries.size());
+        for (ChatMessage summary : newSummaries) {
+            for (ChatMessage m : compressed) {
+                if (m == summary) {
+                    kept.add(summary);
+                    break;
+                }
+            }
+        }
+        return kept;
+    }
+
     /**
      * 记录压缩次数，并推送上下文大小事件到流式接收端。
      *
      * <p>{@link #compressContext} 的每个出口都经过这里且只经过一次，故在此统一计数；
-     * 计数早于事件构造，使事件快照到的次数已包含本次；没有流式接收端时也计数。</p>
+     * 计数早于事件构造，使事件快照到的次数已包含本次；没有流式接收端时也计数。
+     * 触发压缩时另带压缩指标（触发原因、新摘要 Token、是否截断、是否缺必写节），并输出一行 debug 日志，
+     * 用于按真实会话评估各项阈值（gitee IKZUUD）。</p>
+     *
+     * @param newSummaries 本次新生成且仍在上下文中的摘要（无则为 null）
      */
     private void pushContextChunk(ReActTrace trace, int msgCount, int tokenCount,
                                   boolean compressed,
                                   int beforeMessageCount, int afterMessageCount,
-                                  int beforeTokenCount, int afterTokenCount) {
+                                  int beforeTokenCount, int afterTokenCount,
+                                  ContextSizeEvent.Trigger trigger, List<ChatMessage> newSummaries) {
         if (compressed) {
             trace.incrementCompressionCount();
+        }
+
+        int summaryTokens = 0;
+        boolean summaryTruncated = false;
+        boolean summaryIncomplete = false;
+        if (newSummaries != null) {
+            for (ChatMessage summary : newSummaries) {
+                summaryTokens += estimateMessageTokens(summary);
+                summaryTruncated |= summary.hasMetadata(CompressionUtil.META_SUMMARY_TRUNCATED);
+                summaryIncomplete |= summary.hasMetadata(CompressionUtil.META_SUMMARY_INCOMPLETE);
+            }
+        }
+
+        if (trigger != ContextSizeEvent.Trigger.NONE && log.isDebugEnabled()) {
+            log.debug("ReActAgent [{}] compression stats: trigger={}, compressed={}, messages={}->{}, tokens={}->{}, " +
+                            "summaryTokens={}, summaryTruncated={}, summaryIncomplete={}, count={}",
+                    trace.getAgentName(), trigger, compressed, beforeMessageCount, afterMessageCount,
+                    beforeTokenCount, afterTokenCount, summaryTokens, summaryTruncated, summaryIncomplete,
+                    trace.getCompressionCount());
         }
 
         if (trace.hasStreamSink()) {
@@ -1677,7 +1859,8 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
 
             trace.pushAgentEvent(new ContextSizeEvent(trace, contextLength, msgCount, tokenCount, compressed,
                     beforeMessageCount, afterMessageCount,
-                    beforeTokenCount, afterTokenCount));
+                    beforeTokenCount, afterTokenCount,
+                    trigger, summaryTokens, summaryTruncated, summaryIncomplete));
         }
     }
 }

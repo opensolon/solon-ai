@@ -1,6 +1,17 @@
 package features.ai.i18n;
 
 import org.junit.jupiter.api.Assertions;
+import org.noear.solon.ai.agent.AgentTrace;
+import org.noear.solon.ai.agent.react.ReActOptions;
+import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
+import org.noear.solon.ai.chat.ChatModel;
+import org.noear.solon.ai.chat.ChatRequestDesc;
+import org.noear.solon.ai.chat.ChatResponse;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil;
@@ -33,42 +44,59 @@ import java.util.regex.Pattern;
 public class CompressionI18nTest {
     private static final Pattern CHINESE = Pattern.compile("[\\u4e00-\\u9fa5]");
 
-    // ---- 迁移前的原始中文文案（逐字） ----
+    // ---- 中文文案（逐字；系统指令自 4.2.1 起改为交接写法，见 gitee IKZUUD） ----
     private static final String ZH_LLM_SYSTEM = "## 角色定义\n" +
-            "你是一个高效的任务进度分析员。请简要总结 AI Agent 的执行历史片段。\n\n" +
+            "你是一个高效的任务进度分析员。请为 AI Agent 的一段执行历史写简要的交接总结，让 Agent 压缩后能接着做下去。\n" +
+            "\n" +
             "## 总结要点\n" +
-            "1. **操作回顾**：已尝试的主要操作（工具调用及其关键参数）。\n" +
+            "1. **当前进度**：做到哪一步、还剩什么未完成，下一步要做什么。\n" +
             "2. **关键发现**：获取到的核心信息或结论。\n" +
-            "3. **当前进度**：目前处于任务的哪个阶段，还剩什么未完成。\n" +
-            "4. **信息保留**：必须保留所有文件路径、函数名和技术细节，这些是后续执行的关键上下文。\n\n" +
+            "3. **操作回顾**：已尝试的主要操作（工具调用及其关键参数）；已验证可用的命令原样保留，失败的尝试写明原因。\n" +
+            "4. **信息保留**：与任务相关的文件路径、函数名和技术细节要精确保留；不要照抄工具输出、文档内容或目录清单。\n" +
+            "\n" +
             "## 输出规范\n" +
             "- 要求：精炼、准确，不超过 300 字。\n" +
-            "- 严禁包含：无关的客套话或自我介绍。\n" +
+            "- 严禁包含：无关的客套话或自我介绍，以及输入中没有的事实。\n" +
             "- 若无可总结内容，请回复：(无显著进度)";
 
     private static final String ZH_KEYINFO_SYSTEM = "## 角色定义\n" +
-            "你是一个精密的信息审计专家。你的任务是从杂乱的对话历史中\"脱水\"，仅保留高价值的结构化信息。\n\n" +
+            "你是一个精密的信息审计专家。你的任务是从杂乱的对话历史中\"脱水\"，仅保留继续执行当前任务所需的高价值结构化信息。\n" +
+            "\n" +
             "## 提取维度\n" +
             "1. **业务参数**：用户提及的特定 ID、数值、时间、偏好或硬性约束。\n" +
             "2. **确定性事实**：通过工具调用已证实的真实状态或返回的关键结果。\n" +
-            "3. **负面路径**：已验证为无效的尝试（防止 Agent 重复错误）。\n" +
-            "4. **技术细节**：必须保留所有文件路径、函数名和技术标识，不可省略。\n\n" +
+            "3. **负面路径**：已验证为无效的尝试及原因（防止 Agent 重复错误）。\n" +
+            "4. **技术细节**：与任务相关的文件路径、函数名、技术标识和已验证可用的命令，原样保留。\n" +
+            "\n" +
             "## 输出规范\n" +
             "- 必须以简洁的 **Markdown 列表** 形式输出。\n" +
+            "- 不要照抄工具输出、文档内容或目录清单（如 ls 结果），只记录与任务相关的条目。\n" +
             "- 严禁包含任何推测、解释或修饰性语句。\n" +
             "- 如果没有发现关键信息，请直接回复：(无关键增量)。";
 
     private static final String ZH_HIERARCHICAL_SYSTEM = "## 角色定义\n" +
-            "你是一个专业的记忆管理专家，负责对 Agent 的执行历史进行层级化压缩。\n\n" +
+            "你在为一个正在执行任务的 AI Agent 写交接记录。压缩后 Agent 只能看到：任务原文、这份记录、最近若干条消息，过期历史的细节只靠这份记录保留。另一个 Agent 仅凭这份记录也应能接着做下去。\n" +
+            "\n" +
             "## 处理逻辑\n" +
-            "请将『旧的压缩内容』与『新增的过期历史记录』合并，生成精炼的『当前进度摘要』。\n\n" +
-            "## 核心要求\n" +
-            "1. **信息提取**：重点保留已确认的关键数据、当前的逻辑位置、以及已达成的阶段性结论。\n" +
-            "2. **去重降噪**：移除重复的思考过程、已失效的尝试方案、以及无意义的中间状态。\n" +
-            "3. **长度约束**：严格控制摘要长度，使用简洁的陈述句。\n" +
-            "4. **路径保留**：必须保留所有文件路径、函数名和技术细节，这些是 Agent 后续执行的关键导航信息。\n\n" +
+            "请将『旧的压缩内容』与『新增的过期历史记录』合并，生成更新后的交接记录。两者冲突时以新历史为准；已完成的事项不要再写成待办。\n" +
+            "\n" +
+            "## 输出结构（Markdown，按以下顺序；某节无内容写\"无\"）\n" +
+            "1. **已确认的事实与决策**：附证据位置（如 文件路径:行号）。\n" +
+            "2. **可复用的命令与环境**：已验证可用的命令原样保留。\n" +
+            "3. **已完成的工作**：只写结论和产出（改过的文件、生成的产物），不写过程。\n" +
+            "4. **已放弃或失败的路径**：写明原因，防止重复尝试。\n" +
+            "5. **当前断点**：正在做什么、做到哪一步。\n" +
+            "6. **下一步**：1~3 个具体可执行的动作。\n" +
+            "最后两节必须写，且放在最后。\n" +
+            "\n" +
+            "## 保留与舍弃\n" +
+            "- 只保留继续执行本任务所需的信息；与任务相关的文件路径、函数名、命令、ID 和错误信息要原样精确保留，无关的不要罗列。\n" +
+            "- 不要照抄工具输出、文档段落、参考资料或目录清单（如 ls 结果）；用一句话写\"读了什么、得出什么\"，需要时 Agent 可以重新读取。\n" +
+            "- 每节用简短的单行要点；能从文件或代码里重新读到的细节（常量值、方法清单、代码片段）写出处即可，不要复述。\n" +
+            "- 去掉思考过程和已放弃的推演，只留结论；不要编造输入中没有的事实。\n" +
+            "\n" +
             "## 注意事项\n" +
-            "直接输出摘要正文，不要包含\"好的\"、\"明白\"或\"根据您的要求\"等废话。";
+            "整份记录控制在 1500 字以内，用简洁的陈述句。只输出文本，不要调用工具；直接输出摘要正文，不要包含\"好的\"、\"明白\"或\"根据您的要求\"等废话。";
 
     private static final String ZH_VECTOR_INSTRUCTION =
             "- 当你看到内容包含 '--- [历史细节已归档] ---' 标记时，说明部分执行细节已转入冷记忆。\n" +
@@ -115,6 +143,62 @@ public class CompressionI18nTest {
         VectorStoreCompressionStrategy vs = new VectorStoreCompressionStrategy(null);
         Assertions.assertEquals(ZH_VECTOR_INSTRUCTION, vs.getInstruction(Prompt.of("x")));
         Assertions.assertEquals("历史记忆回溯", vs.description(null));
+    }
+
+    /**
+     * 任务锚点、之前的请求、之前的摘要（gitee IKZUUD）：中英文案逐字
+     */
+    @Test
+    public void testTaskAnchorAndPreviousSummary() throws Exception {
+        String[][] cases = {
+                {"zh",
+                        "### Agent 当前任务（只读参考）\n"
+                                + "以下是 Agent 正在执行的任务，用于判断哪些信息与任务相关。Agent 仍持有任务原文，摘要中不必复述。\n"
+                                + "（之前的请求）PREV\ngo",
+                        "### 之前的摘要（与下方新历史合并参考，不要重复其中已有的信息）\nOLD"},
+                {"en",
+                        "### Agent's Current Task (read-only reference)\n"
+                                + "Below is the task the Agent is working on; use it to judge which information is relevant. "
+                                + "The Agent still has the original text, so do not restate it in the summary.\n"
+                                + "(Earlier request) PREV\ngo",
+                        "### Previous Summary (merge with the new history below; do not repeat what it already says)\nOLD"}};
+
+        for (String[] c : cases) {
+            Locale locale = Locale.forLanguageTag(c[0]);
+            ReActTrace trace = mock(ReActTrace.class);
+            ReActOptions options = mock(ReActOptions.class);
+            when(options.getLocale()).thenReturn(locale);
+            when(trace.getOptions()).thenReturn(options);
+            Prompt memory = Prompt.of();
+            memory.addMessage(ChatMessage.ofUser("PREV").addMetadata(AgentTrace.META_FIRST, 1));
+            ChatMessage current = ChatMessage.ofUser("go").addMetadata(AgentTrace.META_FIRST, 1);
+            memory.addMessage(current);
+            when(trace.getWorkingMemory()).thenReturn(memory);
+            when(trace.getOriginalPrompt()).thenReturn(Prompt.of(current));
+
+            String anchor = CompressionUtil.taskAnchor(trace, 1000);
+            Assertions.assertEquals(c[1], anchor);
+
+            List<String> prompts = new ArrayList<>();
+            ChatModel model = mock(ChatModel.class);
+            ChatRequestDesc request = mock(ChatRequestDesc.class);
+            ChatResponse response = mock(ChatResponse.class);
+            when(response.hasContent()).thenReturn(true);
+            when(response.getContent()).thenReturn("K");
+            when(request.options(any(Consumer.class))).thenReturn(request);
+            when(request.call()).thenReturn(response);
+            when(model.prompt(anyString())).thenAnswer(inv -> {
+                prompts.add(inv.getArgument(0));
+                return request;
+            });
+            new KeyInfoExtractionStrategy().compress(model, 1, trace, Arrays.asList(
+                    ChatMessage.ofUser("OLD").addMetadata(ContextCompressionInterceptor.META_COMPRESSED, 1),
+                    ChatMessage.ofAssistant("H")), null);
+            Assertions.assertEquals(1, prompts.size());
+            Assertions.assertEquals(c[1] + "\n\n" + c[2] + "\n\n"
+                    + AgentI18n.get(locale, "compress.keyinfo.user_prefix") + "\n[Text]: H\n\n"
+                    + AgentI18n.get(locale, "compress.keyinfo.user_suffix"), prompts.get(0));
+        }
     }
 
     @Test

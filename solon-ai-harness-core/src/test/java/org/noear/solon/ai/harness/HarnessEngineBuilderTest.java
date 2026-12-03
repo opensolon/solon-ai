@@ -7,6 +7,7 @@ import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.intercept.HITLInterceptor;
 import org.noear.solon.ai.agent.react.intercept.StopLoopInterceptor;
+import org.noear.solon.ai.agent.react.intercept.compress.HierarchicalCompressionStrategy;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatConfig;
@@ -21,6 +22,7 @@ import org.noear.solon.ai.mount.source.FileMountSource;
 import org.noear.solon.ai.mount.Mount;
 import org.noear.solon.ai.mount.MountType;
 
+import java.lang.reflect.Field;
 import java.net.Proxy;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -117,6 +119,40 @@ class HarnessEngineBuilderTest {
         assertEquals(4, e.getTaskTalent().getDefaultConcurrency());
         assertEquals("::", e.getCommandPrefix());
         assertEquals("#", e.getAgentPrefix());
+    }
+
+    @Test
+    void defaultCompressionUsesSingleHierarchicalStrategyWithHysteresis() {
+        // gitee IKZUUD：默认只用层级滚动摘要（每次压缩一次模型调用），并带消息数滞后，避免到上限后每轮都压缩
+        HarnessEngine e = builder().build();
+        ContextCompressionInterceptor interceptor = e.getCompressionInterceptor();
+        assertNotNull(interceptor);
+        // 拦截器不为此公开 getter，按字段核对默认装配
+        assertTrue(fieldOf(interceptor, "compressionStrategy") instanceof HierarchicalCompressionStrategy);
+        assertEquals(HarnessEngine.DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR,
+                (Double) fieldOf(interceptor, "messageTriggerFactor"), 1e-9);
+        // copyWith（子代理按自身限制复制）保留滞后系数
+        assertEquals(HarnessEngine.DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR,
+                (Double) fieldOf(interceptor.copyWith(30), "messageTriggerFactor"), 1e-9);
+    }
+
+    @Test
+    void compressionDefaultContextLengthReachesDefaultInterceptor() {
+        // 模型未配置 contextLength 时按该值计算 Token 阈值；构建时未下发会退回拦截器自身的 128k
+        HarnessEngine e = builder().compressionDefaultContextLength(1_000_000L).build();
+        assertEquals(1_000_000L, (Long) fieldOf(e.getCompressionInterceptor(), "defaultContextLength"));
+        // 未设置时保持原默认值
+        assertEquals(128_000L, (Long) fieldOf(builder().build().getCompressionInterceptor(), "defaultContextLength"));
+    }
+
+    private static Object fieldOf(Object target, String name) {
+        try {
+            Field f = target.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(target);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test

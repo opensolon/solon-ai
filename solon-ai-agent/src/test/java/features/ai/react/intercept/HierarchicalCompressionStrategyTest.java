@@ -32,7 +32,7 @@ public class HierarchicalCompressionStrategyTest {
 
         ChatModel model = mockModel(response("S1"));
         ChatMessage result = new HierarchicalCompressionStrategy().compress(
-                model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("A")));
+                model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("A")), null);
 
         assertNotNull(result);
         assertTrue(result.getContent().contains("S1"));
@@ -55,7 +55,7 @@ public class HierarchicalCompressionStrategyTest {
         when(model.prompt(anyString())).thenReturn(request);
 
         ChatMessage result = new HierarchicalCompressionStrategy().compress(model, 3, trace,
-                Arrays.asList(ChatMessage.ofAssistant("oldest-A"), ChatMessage.ofAssistant("newest-B")));
+                Arrays.asList(ChatMessage.ofAssistant("oldest-A"), ChatMessage.ofAssistant("newest-B")), null);
 
         assertNotNull(result);
         assertTrue(result.getContent().contains("S2"));
@@ -85,7 +85,7 @@ public class HierarchicalCompressionStrategyTest {
         when(model.prompt(anyString())).thenReturn(request);
 
         ChatMessage result = new HierarchicalCompressionStrategy().compress(model, 1, trace,
-                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")));
+                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")), null);
 
         assertNull(result);
         verify(model, times(3)).prompt(anyString());
@@ -106,7 +106,7 @@ public class HierarchicalCompressionStrategyTest {
         when(model.prompt(anyString())).thenReturn(request);
 
         ChatMessage result = new HierarchicalCompressionStrategy().compress(model, 100, trace,
-                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")));
+                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")), null);
 
         assertNull(result);
         verify(model, times(2)).prompt(anyString());
@@ -126,7 +126,7 @@ public class HierarchicalCompressionStrategyTest {
         when(model.prompt(anyString())).thenReturn(request);
 
         ChatMessage result = new HierarchicalCompressionStrategy().compress(model, 100, trace,
-                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")));
+                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")), null);
 
         assertNull(result);
         verify(model, times(1)).prompt(anyString());
@@ -149,7 +149,7 @@ public class HierarchicalCompressionStrategyTest {
         when(model.prompt(anyString())).thenReturn(request);
 
         ChatMessage result = new HierarchicalCompressionStrategy().compress(model, 3, trace,
-                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")));
+                Arrays.asList(ChatMessage.ofAssistant("A"), ChatMessage.ofAssistant("B")), null);
 
         assertNull(result);
         verify(model, times(3)).prompt(anyString());
@@ -178,7 +178,7 @@ public class HierarchicalCompressionStrategyTest {
         ChatMessage recent = ChatMessage.ofAssistant("recent-step");
 
         new HierarchicalCompressionStrategy().compress(model, 1, trace,
-                Arrays.asList(action, observation, recent));
+                Arrays.asList(action, observation, recent), null);
 
         ArgumentCaptor<String> prompts = ArgumentCaptor.forClass(String.class);
         verify(model, times(3)).prompt(prompts.capture());
@@ -195,7 +195,7 @@ public class HierarchicalCompressionStrategyTest {
         ChatModel model = mockModel(response("prompt is too long"));
 
         ChatMessage result = new HierarchicalCompressionStrategy().compress(
-                model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("indivisible")));
+                model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("indivisible")), null);
 
         assertNull(result);
         verify(trace, never()).setExtra(eq(SUMMARY_KEY), anyString());
@@ -220,7 +220,7 @@ public class HierarchicalCompressionStrategyTest {
         ChatMessage recent = ChatMessage.ofAssistant("recent-step");
 
         new HierarchicalCompressionStrategy().compress(model, 1, trace,
-                Arrays.asList(action, observation, recent));
+                Arrays.asList(action, observation, recent), null);
 
         ArgumentCaptor<String> prompts = ArgumentCaptor.forClass(String.class);
         verify(model, times(3)).prompt(prompts.capture());
@@ -240,7 +240,7 @@ public class HierarchicalCompressionStrategyTest {
         ChatModel model = mockModel(response("这是一段需要被压缩的长文本内容包含了大量的信息需要被总结和精简以确保摘要长度限制能够被正确触发和执行从而验证硬性限制的功能"));
         ChatMessage result = new HierarchicalCompressionStrategy()
                 .maxSummaryLength(12)
-                .compress(model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("A")));
+                .compress(model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("A")), null);
 
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         verify(trace).setExtra(eq(SUMMARY_KEY), summary.capture());

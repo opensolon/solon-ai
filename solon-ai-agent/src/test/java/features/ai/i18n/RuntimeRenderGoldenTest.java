@@ -6,6 +6,7 @@ import org.noear.solon.ai.agent.AgentProfile;
 import org.noear.solon.ai.agent.react.PlanContextRenderer;
 import org.noear.solon.ai.agent.react.ReActOptions;
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.intercept.CompressionContext;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.intercept.compress.HierarchicalCompressionStrategy;
 import org.noear.solon.ai.agent.react.intercept.compress.KeyInfoExtractionStrategy;
@@ -178,7 +179,8 @@ public class RuntimeRenderGoldenTest {
     }
 
     interface Compressor {
-        ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace, List<ChatMessage> messages);
+        ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace, List<ChatMessage> messages,
+                             CompressionContext context);
     }
 
     @SuppressWarnings("unchecked")
@@ -207,7 +209,7 @@ public class RuntimeRenderGoldenTest {
             when(trace.<String>getExtraAs(anyString())).thenReturn(lastSummary);
         }
 
-        compressor.compress(chatModel, 1, trace, Arrays.asList(ChatMessage.ofUser("read a.txt"), ChatMessage.ofAssistant("done")));
+        compressor.compress(chatModel, 1, trace, Arrays.asList(ChatMessage.ofUser("read a.txt"), ChatMessage.ofAssistant("done")), null);
 
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
         verify(chatModel).prompt(captor.capture());

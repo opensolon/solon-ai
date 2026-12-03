@@ -393,7 +393,7 @@ public class ContextCompressionInterceptorTest {
         m1.addMetadata(AgentTrace.META_FIRST, 1); // 标记为初心
         ChatMessage m2 = ChatMessage.ofAssistant("执行过程内容");
 
-        strategy.compress(chatModel, 3, trace, Arrays.asList(m1, m2));
+        strategy.compress(chatModel, 3, trace, Arrays.asList(m1, m2), null);
 
         ArgumentCaptor<Document> docCaptor = ArgumentCaptor.forClass(Document.class);
         verify(vectorRepository).save(docCaptor.capture());
@@ -425,7 +425,7 @@ public class ContextCompressionInterceptorTest {
         m1.addMetadata(AgentTrace.META_FIRST, 1);
         ChatMessage m2 = ChatMessage.ofAssistant("我是需要被总结的执行细节。");
 
-        ChatMessage result = strategy.compress(compressionModel, 3, trace, Arrays.asList(m1, m2));
+        ChatMessage result = strategy.compress(compressionModel, 3, trace, Arrays.asList(m1, m2), null);
 
         assertNotNull(result);
         assertNotNull(result.getContent());
@@ -451,23 +451,43 @@ public class ContextCompressionInterceptorTest {
 
         interceptor.onReasonStart(trace, null);
 
-        // 验证：thought 消息虽然在 maxMessages 范围外，但由于语义补齐逻辑，它应该被保留
-        assertTrue(workingMemory.getMessages().contains(thought), "Thought message should be preserved for semantic continuity");
+        // 语义补齐不能突破条数预算（gitee IKZUUD）：旧实现把 thought 补进来后，收敛阶段删掉了窗口最旧的 Step 0，
+        // 留下“thought, Step 1..9”这样中间断档的上下文。现在预算不够时不补齐，保留窗口保持连续。
+        List<ChatMessage> result = workingMemory.getMessages();
+        assertTrue(result.stream().anyMatch(m -> "Step 0".equals(m.getContent())), "Window must stay contiguous");
+        assertTrue(result.stream().anyMatch(m -> "Step 9".equals(m.getContent())));
+        assertTrue(result.size() - 1 <= 10);
+
+        // 有策略时，补不进来的 thought 交给策略总结，不会无声丢失
+        workingMemory.replaceMessages(new java.util.ArrayList<>());
+        workingMemory.addMessage(ChatMessage.ofUser("Goal").addMetadata(AgentTrace.META_FIRST, 1));
+        workingMemory.addMessage(thought);
+        for (int i = 0; i < 10; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i));
+        }
+        CompressionStrategy strategy = mock(CompressionStrategy.class);
+        when(strategy.compress(any(), anyInt(), any(), anyList(), any()))
+                .thenReturn(ChatMessage.ofUser("summary"));
+        new ContextCompressionInterceptor(6, strategy).onReasonStart(trace, null);
+        ArgumentCaptor<List> captor = ArgumentCaptor.forClass(List.class);
+        verify(strategy).compress(any(), anyInt(), any(), captor.capture(), any());
+        assertTrue(captor.getValue().contains(thought) || workingMemory.getMessages().contains(thought),
+                "Thought must be either summarized or kept");
     }
 
     @Test
     public void testCompositeStrategy_Isolation() {
         CompressionStrategy mockErrorStrategy = mock(CompressionStrategy.class);
-        when(mockErrorStrategy.compress(eq(chatModel), eq(3), any(), any())).thenThrow(new RuntimeException("LLM Timeout"));
+        when(mockErrorStrategy.compress(eq(chatModel), eq(3), any(), any(), any())).thenThrow(new RuntimeException("LLM Timeout"));
 
         // 用 mock 替代真实 LLM 调用，确保测试不依赖外部 API
         CompressionStrategy normalStrategy = mock(CompressionStrategy.class);
-        when(normalStrategy.compress(eq(chatModel), eq(3), any(), any()))
+        when(normalStrategy.compress(eq(chatModel), eq(3), any(), any(), any()))
                 .thenReturn(ChatMessage.ofUser("normal strategy result"));
 
         CompositeCompressionStrategy composite = new CompositeCompressionStrategy(mockErrorStrategy, normalStrategy);
 
-        ChatMessage result = composite.compress(chatModel, 3, trace, Arrays.asList(ChatMessage.ofUser("data")));
+        ChatMessage result = composite.compress(chatModel, 3, trace, Arrays.asList(ChatMessage.ofUser("data")), null);
 
         assertNotNull(result);
         assertFalse(result.getContent().isEmpty(), "Should still contain result from normal strategy");
@@ -493,7 +513,7 @@ public class ContextCompressionInterceptorTest {
         when(trace.getExtraAs(lastSummaryKey)).thenReturn(oldSummary);
 
         // 触发新的总结
-        strategy.compress(hierarchyModel,3, trace, Arrays.asList(ChatMessage.ofAssistant("New event.")));
+        strategy.compress(hierarchyModel,3, trace, Arrays.asList(ChatMessage.ofAssistant("New event.")), null);
 
         // 验证：trace.setExtra 被调用了，且存入了新的摘要（由于 mock 模型，这里主要看调用）
         verify(trace).setExtra(eq(lastSummaryKey), anyString());
@@ -1017,17 +1037,17 @@ public class ContextCompressionInterceptorTest {
         CompressionStrategy first = mock(CompressionStrategy.class);
         CompressionStrategy second = mock(CompressionStrategy.class);
 
-        when(first.compress(any(), anyInt(), any(), anyList()))
+        when(first.compress(any(), anyInt(), any(), anyList(), any()))
                 .thenReturn(ChatMessage.ofUser("first result"));
-        when(second.compress(any(), anyInt(), any(), anyList()))
+        when(second.compress(any(), anyInt(), any(), anyList(), any()))
                 .thenReturn(ChatMessage.ofUser("second result"));
 
         CompositeCompressionStrategy composite = new CompositeCompressionStrategy(first, second);
-        ChatMessage result = composite.compress(null, 0, null, Arrays.asList(ChatMessage.ofUser("test")));
+        ChatMessage result = composite.compress(null, 0, null, Arrays.asList(ChatMessage.ofUser("test")), null);
 
         // 所有策略都应执行
-        verify(first, times(1)).compress(any(), anyInt(), any(), anyList());
-        verify(second, times(1)).compress(any(), anyInt(), any(), anyList());
+        verify(first, times(1)).compress(any(), anyInt(), any(), anyList(), any());
+        verify(second, times(1)).compress(any(), anyInt(), any(), anyList(), any());
 
         assertNotNull(result);
         assertTrue(result.getContent().contains("first result"), "应包含第一个策略结果");
@@ -1385,7 +1405,7 @@ public class ContextCompressionInterceptorTest {
 
     @Test
     public void testCompressionStrategyFailureFallsBack() {
-        CompressionStrategy failing = (model, retries, currentTrace, messages) -> {
+        CompressionStrategy failing = (model, retries, currentTrace, messages, ctx) -> {
             throw new RuntimeException("compression failed");
         };
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, failing);
@@ -1418,8 +1438,12 @@ public class ContextCompressionInterceptorTest {
         assertFalse(result.isEmpty());
         assertFalse(result.stream().anyMatch(
                 m -> m.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED)));
-        assertTrue(result.stream().anyMatch(m -> "history 9".equals(m.getContent())),
+        // 窗口为摘要预留了 1 个名额（history 11..19），过期区最近一条是 history 10；
+        // 策略失败时 fallback 用它补上该名额，结果是连续的 history 10..19。
+        assertTrue(result.stream().anyMatch(m -> "history 10".equals(m.getContent())),
                 "策略失败后应通过 fallback 保留过期区的最近历史，而不能把旧摘要误当作本轮成功结果");
+        assertTrue(result.stream().anyMatch(m -> "history 19".equals(m.getContent())));
+        assertEquals(11, result.size());
         verify(trace, never()).setExtra(eq("agent:summary:hierarchical"), anyString());
     }
 
@@ -1520,7 +1544,7 @@ public class ContextCompressionInterceptorTest {
         AssistantMessage shared = AssistantMessage.snapshot(
                 "custom summary", "", null, null, null, null,
                 Collections.singletonMap("vendor.protocol", new MessageProtocolState(1)));
-        CompressionStrategy strategy = (model, retries, currentTrace, messages) -> shared;
+        CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> shared;
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
 
         ChatMessage summary = invokeSafeCompress(custom, Arrays.<ChatMessage>asList(shared), 1_000);
@@ -1545,7 +1569,7 @@ public class ContextCompressionInterceptorTest {
                         "\"reasoningFieldName\":\"reasoning_content\"," +
                         "\"protocolStates\":{\"vendor.protocol\":{\"version\":1,\"data\":{}}}}");
         AssistantMessage strategyResult = (AssistantMessage) ChatMessage.fromJson(strategyNode);
-        CompressionStrategy strategy = (model, retries, currentTrace, messages) -> strategyResult;
+        CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> strategyResult;
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
 
         AssistantMessage summary = (AssistantMessage) invokeSafeCompress(custom,
@@ -1570,7 +1594,7 @@ public class ContextCompressionInterceptorTest {
                 sharedBase.getTextRaw(), sharedBase.getThinkingRaw(), sharedBase.getToolCalls(),
                 sharedBase.getBlocks(), null, null,
                 Collections.singletonMap("vendor.protocol", new MessageProtocolState(1)));
-        CompressionStrategy strategy = (model, retries, currentTrace, messages) -> messages.get(0);
+        CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> messages.get(0);
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
 
         assertNull(invokeSafeCompress(custom, Arrays.<ChatMessage>asList(sharedInput), 32));
@@ -1693,7 +1717,7 @@ public class ContextCompressionInterceptorTest {
     @Test
     public void testOversizedCustomSummaryIsBounded() {
         String oversized = repeat("summary-detail ", 8_000);
-        CompressionStrategy strategy = (model, retries, currentTrace, messages) -> ChatMessage.ofUser(oversized);
+        CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> ChatMessage.ofUser(oversized);
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         for (int i = 0; i < 20; i++) {
@@ -1783,7 +1807,7 @@ public class ContextCompressionInterceptorTest {
         LLMCompressionStrategy strategy = new LLMCompressionStrategy();
         ChatMessage result = strategy.compress(compressionModel, 3, trace, Arrays.asList(
                 ChatMessage.ofAssistant("one"), ChatMessage.ofAssistant("two"),
-                ChatMessage.ofAssistant("three"), ChatMessage.ofAssistant("four")));
+                ChatMessage.ofAssistant("three"), ChatMessage.ofAssistant("four")), null);
 
         assertNotNull(result);
         verify(request, times(2)).call();
@@ -1795,7 +1819,7 @@ public class ContextCompressionInterceptorTest {
         when(compressionModel.prompt(anyString())).thenThrow(new AssertionError("fatal"));
 
         assertThrows(AssertionError.class, () -> new LLMCompressionStrategy().compress(
-                compressionModel, 1, trace, Arrays.asList(ChatMessage.ofAssistant("history"))));
+                compressionModel, 1, trace, Arrays.asList(ChatMessage.ofAssistant("history")), null));
     }
 
     @Test
@@ -1901,7 +1925,7 @@ public class ContextCompressionInterceptorTest {
         ChatMessage recent = ChatMessage.ofAssistant("recent");
 
         ChatMessage result = new LLMCompressionStrategy().compress(
-                compressionModel, 1, trace, Arrays.asList(action, output, recent));
+                compressionModel, 1, trace, Arrays.asList(action, output, recent), null);
 
         assertNotNull(result);
         verify(request, times(2)).call();

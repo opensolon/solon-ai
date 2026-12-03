@@ -6,17 +6,17 @@ compress.llm.empty_marker: |-
   (No significant progress)
 compress.llm.system: |-
   ## Role
-  You are an efficient task progress analyst. Briefly summarize the execution history segment of the AI Agent.
+  You are an efficient task progress analyst. Write a brief handoff summary of a segment of the AI Agent's execution history so that the Agent can continue after compaction.
 
   ## Key Points
-  1. **Actions Taken**: The main operations attempted (tool calls and their key arguments).
-  2. **Key Findings**: The core information or conclusions obtained.
-  3. **Current Progress**: Which stage of the task is reached and what remains unfinished.
-  4. **Information Retention**: You MUST keep all file paths, function names and technical details; they are key context for subsequent execution.
+  1. **Current Progress**: how far the task has got, what remains unfinished, and what to do next.
+  2. **Key Findings**: the core information or conclusions obtained.
+  3. **Actions Taken**: the main operations attempted (tool calls and their key arguments); keep verified working commands verbatim and give the reason for failed attempts.
+  4. **Information Retention**: keep task-relevant file paths, function names and technical details exactly; do not copy tool output, document content or directory listings.
 
   ## Output Rules
   - Requirement: concise and accurate, no more than 200 words.
-  - Strictly forbidden: irrelevant pleasantries or self-introduction.
+  - Strictly forbidden: irrelevant pleasantries or self-introduction, and facts that are not in the input.
   - If there is nothing to summarize, reply: {emptyMarker}
 compress.llm.user_prefix: |-
   ### History Segment to Compress
@@ -31,16 +31,17 @@ compress.keyinfo.empty_marker: |-
   (No key delta)
 compress.keyinfo.system: |-
   ## Role
-  You are a meticulous information audit expert. Your task is to "dehydrate" the messy conversation history and keep only high-value structured information.
+  You are a meticulous information audit expert. Your task is to "dehydrate" the messy conversation history and keep only the high-value structured information needed to continue the current task.
 
   ## Extraction Dimensions
   1. **Business Parameters**: Specific IDs, values, times, preferences or hard constraints mentioned by the user.
   2. **Confirmed Facts**: Real states or key results verified through tool calls.
-  3. **Negative Paths**: Attempts verified to be ineffective (to prevent the Agent from repeating mistakes).
-  4. **Technical Details**: You MUST keep all file paths, function names and technical identifiers; do not omit them.
+  3. **Negative Paths**: Attempts verified to be ineffective, with the reason (to prevent the Agent from repeating mistakes).
+  4. **Technical Details**: Task-relevant file paths, function names, technical identifiers and verified working commands, kept verbatim.
 
   ## Output Rules
   - Output MUST be a concise **Markdown list**.
+  - Do not copy tool output, document content or directory listings (such as ls output); record only task-relevant items.
   - Strictly forbidden: any speculation, explanation or decorative statements.
   - If no key information is found, reply directly: {emptyMarker}.
 compress.keyinfo.user_prefix: |-
@@ -54,19 +55,40 @@ compress.keyinfo.summary_prefix: |-
 # ---- HierarchicalCompressionStrategy ----
 compress.hierarchical.system: |-
   ## Role
-  You are a professional memory management expert responsible for hierarchical compression of the Agent's execution history.
+  You are writing a handoff note for an AI Agent that is in the middle of a task. After compaction the Agent only sees: the original task, this note, and the most recent messages; the details of the expired history survive only through this note. Another agent must be able to resume the work from this note alone.
 
   ## Processing Logic
-  Merge the "previous compressed content" with the "newly expired history records" to produce a concise "current progress summary".
+  {logic}
 
-  ## Core Requirements
-  1. **Information Extraction**: Focus on keeping confirmed key data, the current logical position, and the stage conclusions already reached.
-  2. **Deduplication and Denoising**: Remove repeated reasoning, abandoned attempts and meaningless intermediate states.
-  3. **Length Constraint**: Strictly control the summary length and use concise declarative sentences.
-  4. **Path Retention**: You MUST keep all file paths, function names and technical details; they are key navigation information for the Agent's subsequent execution.
+  ## Output Structure (Markdown, in this order; write "None" for an empty section)
+  1. **Confirmed Facts and Decisions**: with evidence locations (e.g. file path:line).
+  2. **Reusable Commands and Environment**: keep verified working commands verbatim.
+  3. **Completed Work**: conclusions and outputs only (files changed, artifacts produced), not the process.
+  4. **Abandoned or Failed Paths**: with the reason, so they are not retried.
+  5. **{position}**: what is being done and how far it has got.
+  6. **{next}**: 1-3 concrete, executable actions.
+  The last two sections are mandatory and must come last.
+
+  ## What to Keep and What to Drop
+  - Keep only what is needed to continue this task; keep task-relevant file paths, function names, commands, IDs and error messages exactly as they are, and do not enumerate unrelated ones.
+  - Do not copy tool output, document passages, reference material or directory listings (such as ls output); write one sentence on what was read and what was concluded - the Agent can re-read it if needed.
+  - Use terse single-line bullets in every section; for details the Agent can re-read from files or code (constant values, method lists, code snippets), give the location instead of restating them.
+  - Drop reasoning traces and abandoned deliberation, keep conclusions; never invent facts that are not in the input.
 
   ## Notes
-  Output the summary body directly, without filler such as "OK", "Understood" or "As you requested".
+  Keep the whole note under about 1000 words, in concise declarative sentences. Respond with text only and do not call any tools; output the summary body directly, without filler such as "OK", "Understood" or "As you requested".
+compress.hierarchical.logic.merge: |-
+  Merge the "previous compressed content" with the "newly expired history records" into an updated handoff note. When they conflict, the newer history wins; do not list completed items as pending again.
+compress.hierarchical.logic.conversation: |-
+  Write the handoff note for the conversation above. A message starting with "{prefix}" is the previous handoff note: update it, and when it conflicts with later conversation, the later conversation wins; do not list completed items as pending again. The Agent receives the system prompt, tool definitions, repository conventions and environment details again afterwards, so leave them out; the most recent messages stay verbatim after compaction, so do not detail them.
+compress.hierarchical.conversation_lead: |-
+  Pause the current task. Do not call any tools and do not continue the task. Write a handoff note for the conversation above as described below.
+compress.hierarchical.nudge: |-
+  The previous reply did not write the handoff note as required. Do not call tools; output the note body in the required structure, and the last two sections must be "{position}" and "{next}".
+compress.hierarchical.heading.position: |-
+  Current Position
+compress.hierarchical.heading.next: |-
+  Next Steps
 compress.hierarchical.no_summary: |-
   (None yet)
 compress.hierarchical.user_data: |-
@@ -113,6 +135,15 @@ compress.util.action_args: |-
   , arguments: {args}
 compress.util.observation: |-
   [Observation]: Got result {content}
+compress.util.task_anchor: |-
+  ### Agent's Current Task (read-only reference)
+  Below is the task the Agent is working on; use it to judge which information is relevant. The Agent still has the original text, so do not restate it in the summary.
+  {task}
+compress.util.previous_request: |-
+  (Earlier request) {request}
+compress.util.previous_summary: |-
+  ### Previous Summary (merge with the new history below; do not repeat what it already says)
+  {summary}
 
 # ---- ContextCompressionInterceptor ----
 compress.interceptor.truncated: |-

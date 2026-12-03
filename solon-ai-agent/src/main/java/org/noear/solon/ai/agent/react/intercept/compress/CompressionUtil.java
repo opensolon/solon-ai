@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.agent.react.intercept.compress;
 
+import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
 import org.noear.solon.ai.agent.react.ReActTrace;
@@ -36,6 +37,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -566,6 +568,244 @@ public class CompressionUtil {
     }
 
     /**
+     * 任务锚点默认 Token 上限
+     *
+     * @since 4.2.1
+     */
+    public static final int DEFAULT_TASK_ANCHOR_MAX_TOKENS = 1000;
+
+    /** 锚点里最多附上的之前轮次用户请求条数 */
+    private static final int MAX_PREVIOUS_REQUESTS = 3;
+    /** 剩余预算低于该值时不再附上之前的请求（截得太短反而误导） */
+    private static final int MIN_PREVIOUS_REQUEST_TOKENS = 32;
+
+    /**
+     * 为摘要模型构建只读的任务锚点段落（gitee IKZUUD）。
+     * <p>摘要模型只拿到过期历史时不知道“当前在做什么”，分不清哪些信息重要，容易去抄读过的文档和目录清单。
+     * 本轮任务优先取 {@link ReActTrace#getOriginalPrompt()} 里的用户消息，取不到时取工作记忆里属于本轮
+     * （{@code META_RUN_ID} 与当前 runId 一致）的初心用户消息。预算有剩余时，再从新到旧附上最多
+     * {@value #MAX_PREVIOUS_REQUESTS} 条之前轮次的用户请求（加载的会话历史里的初心用户消息，不含助手回复），
+     * “继续”“改一下”这类要靠上文才能理解的请求因此自然有上下文，不需要判断“什么算短请求”。
+     * 本轮任务优先占用预算，总量不超过 maxTokens。只取文本，媒体只留附件说明；超长按头尾截断。</p>
+     *
+     * @param trace     执行轨迹（可为 null）
+     * @param maxTokens 任务原文（含之前的请求）的 Token 上限
+     * @return 锚点段落；无任务可取时返回空字符串（不抛异常）
+     * @since 4.2.1
+     */
+    public static String taskAnchor(ReActTrace trace, int maxTokens) {
+        if (trace == null || maxTokens <= 0) {
+            return "";
+        }
+        try {
+            Locale locale = localeOf(trace);
+            List<ChatMessage> memory = trace.getWorkingMemory() == null
+                    ? Collections.emptyList() : trace.getWorkingMemory().getMessages();
+
+            List<ChatMessage> current = new ArrayList<>();
+            if (trace.getOriginalPrompt() != null) {
+                for (ChatMessage m : trace.getOriginalPrompt().getMessages()) {
+                    if (m instanceof UserMessage) {
+                        current.add(m);
+                    }
+                }
+            }
+            String runId = trace.getRunId();
+            if (current.isEmpty() && runId != null) {
+                for (ChatMessage m : memory) {
+                    if (m instanceof UserMessage && m.hasMetadata(AgentTrace.META_FIRST)
+                            && runId.equals(m.getMetadataAs(AgentTrace.META_RUN_ID))) {
+                        current.add(m);
+                    }
+                }
+            }
+
+            String task = userText(current);
+            if (Assert.isEmpty(task)) {
+                return "";
+            }
+
+            // 本轮任务优先占预算
+            task = truncateHeadTail(task, maxTokens, locale);
+            int remaining = maxTokens - countTokens(task);
+
+            // 剩余预算从新到旧附上之前轮次的用户请求（加载的会话历史里的初心用户消息）
+            Set<ChatMessage> currentSet = Collections.newSetFromMap(new IdentityHashMap<>());
+            currentSet.addAll(current);
+            // 标签与换行也要算进预算
+            int labelTokens = countTokens(AgentI18n.fmt(locale, AgentI18nKeys.COMPRESS_UTIL_PREVIOUS_REQUEST,
+                    "request", "")) + 1;
+            List<String> previous = new ArrayList<>();
+            for (int i = memory.size() - 1; i >= 0 && previous.size() < MAX_PREVIOUS_REQUESTS; i--) {
+                ChatMessage m = memory.get(i);
+                if (!(m instanceof UserMessage) || !m.hasMetadata(AgentTrace.META_FIRST) || currentSet.contains(m)) {
+                    continue;
+                }
+                String text = userText(Collections.singletonList(m));
+                if (Assert.isEmpty(text) || text.equals(task)) {
+                    continue;
+                }
+                int room = remaining - labelTokens;
+                if (room < MIN_PREVIOUS_REQUEST_TOKENS) {
+                    break;
+                }
+                text = truncateHeadTail(text, room, locale);
+                previous.add(AgentI18n.fmt(locale, AgentI18nKeys.COMPRESS_UTIL_PREVIOUS_REQUEST, "request", text));
+                remaining -= countTokens(text) + labelTokens;
+            }
+
+            StringBuilder buf = new StringBuilder();
+            for (int i = previous.size() - 1; i >= 0; i--) {
+                buf.append(previous.get(i)).append('\n');
+            }
+            buf.append(task);
+            return AgentI18n.fmt(locale, AgentI18nKeys.COMPRESS_UTIL_TASK_ANCHOR, "task", buf.toString());
+        } catch (RuntimeException e) {
+            log.debug("Failed to build task anchor for compression", e);
+            return "";
+        }
+    }
+
+    /** 用户消息文本（媒体只留附件说明，不带 base64） */
+    private static String userText(List<ChatMessage> messages) {
+        StringBuilder buf = new StringBuilder();
+        for (ChatMessage m : messages) {
+            String content = m.getContent() == null ? "" : m.getContent();
+            String line = m instanceof UserMessage
+                    ? withMediaNotes(content, ((UserMessage) m).getBlocks())
+                    : content;
+            if (Assert.isNotEmpty(line)) {
+                if (buf.length() > 0) {
+                    buf.append('\n');
+                }
+                buf.append(line);
+            }
+        }
+        return buf.toString().trim();
+    }
+
+    /**
+     * 按“之前的摘要 + 新历史”分段格式化待压缩消息：带 {@code META_COMPRESSED} 的旧压缩消息单独成段，
+     * 避免模型把上一代摘要当作新历史再提取一遍。
+     *
+     * @return [之前的摘要段落（可能为空）, 新历史文本（可能为空）]
+     */
+    static String[] formatWithPreviousSummary(List<ChatMessage> messages, int maxToolResultLength, Locale locale) {
+        StringBuilder summaries = new StringBuilder();
+        List<ChatMessage> history = new ArrayList<>(messages.size());
+        for (ChatMessage m : messages) {
+            if (m.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED)) {
+                if (Assert.isNotEmpty(m.getContent())) {
+                    if (summaries.length() > 0) {
+                        summaries.append("\n\n");
+                    }
+                    summaries.append(m.getContent());
+                }
+            } else {
+                history.add(m);
+            }
+        }
+        String previous = summaries.length() == 0 ? ""
+                : AgentI18n.fmt(locale, AgentI18nKeys.COMPRESS_UTIL_PREVIOUS_SUMMARY, "summary", summaries.toString());
+        return new String[]{previous, formatMessages(history, maxToolResultLength, locale)};
+    }
+
+    /**
+     * 拦截器分配给本次压缩结果的 Token 预算（在调用策略期间写入 trace extras，调用结束即清除）。
+     * <p>策略可据此把自身摘要限长收紧到拦截器预算以内，避免再被拦截器截断；取不到时按策略自身配置。</p>
+     *
+     * @since 4.2.1
+     */
+    public static final String SUMMARY_BUDGET_KEY = "agent:compress:summary_budget";
+
+    /**
+     * 摘要消息元数据：摘要在策略或拦截器处被截断过（用于压缩指标，不发送给模型）
+     *
+     * @since 4.2.1
+     */
+    public static final String META_SUMMARY_TRUNCATED = "_summaryTruncated";
+
+    /**
+     * 摘要消息元数据：摘要缺少内置模板要求的必写节（如“当前断点”“下一步”；用于压缩指标，不发送给模型）
+     *
+     * @since 4.2.1
+     */
+    public static final String META_SUMMARY_INCOMPLETE = "_summaryIncomplete";
+
+    /**
+     * 获取拦截器分配的摘要 Token 预算
+     *
+     * @param trace 执行轨迹（可为 null）
+     * @return 预算；未分配（如直接调用策略）时返回 0
+     * @since 4.2.1
+     */
+    public static int summaryBudgetOf(ReActTrace trace) {
+        if (trace == null) {
+            return 0;
+        }
+        Object val = trace.getExtra(SUMMARY_BUDGET_KEY);
+        if (val instanceof Number) {
+            return Math.max(0, ((Number) val).intValue());
+        }
+        return 0;
+    }
+
+    /**
+     * 将文本按 Token 预算做头尾保留截断（中间插入按语言的截断占位）。
+     * <p>结构化摘要的开头（目标、断点）与结尾（下一步）同样重要，只保留开头会丢掉“下一步”。
+     * 以字符切分逼近，再用编码器精确收敛，确保结果不超过 tokenBudget。</p>
+     *
+     * @param text        待截断文本
+     * @param tokenBudget Token 上限
+     * @param locale      占位文案语言（null 时使用默认语言）
+     * @return 截断后的文本；未超限时原样返回
+     * @since 4.2.1
+     */
+    public static String truncateHeadTail(String text, int tokenBudget, Locale locale) {
+        if (text == null || ENCODING.countTokens(text) <= tokenBudget) {
+            return text;
+        }
+
+        String marker = "\n" + AgentI18n.get(locale, AgentI18nKeys.COMPRESS_INTERCEPTOR_TRUNCATED) + "\n";
+        int markerTokens = ENCODING.countTokens(marker);
+        if (markerTokens > tokenBudget) {
+            String shortMarker = AgentI18n.get(locale, AgentI18nKeys.COMPRESS_INTERCEPTOR_TRUNCATED_SHORT);
+            while (!shortMarker.isEmpty() && ENCODING.countTokens(shortMarker) > tokenBudget) {
+                shortMarker = shortMarker.substring(0, shortMarker.length() - 1);
+            }
+            return shortMarker;
+        }
+        int budget = tokenBudget - markerTokens;
+        int headTokens = budget / 2;
+        int tailTokens = budget - headTokens;
+
+        // 字符与 Token 的经验比例因语言而异（英文约 4、CJK 接近 1~2），
+        // 故初始字符上界取较宽的 4 倍估算作为起点，再由编码器精确收敛。
+        int headChars = Math.min(text.length(), headTokens * 4);
+        int tailChars = Math.min(text.length() - headChars, tailTokens * 4);
+
+        String head = shrinkToTokenBudget(text.substring(0, headChars), headTokens, true);
+        String tail = shrinkToTokenBudget(text.substring(text.length() - tailChars), tailTokens, false);
+
+        return head + marker + tail;
+    }
+
+    /**
+     * 将文本按“每次保留 90%”的对称节奏逐步收敛至不超过 tokenBudget。
+     *
+     * @param keepHead true 保留头部（从尾部裁剪），false 保留尾部（从头部裁剪）
+     */
+    private static String shrinkToTokenBudget(String text, int tokenBudget, boolean keepHead) {
+        while (text.length() > 0 && ENCODING.countTokens(text) > tokenBudget) {
+            // 对称节奏：每次保留 90%（至少裁剪 1 字符），防止无法前进。
+            int newLen = Math.max(0, Math.min(text.length() - 1, text.length() * 9 / 10));
+            text = keepHead ? text.substring(0, newLen)
+                    : text.substring(text.length() - newLen);
+        }
+        return text;
+    }
+
+    /**
      * PTL 重试循环模板方法。
      *
      * <p>将 {@link org.noear.solon.ai.agent.react.intercept.compress.LLMCompressionStrategy}
@@ -597,15 +837,46 @@ public class CompressionUtil {
                                               int maxToolResultLength,
                                               String userDataPrefix,
                                               String userDataSuffix) throws InterruptedException {
+        return compressWithPTLRetry(chatModel, maxRetries, trace, filtered, systemInstruction, agentName,
+                maxToolResultLength, null, userDataPrefix, userDataSuffix);
+    }
+
+    /**
+     * PTL 重试循环模板方法（可带前置段落，如任务锚点）。
+     * <p>待压缩消息中的旧压缩消息（{@code META_COMPRESSED}）单独列为“之前的摘要”，不与新历史混在一起。
+     * 拼接顺序：leading → 之前的摘要 → userDataPrefix + 新历史 → userDataSuffix。</p>
+     *
+     * @param leading 前置段落（可为 null 或空）
+     * @since 4.2.1
+     */
+    public static String compressWithPTLRetry(ChatModel chatModel,
+                                              int maxRetries,
+                                              ReActTrace trace,
+                                              List<ChatMessage> filtered,
+                                              String systemInstruction,
+                                              String agentName,
+                                              int maxToolResultLength,
+                                              String leading,
+                                              String userDataPrefix,
+                                              String userDataSuffix) throws InterruptedException {
         List<ChatMessage> currentBatch = filtered;
 
         for (int ptlAttempt = 0; ptlAttempt <= MAX_PTL_RETRIES; ptlAttempt++) {
             final List<ChatMessage> batch = currentBatch;
 
-            String newHistoryText = formatMessages(batch, maxToolResultLength, localeOf(trace));
-            if (Assert.isEmpty(newHistoryText)) return null;
+            String[] parts = formatWithPreviousSummary(batch, maxToolResultLength, localeOf(trace));
+            String previousSummary = parts[0];
+            String newHistoryText = parts[1];
+            if (Assert.isEmpty(newHistoryText) && Assert.isEmpty(previousSummary)) return null;
 
-            String userData = userDataPrefix + newHistoryText + userDataSuffix;
+            StringBuilder head = new StringBuilder();
+            if (Assert.isNotEmpty(leading)) {
+                head.append(leading).append("\n\n");
+            }
+            if (Assert.isNotEmpty(previousSummary)) {
+                head.append(previousSummary).append("\n\n");
+            }
+            String userData = head + userDataPrefix + newHistoryText + userDataSuffix;
 
             String summary;
             try {

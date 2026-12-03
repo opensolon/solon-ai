@@ -355,8 +355,21 @@ public final class AgentI18nKeys {
     public static final String COMPRESS_KEYINFO_SUMMARY_PREFIX = "compress.keyinfo.summary_prefix";
 
     // ---- HierarchicalCompressionStrategy ----
+    /** 占位符：{@code {position}}, {@code {next}}（两个必写节的标题）, {@code {logic}}（处理逻辑） */
     public static final String COMPRESS_HIERARCHICAL_SYSTEM = "compress.hierarchical.system";
+    /** 必写节标题：当前断点（提示词与摘要完整性检查共用） */
+    public static final String COMPRESS_HIERARCHICAL_HEADING_POSITION = "compress.hierarchical.heading.position";
+    /** 必写节标题：下一步（提示词与摘要完整性检查共用） */
+    public static final String COMPRESS_HIERARCHICAL_HEADING_NEXT = "compress.hierarchical.heading.next";
     public static final String COMPRESS_HIERARCHICAL_NO_SUMMARY = "compress.hierarchical.no_summary";
+    /** 处理逻辑：旧摘要 + 新增历史的文本稿合并 @since 4.2.1 */
+    public static final String COMPRESS_HIERARCHICAL_LOGIC_MERGE = "compress.hierarchical.logic.merge";
+    /** 处理逻辑：整段对话模式。占位符：{@code {prefix}}（摘要前缀） @since 4.2.1 */
+    public static final String COMPRESS_HIERARCHICAL_LOGIC_CONVERSATION = "compress.hierarchical.logic.conversation";
+    /** 整段对话模式摘要指令的开头 @since 4.2.1 */
+    public static final String COMPRESS_HIERARCHICAL_CONVERSATION_LEAD = "compress.hierarchical.conversation_lead";
+    /** 摘要未按模板输出时的提醒。占位符：{@code {position}}, {@code {next}} @since 4.2.1 */
+    public static final String COMPRESS_HIERARCHICAL_NUDGE = "compress.hierarchical.nudge";
     /** 占位符：{@code {summary}}, {@code {history}} */
     public static final String COMPRESS_HIERARCHICAL_USER_DATA = "compress.hierarchical.user_data";
     public static final String COMPRESS_HIERARCHICAL_SUMMARY_PREFIX = "compress.hierarchical.summary_prefix";
@@ -384,6 +397,12 @@ public final class AgentI18nKeys {
     public static final String COMPRESS_UTIL_ACTION_ARGS = "compress.util.action_args";
     /** 占位符：{@code {content}} */
     public static final String COMPRESS_UTIL_OBSERVATION = "compress.util.observation";
+    /** 占位符：{@code {task}} */
+    public static final String COMPRESS_UTIL_TASK_ANCHOR = "compress.util.task_anchor";
+    /** 占位符：{@code {request}} */
+    public static final String COMPRESS_UTIL_PREVIOUS_REQUEST = "compress.util.previous_request";
+    /** 占位符：{@code {summary}} */
+    public static final String COMPRESS_UTIL_PREVIOUS_SUMMARY = "compress.util.previous_summary";
 
     // ---- ContextCompressionInterceptor ----
     public static final String COMPRESS_INTERCEPTOR_TRUNCATED = "compress.interceptor.truncated";

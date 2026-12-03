@@ -19,6 +19,7 @@ import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.intercept.CompressionContext;
 import org.noear.solon.ai.agent.react.intercept.CompressionStrategy;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatSession;
@@ -219,7 +220,8 @@ public class VectorStoreCompressionStrategy extends AbsTalent implements Compres
     }
 
     @Override
-    public ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace, List<ChatMessage> messagesToCompress) {
+    public ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace,
+                                List<ChatMessage> messagesToCompress, CompressionContext context) {
         if (messagesToCompress == null || messagesToCompress.isEmpty()) {
             return null;
         }

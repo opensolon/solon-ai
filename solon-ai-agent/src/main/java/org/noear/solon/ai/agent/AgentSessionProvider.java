@@ -59,4 +59,13 @@ public interface AgentSessionProvider {
      */
     @Nullable
     AgentSession getSession(String sessionId, @Nullable String parentSessionId, boolean createIfAbsent);
+
+    /**
+     * 获取指定会话
+     *
+     * <p>兼容 v4.2.0 之前的接口</p>
+     */
+    default AgentSession getSession(String sessionId){
+        return getSession(sessionId, null, true);
+    }
 }

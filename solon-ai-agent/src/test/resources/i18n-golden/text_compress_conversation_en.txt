@@ -1,0 +1,28 @@
+--- instruction ---
+Pause the current task. Do not call any tools and do not continue the task. Write a handoff note for the conversation above as described below.
+
+## Role
+You are writing a handoff note for an AI Agent that is in the middle of a task. After compaction the Agent only sees: the original task, this note, and the most recent messages; the details of the expired history survive only through this note. Another agent must be able to resume the work from this note alone.
+
+## Processing Logic
+Write the handoff note for the conversation above. A message starting with "--- [Global Rolling Progress Summary (Hierarchical Compression)] ---" is the previous handoff note: update it, and when it conflicts with later conversation, the later conversation wins; do not list completed items as pending again. The Agent receives the system prompt, tool definitions, repository conventions and environment details again afterwards, so leave them out; the most recent messages stay verbatim after compaction, so do not detail them.
+
+## Output Structure (Markdown, in this order; write "None" for an empty section)
+1. **Confirmed Facts and Decisions**: with evidence locations (e.g. file path:line).
+2. **Reusable Commands and Environment**: keep verified working commands verbatim.
+3. **Completed Work**: conclusions and outputs only (files changed, artifacts produced), not the process.
+4. **Abandoned or Failed Paths**: with the reason, so they are not retried.
+5. **Current Position**: what is being done and how far it has got.
+6. **Next Steps**: 1-3 concrete, executable actions.
+The last two sections are mandatory and must come last.
+
+## What to Keep and What to Drop
+- Keep only what is needed to continue this task; keep task-relevant file paths, function names, commands, IDs and error messages exactly as they are, and do not enumerate unrelated ones.
+- Do not copy tool output, document passages, reference material or directory listings (such as ls output); write one sentence on what was read and what was concluded - the Agent can re-read it if needed.
+- Use terse single-line bullets in every section; for details the Agent can re-read from files or code (constant values, method lists, code snippets), give the location instead of restating them.
+- Drop reasoning traces and abandoned deliberation, keep conclusions; never invent facts that are not in the input.
+
+## Notes
+Keep the whole note under about 1000 words, in concise declarative sentences. Respond with text only and do not call any tools; output the summary body directly, without filler such as "OK", "Understood" or "As you requested".
+--- nudge ---
+The previous reply did not write the handoff note as required. Do not call tools; output the note body in the required structure, and the last two sections must be "Current Position" and "Next Steps".

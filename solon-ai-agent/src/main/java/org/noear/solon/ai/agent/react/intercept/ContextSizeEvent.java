@@ -66,12 +66,65 @@ public class ContextSizeEvent extends AbsReActEvent {
      * 本次任务累计压缩次数（构造时的快照，已含本次）
      */
     private final int compressionCount;
+    /**
+     * 本次压缩的触发原因（未触发时为 NONE）
+     */
+    private final Trigger trigger;
+    /**
+     * 本次新生成摘要的 Token 数（估算，没有新摘要时为 0）
+     */
+    private final int summaryTokenCount;
+    /**
+     * 本次新摘要是否被截断过
+     */
+    private final boolean summaryTruncated;
+    /**
+     * 本次新摘要是否缺少内置模板的必写节
+     */
+    private final boolean summaryIncomplete;
+
+    /**
+     * 压缩触发原因
+     *
+     * @since 4.2.1
+     */
+    public enum Trigger {
+        /** 未触发 */
+        NONE,
+        /** 可变消息条数超过触发阈值 */
+        MESSAGES,
+        /** Token 超过触发阈值 */
+        TOKENS,
+        /** 条数与 Token 同时超过 */
+        MESSAGES_AND_TOKENS,
+        /** 服务端报上下文超长后的强制压缩 */
+        FORCE
+    }
 
     public ContextSizeEvent(ReActTrace trace, long contextLength, int messageCount, int tokenCount,
                             boolean compressed,
                             int beforeMessageCount, int afterMessageCount,
                             int beforeTokenCount, int afterTokenCount) {
+        this(trace, contextLength, messageCount, tokenCount, compressed,
+                beforeMessageCount, afterMessageCount, beforeTokenCount, afterTokenCount,
+                Trigger.NONE, 0, false, false);
+    }
+
+    /**
+     * @since 4.2.1
+     */
+    public ContextSizeEvent(ReActTrace trace, long contextLength, int messageCount, int tokenCount,
+                            boolean compressed,
+                            int beforeMessageCount, int afterMessageCount,
+                            int beforeTokenCount, int afterTokenCount,
+                            Trigger trigger, int summaryTokenCount,
+                            boolean summaryTruncated, boolean summaryIncomplete) {
         super(trace);
+
+        this.trigger = trigger == null ? Trigger.NONE : trigger;
+        this.summaryTokenCount = summaryTokenCount;
+        this.summaryTruncated = summaryTruncated;
+        this.summaryIncomplete = summaryIncomplete;
 
         this.contextLength = contextLength;
         this.messageCount = messageCount;
@@ -147,5 +200,41 @@ public class ContextSizeEvent extends AbsReActEvent {
      */
     public int getCompressionCount() {
         return compressionCount;
+    }
+
+    /**
+     * 获取本次压缩的触发原因（未触发时为 NONE）
+     *
+     * @since 4.2.1
+     */
+    public Trigger getTrigger() {
+        return trigger;
+    }
+
+    /**
+     * 获取本次新生成摘要的 Token 数（估算，没有新摘要时为 0）
+     *
+     * @since 4.2.1
+     */
+    public int getSummaryTokenCount() {
+        return summaryTokenCount;
+    }
+
+    /**
+     * 本次新摘要是否被截断过（策略限长或拦截器预算）
+     *
+     * @since 4.2.1
+     */
+    public boolean isSummaryTruncated() {
+        return summaryTruncated;
+    }
+
+    /**
+     * 本次新摘要是否缺少内置模板的必写节（仅内置层级策略会标记）
+     *
+     * @since 4.2.1
+     */
+    public boolean isSummaryIncomplete() {
+        return summaryIncomplete;
     }
 }

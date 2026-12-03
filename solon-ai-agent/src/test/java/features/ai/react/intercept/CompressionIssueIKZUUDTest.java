@@ -53,6 +53,8 @@ public class CompressionIssueIKZUUDTest {
 
         // extras 用真实 Map 承载，才能观察到跨轮滚动
         when(trace.getExtraAs(anyString())).thenAnswer(inv -> extras.get(inv.<String>getArgument(0)));
+        when(trace.getExtra(anyString())).thenAnswer(inv -> extras.get(inv.<String>getArgument(0)));
+        when(trace.getExtras()).thenReturn(extras);
         doAnswer(inv -> {
             extras.put(inv.getArgument(0), inv.getArgument(1));
             return null;
@@ -86,28 +88,67 @@ public class CompressionIssueIKZUUDTest {
     }
 
     /**
-     * 3.1：摘要模型拿不到原始任务（主智能体工作记忆里仍保留）
+     * 3.1：摘要模型能看到本轮任务（作为只读锚点），主智能体工作记忆里仍保留原文
      */
     @Test
-    public void summaryModelNeverSeesOriginalGoal() {
+    public void summaryModelSeesOriginalGoal() {
         ContextCompressionInterceptor interceptor =
                 new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
         addGoal();
+        when(trace.getOriginalPrompt()).thenReturn(Prompt.of(workingMemory.getMessages().get(0)));
         addSteps("r1", 20);
 
         interceptor.onReasonStart(trace, null);
 
         assertEquals(1, prompts.size());
-        assertFalse(prompts.get(0).contains(GOAL), "摘要模型的输入里没有原始任务");
+        assertTrue(prompts.get(0).contains(GOAL), "摘要模型的输入里有本轮任务");
         assertTrue(workingMemory.getMessages().stream().anyMatch(m -> GOAL.equals(m.getContent())),
                 "主智能体的工作记忆仍保留原始任务（META_FIRST）");
     }
 
     /**
-     * 3.3：harness 默认组合一次压缩调用 2 次模型；第二轮时上一代摘要被重复喂给摘要模型
+     * 3.3：单一层级策略滚动两轮，每次压缩只调用一次模型，上一代摘要只作为“之前的摘要”出现一次
      */
     @Test
-    public void defaultCompositeCallsTwiceAndReinjectsOldSummary() {
+    public void hierarchicalRollingDoesNotReinjectOldSummary() {
+        ContextCompressionInterceptor interceptor =
+                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+        replies.add("HIER-R1");
+        replies.add("HIER-R2");
+
+        addGoal();
+        addSteps("r1", 20);
+        interceptor.onReasonStart(trace, null);
+        assertEquals(1, prompts.size());
+
+        addSteps("r2", 20);
+        interceptor.onReasonStart(trace, null);
+        assertEquals(2, prompts.size());
+        assertEquals(1, count(prompts.get(1), "HIER-R1"), "上一代摘要只出现一次");
+        assertEquals("HIER-R2", extras.get("agent:summary:hierarchical"));
+    }
+
+    /**
+     * 没有自身滚动摘要时（中途换策略、从快照恢复后状态丢失），仍以工作记忆里的旧摘要为起点
+     */
+    @Test
+    public void hierarchicalWithoutStoredSummaryStillUsesOldSummaryMessage() {
+        ContextCompressionInterceptor interceptor =
+                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+        addGoal();
+        workingMemory.addMessage(ChatMessage.ofUser("OLD-SUMMARY")
+                .addMetadata(ContextCompressionInterceptor.META_COMPRESSED, 1));
+        addSteps("r1", 20);
+        interceptor.onReasonStart(trace, null);
+        assertEquals(1, prompts.size());
+        assertTrue(prompts.get(0).contains("OLD-SUMMARY"));
+    }
+
+    /**
+     * 用户自行组合 KeyInfo + Hierarchical 时：仍是两次调用，但层级摘要不再重复注入上一代结果
+     */
+    @Test
+    public void compositeRollingDoesNotReinjectIntoHierarchical() {
         ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(6,
                 new CompositeCompressionStrategy()
                         .addStrategy(new KeyInfoExtractionStrategy())
@@ -121,9 +162,6 @@ public class CompressionIssueIKZUUDTest {
         addSteps("r1", 20);
         interceptor.onReasonStart(trace, null);
         assertEquals(2, prompts.size(), "一次压缩触发 2 次模型调用");
-        System.out.println("==== round1 hierarchical prompt ====\n" + prompts.get(1));
-        System.out.println("==== round1 memory ====");
-        workingMemory.getMessages().forEach(m -> System.out.println("  " + m.getContent().split("\n")[0]));
 
         addSteps("r2", 20);
         interceptor.onReasonStart(trace, null);
@@ -131,21 +169,80 @@ public class CompressionIssueIKZUUDTest {
 
         String keyInfoR2 = prompts.get(2);
         String hierR2 = prompts.get(3);
-        System.out.println("==== round2 keyinfo prompt ====\n" + keyInfoR2);
-        System.out.println("==== round2 hierarchical prompt ====\n" + hierR2);
+        // 层级摘要：上一代摘要只作为“之前的摘要”出现一次，KeyInfo 的上一代结果不再混入
+        assertEquals(1, count(hierR2, "HIER-R1"));
+        assertFalse(hierR2.contains("KEYINFO-R1"));
+        // KeyInfo 没有跨轮状态，只能从上下文里的旧摘要延续信息
+        assertTrue(keyInfoR2.contains("KEYINFO-R1"));
+    }
 
-        // 层级摘要：上一代摘要既作为“之前的摘要”，又随旧压缩消息出现在“新过期历史”里
-        assertEquals(2, count(hierR2, "HIER-R1"), "上一代层级摘要在第二轮输入中出现两次");
-        assertTrue(hierR2.contains("KEYINFO-R1"), "上一代关键信息也被当作过期历史再喂一次");
-        // 关键信息提取：把上一代两份摘要当原始历史再“提取”一遍
-        assertTrue(keyInfoR2.contains("KEYINFO-R1") && keyInfoR2.contains("HIER-R1"));
+    private static String structuredSummary(int findings) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("## 1. Goal\n").append(GOAL).append('\n');
+        sb.append("## 3. Findings\n");
+        for (int i = 0; i < findings; i++) {
+            sb.append("- verified: src/main/java/demo/Module").append(i).append(".java line ").append(i).append('\n');
+        }
+        sb.append("## 8. Immediate Next Action\nNEXT-ACTION-MARKER");
+        return sb.toString();
     }
 
     /**
-     * 3.2：maxSummaryLength 默认 500 Token，结构化摘要尾部的“下一步”被截掉
+     * 3.2：默认限长提高到 2000 Token，常见结构化摘要不再被截
      */
     @Test
-    public void defaultMaxSummaryLengthCutsTail() {
+    public void defaultMaxSummaryLengthKeepsStructuredSummary() {
+        String summary = structuredSummary(60);
+        replies.add(summary);
+
+        new HierarchicalCompressionStrategy().compress(chatModel, 1, trace,
+                java.util.Collections.singletonList(ChatMessage.ofAssistant("A")), null);
+
+        assertEquals(summary, extras.get("agent:summary:hierarchical"));
+    }
+
+    /**
+     * 3.2：超长时保留头尾，“下一步”不丢；截断标记跟随语言
+     */
+    @Test
+    public void oversizedSummaryKeepsHeadAndTail() {
+        replies.add(structuredSummary(400));
+
+        new HierarchicalCompressionStrategy().maxSummaryLength(300).compress(chatModel, 1, trace,
+                java.util.Collections.singletonList(ChatMessage.ofAssistant("A")), null);
+
+        String stored = (String) extras.get("agent:summary:hierarchical");
+        assertTrue(org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil.countTokens(stored) <= 300);
+        assertTrue(stored.contains(GOAL), "开头的目标保留");
+        assertTrue(stored.endsWith("NEXT-ACTION-MARKER"), "结尾的下一步保留");
+        assertFalse(stored.contains("...[Truncated]"));
+    }
+
+    /**
+     * 3.2：拦截器分配的摘要预算更小时，策略存下的滚动摘要也按它收紧（与上下文里的一致），调用后预算清除
+     */
+    @Test
+    public void interceptorBudgetCapsStoredSummary() {
+        replies.add(structuredSummary(400));
+        ContextCompressionInterceptor interceptor =
+                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+        interceptor.setDefaultContextLength(8_000);
+        addGoal();
+        addSteps("r1", 20);
+
+        interceptor.onReasonStart(trace, null);
+
+        String stored = (String) extras.get("agent:summary:hierarchical");
+        String inContext = workingMemory.getMessages().stream()
+                .filter(m -> m.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED))
+                .findFirst().get().getContent();
+        assertTrue(stored.endsWith("NEXT-ACTION-MARKER"));
+        assertTrue(inContext.endsWith(stored), "上下文里的摘要就是存下的滚动摘要，没有被拦截器再截一次");
+        assertFalse(extras.containsKey(org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil.SUMMARY_BUDGET_KEY));
+    }
+
+    @Test
+    public void oldDefaultLimitNoLongerCutsNextAction() {
         StringBuilder sb = new StringBuilder();
         sb.append("## 1. Goal\n").append(GOAL).append('\n');
         sb.append("## 3. Findings\n");
@@ -156,12 +253,10 @@ public class CompressionIssueIKZUUDTest {
         replies.add(sb.toString());
 
         new HierarchicalCompressionStrategy().compress(chatModel, 1, trace,
-                java.util.Collections.singletonList(ChatMessage.ofAssistant("A")));
+                java.util.Collections.singletonList(ChatMessage.ofAssistant("A")), null);
 
-        String stored = (String) extras.get("agent:summary:hierarchical");
-        System.out.println("stored summary chars=" + stored.length() + ", original chars=" + sb.length());
-        assertTrue(stored.endsWith("...[Truncated]"));
-        assertFalse(stored.contains("NEXT-ACTION-MARKER"), "最后一段“下一步”被截掉");
+        // 旧默认 500 Token 会截掉这份摘要的“下一步”；现在完整保留
+        assertEquals(sb.toString(), extras.get("agent:summary:hierarchical"));
     }
 
     private static int count(String text, String sub) {

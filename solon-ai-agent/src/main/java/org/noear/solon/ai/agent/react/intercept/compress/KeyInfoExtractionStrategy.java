@@ -19,6 +19,7 @@ import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.intercept.CompressionContext;
 import org.noear.solon.ai.agent.react.intercept.CompressionStrategy;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.message.ChatMessage;
@@ -42,6 +43,23 @@ public class KeyInfoExtractionStrategy implements CompressionStrategy {
     // 1. 系统指令：定义提取协议和专家身份（为 null 时按语言使用内置文案）
     private String systemInstruction;
 
+    // 是否把本轮任务作为只读锚点交给摘要模型（gitee IKZUUD）
+    private boolean taskAnchor = true;
+
+    /**
+     * 是否把本轮任务作为只读锚点交给摘要模型（默认 true）
+     *
+     * @since 4.2.1
+     */
+    public KeyInfoExtractionStrategy taskAnchor(boolean taskAnchor) {
+        this.taskAnchor = taskAnchor;
+        return this;
+    }
+
+    private String taskAnchorOf(ReActTrace trace) {
+        return taskAnchor ? CompressionUtil.taskAnchor(trace, CompressionUtil.DEFAULT_TASK_ANCHOR_MAX_TOKENS) : "";
+    }
+
     public KeyInfoExtractionStrategy systemInstruction(String systemInstruction) {
         this.systemInstruction = systemInstruction;
         return this;
@@ -61,7 +79,8 @@ public class KeyInfoExtractionStrategy implements CompressionStrategy {
     }
 
     @Override
-    public ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace, List<ChatMessage> messagesToCompress) {
+    public ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace,
+                                List<ChatMessage> messagesToCompress, CompressionContext context) {
         if (messagesToCompress == null || messagesToCompress.isEmpty()) {
             return null;
         }
@@ -83,6 +102,7 @@ public class KeyInfoExtractionStrategy implements CompressionStrategy {
                     getSystemInstruction(locale),
                     KeyInfoExtractionStrategy.class.getSimpleName(),
                     CompressionUtil.DEFAULT_MAX_TOOL_RESULT_LENGTH,
+                    taskAnchorOf(trace),
                     AgentI18n.get(locale, AgentI18nKeys.COMPRESS_KEYINFO_USER_PREFIX) + "\n",
                     "\n\n" + AgentI18n.get(locale, AgentI18nKeys.COMPRESS_KEYINFO_USER_SUFFIX));
 

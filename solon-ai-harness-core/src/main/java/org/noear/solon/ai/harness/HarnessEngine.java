@@ -34,9 +34,7 @@ import org.noear.solon.ai.agent.react.intercept.HITLInterceptor;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.intercept.CompressionStrategy;
 import org.noear.solon.ai.agent.react.intercept.StopLoopInterceptor;
-import org.noear.solon.ai.agent.react.intercept.compress.CompositeCompressionStrategy;
 import org.noear.solon.ai.agent.react.intercept.compress.HierarchicalCompressionStrategy;
-import org.noear.solon.ai.agent.react.intercept.compress.KeyInfoExtractionStrategy;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.ChatModel;
@@ -1847,6 +1845,9 @@ public class HarnessEngine {
         return null;
     }
 
+    /** 默认压缩拦截器的消息数触发滞后系数 */
+    static final double DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR = 1.2D;
+
     private HarnessEngine(HarnessOptions options) {
         this.options = options;
         this.sessionControl = new SessionControl(this, options, options.commandRegistry);
@@ -1854,15 +1855,23 @@ public class HarnessEngine {
 
         //上下文压缩拦截器默认处理
         if (options.getCompressionInterceptor() == null) {
-            CompressionStrategy strategy = new CompositeCompressionStrategy()
-                    .addStrategy(new KeyInfoExtractionStrategy())      // 提取干货（去水）
-                    .addStrategy(new HierarchicalCompressionStrategy()); // 滚动更新摘要
+            // 单一层级滚动摘要：每次压缩只调用一次模型，上下文里只有一份摘要。
+            // 不再默认叠加 KeyInfoExtractionStrategy：两份摘要高度重叠，且会把上一代摘要当历史重复提取（gitee IKZUUD）。
+            // 需要组合策略时，通过 Builder.compressionInterceptor(...) 自行装配。
+            CompressionStrategy strategy = new HierarchicalCompressionStrategy();
 
-            options.setCompressionInterceptor(new ContextCompressionInterceptor(
+            ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
                     options.getCompressionMaxMessages(),
                     options.getCompressionMaxContextRatio(),
                     options.getModelRetries(),
-                    strategy));
+                    strategy);
+            // 消息数滞后：压缩后收敛到 maxMessages，超过 1.2 倍才再次触发。
+            // 否则达到上限后每轮推理（新增 assistant + tool）都会触发一次摘要调用，摘要被反复改写。
+            interceptor.setMessageTriggerFactor(DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR);
+            // Builder.compressionDefaultContextLength(...) 只写入 options，构建时必须下发到拦截器；
+            // 否则未配置 contextLength 的模型始终按拦截器自身默认值（128k）计算阈值
+            interceptor.setDefaultContextLength(options.getCompressionDefaultContextLength());
+            options.setCompressionInterceptor(interceptor);
         }
 
         //停止循环拦截器默认处理（task_wait 是合法的长轮询：同参反复等待、无参逐个收结果都不是死循环；

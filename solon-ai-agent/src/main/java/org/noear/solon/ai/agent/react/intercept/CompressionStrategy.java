@@ -34,8 +34,11 @@ public interface CompressionStrategy {
      * <p>入参列表及其中消息均视为只读；实现不得修改共享消息，且应优先返回新构造的结果。
      * 编排器会把返回值投影为脱离原对象的安全压缩消息。</p>
      *
-     * @param messagesToCompress 判定为“过期”的消息段
+     * @param messagesToCompress 判定为“过期”的消息段（只读）
+     * @param context            本次压缩的请求上下文（系统提示、完整工作记忆、估算 Token、上下文窗口、是否强制压缩）；
+     *                           可为 null（例如直接调用策略时），此时实现应退化为只依据 {@code messagesToCompress} 工作
      * @return 返回一条包含压缩结果的消息（通常是 UserMessage），若返回 null 则仅执行物理截断
      */
-    ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace, List<ChatMessage> messagesToCompress);
+    ChatMessage compress(ChatModel chatModel, int maxRetries, ReActTrace trace,
+                         List<ChatMessage> messagesToCompress, CompressionContext context);
 }
