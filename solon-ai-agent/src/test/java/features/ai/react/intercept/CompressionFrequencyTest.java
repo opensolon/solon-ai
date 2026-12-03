@@ -71,26 +71,29 @@ public class CompressionFrequencyTest {
         return min;
     }
 
+    /** 不抖动的判据：相邻两次压缩至少间隔这么多轮 */
+    private static final int MIN_GAP = 5;
+
     @Test
     public void smallContextLongSummaryDoesNotThrash() {
-        // 32k 上下文 + 接近 2000 Token 上限的长摘要：旧行为每 2 轮压缩一次
+        // 32k 上下文 + 长摘要：旧行为每 2~3 轮压缩一次
         List<Integer> turns = run(32_000, 1500, null, 1.2);
         assertTrue(turns.size() >= 3, "应发生多次压缩: " + turns);
-        assertTrue(minGap(turns) >= 5, "压缩间隔过短（抖动）: " + turns);
+        assertTrue(minGap(turns) >= MIN_GAP, "压缩间隔过短（抖动）: " + turns);
     }
 
     @Test
     public void smallContextShortSummaryDoesNotThrash() {
         List<Integer> turns = run(32_000, 20, null, 1.2);
         assertTrue(turns.size() >= 3, "应发生多次压缩: " + turns);
-        assertTrue(minGap(turns) >= 5, "压缩间隔过短（抖动）: " + turns);
+        assertTrue(minGap(turns) >= MIN_GAP, "压缩间隔过短（抖动）: " + turns);
     }
 
     @Test
     public void ratioOneKeepsOldBehaviorAndThrashes() {
-        // 故障注入：关掉滞后（1.0 = 旧行为），本测试的判据必须能识别出抖动
+        // 故障注入：关掉滞后（1.0 = 旧行为），上面两个用例的判据必须能识别出抖动
         List<Integer> turns = run(32_000, 1500, 1.0, 1.2);
-        assertTrue(minGap(turns) <= 2, "1.0 应复现旧的频繁压缩: " + turns);
+        assertTrue(minGap(turns) < MIN_GAP, "1.0 应复现旧的频繁压缩: " + turns);
     }
 
     @Test

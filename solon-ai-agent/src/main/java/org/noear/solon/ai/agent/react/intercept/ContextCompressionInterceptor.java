@@ -88,8 +88,9 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     private static final int MAX_REQUEST_PREPARATION_RESERVE = 2_000;
     // 摘要预算过小时不生成只有标点/截断标记的无意义摘要。
     private static final int MIN_SUMMARY_TOKENS = 32;
-    // 摘要预留下限（与 HierarchicalCompressionStrategy 默认上限一致；交接记录通常 1000~1500 Token）
-    private static final int MIN_SUMMARY_RESERVE = 2_000;
+    // 摘要预留下限（与 HierarchicalCompressionStrategy 默认上限一致）。
+    // 实测交接记录（cl100k 口径）中位约 1800、p90 约 2300 Token：上限 2000 时约 1/3 被截断，2500 时约 5%（gitee IKZUUD）
+    private static final int MIN_SUMMARY_RESERVE = 2_500;
     // 收敛时截短最新一组工具结果，每条至少保留的 Token 数
     private static final int MIN_SHRINK_TOKENS = 128;
 
@@ -489,7 +490,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             int totalTarget = (int) (compressionBudget * tokenTargetRatio);
             variableTarget = Math.min(availableTokens, Math.max(totalTarget - fixedTokens, availableTokens / 2));
         }
-        // 摘要预留：至少 MIN_SUMMARY_RESERVE（交接记录通常 1000~1500 Token，只给可用预算的 10% 时
+        // 摘要预留：至少 MIN_SUMMARY_RESERVE（交接记录中位约 1800 Token，只给可用预算的 10% 时
         // 32k 窗口有近半数摘要被截断），但不超过可变目标的一半，给近期原文留位。
         // 没有压缩策略时不会生成新摘要，沿用原预留（只为可能保留的旧摘要留位）。
         int summaryReserve = Math.min(availableTokens, Math.max(200, (int) (availableTokens * 0.1)));

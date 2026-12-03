@@ -1878,7 +1878,8 @@ public class HarnessEngine {
         //自定义的拦截器不替用户改，由用户自行 excludeTools）
         if (options.getStopLoopInterceptor() == null) {
             options.setStopLoopInterceptor(new StopLoopInterceptor(3, 8)
-                    .excludeTools(TaskTalent.TOOL_TASK_WAIT));
+                    .excludeTools(TaskTalent.TOOL_TASK_WAIT,
+                            TerminalTalent.TOOL_BASH_WAIT));
         }
 
         //人工介入拉截器默认处理
