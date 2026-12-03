@@ -135,6 +135,10 @@ public class ReActOptionsAmend extends ModelOptionsAmend<ReActOptionsAmend, ReAc
         return this;
     }
 
+    public int getMaxTurns() {
+        return options.getMaxTurns();
+    }
+
     /**
      * @deprecated 4.2.1 此方法已无用
      */
