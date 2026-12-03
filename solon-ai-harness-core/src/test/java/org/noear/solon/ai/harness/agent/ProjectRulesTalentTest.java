@@ -162,7 +162,6 @@ public class ProjectRulesTalentTest {
         HarnessEngine.Builder builder = HarnessEngine.of(ws.toString(), HH)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .sessionProvider((id, parentId, create) -> create
                         ? sessions.computeIfAbsent(id, InMemoryAgentSession::of)
                         : sessions.get(id));

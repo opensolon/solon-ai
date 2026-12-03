@@ -48,6 +48,8 @@ public class TaskTalentResumeSuccessTest {
     private HttpServer server;
     /** 脚本：每次模型请求取一条（"429" / "tool" / "answer"） */
     private final Deque<String> script = new ConcurrentLinkedDeque<>();
+    /** 每次请求的请求体（去空格） */
+    private final List<String> bodies = new ArrayList<>();
 
     @BeforeEach
     public void start() throws IOException {
@@ -62,17 +64,22 @@ public class TaskTalentResumeSuccessTest {
     }
 
     private void handle(HttpExchange ex) throws IOException {
-        boolean stream = readBody(ex.getRequestBody()).replace(" ", "").contains("\"stream\":true");
+        String reqBody = readBody(ex.getRequestBody()).replace(" ", "");
+        bodies.add(reqBody);
+        boolean stream = reqBody.contains("\"stream\":true");
         String step = script.poll();
         if (step == null || "429".equals(step)) {
             send(ex, 429, "application/json", "{\"error\":{\"message\":\"rate limited\",\"type\":\"rate_limit\"}}");
             return;
         }
 
-        String message = "tool".equals(step)
-                ? "\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"no_such_tool\",\"arguments\":\"{}\"}}]"
+        // "toolText"：同一条消息既有文字又有工具调用（收尾回合不理会 tool_choice=none 的模型）
+        boolean toolCall = "tool".equals(step) || "toolText".equals(step);
+        String message = toolCall
+                ? "\"role\":\"assistant\",\"content\":" + ("toolText".equals(step) ? "\"summary\"" : "null")
+                    + ",\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"no_such_tool\",\"arguments\":\"{}\"}}]"
                 : "\"role\":\"assistant\",\"content\":\"done\"";
-        String finish = "tool".equals(step) ? "tool_calls" : "stop";
+        String finish = toolCall ? "tool_calls" : "stop";
         String usage = "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}";
 
         if (stream) {
@@ -117,7 +124,6 @@ public class TaskTalentResumeSuccessTest {
         HarnessEngine engine = HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .extensionAdd(new HarnessExtension() {
                     @Override
                     public void onRequestAssemble(HarnessEngine engine, String agentName, boolean isDelegated, ReActOptionsAmend o) {
@@ -185,23 +191,51 @@ public class TaskTalentResumeSuccessTest {
         TaskTalent talent = engine.getTaskTalent();
         ReActTrace parent = ReActTrace.getCurrent(engine.getSession("s1").getContext());
 
-        // 第 1 回合调工具，第 2 回合超出上限 1 → 回合用尽
+        // 第 1 回合调工具；第 2 回合超出上限 1 → 收尾回合（停用工具，模型用文字总结）→ 回合用尽
         script.add("tool");
+        script.add("answer");
         ToolResult failed = talent.task(op(null, "p1"), ws.toString(), "s1", null);
         assertTrue(failed.isError(), failed.getContent());
         assertTrue(failed.getContent().contains("<failure_kind>max_turns</failure_kind>"), failed.getContent());
+        assertTrue(failed.getContent().contains("done"), "收尾总结作为结果：" + failed.getContent());
+        assertFalse(bodies.get(0).contains("\"tool_choice\""), "正常回合不限制工具");
+        assertTrue(bodies.get(1).contains("\"tool_choice\":\"none\""), "收尾回合停用工具：" + bodies.get(1));
+        assertTrue(bodies.get(1).contains("\"tools\""), "收尾回合照常带工具定义（保住缓存前缀）");
+        assertTrue(bodies.get(1).contains("MAXIMUM") || bodies.get(1).contains("最大回合数"), "带收尾提示");
         String id = taskIdOf(failed);
         long afterFirst = parent.getMetrics().getTotalTokens();
-        assertEquals(15, afterFirst, "首次执行一回合用量");
+        assertEquals(30, afterFirst, "首次执行两回合（含收尾）用量");
 
         // 续跑：已用回合数之上再给一份预算，否则第一回合就会再次用尽
         script.add("answer");
         ToolResult ok = talent.task(op(id, "继续"), ws.toString(), "s1", null);
         assertFalse(ok.isError(), ok.getContent());
+        assertFalse(bodies.get(2).contains("\"tool_choice\""), "续跑拿到新预算，不再是收尾回合");
 
         ReActTrace sub = TaskTalent.subtaskTraceOf(engine.getSessionProvider().getSession(id, null, false));
-        assertEquals(30, sub.getMetrics().getTotalTokens(), "子 trace 指标累计");
-        assertEquals(30, parent.getMetrics().getTotalTokens(), "父 trace 只加本次增量");
+        assertEquals(45, sub.getMetrics().getTotalTokens(), "子 trace 指标累计");
+        assertEquals(45, parent.getMetrics().getTotalTokens(), "父 trace 只加本次增量");
+    }
+
+    /** 收尾回合模型仍调工具：不执行；带了文字就用它作答，没文字才报回合用尽 */
+    @Test
+    public void lastTurnToolCallUsesTextOrReportsMaxTurns() throws Exception {
+        HarnessEngine engine = engine(1);
+        TaskTalent talent = engine.getTaskTalent();
+
+        script.add("tool");
+        script.add("toolText");
+        ToolResult withText = talent.task(op(null, "p1"), ws.toString(), "s1", null);
+        assertTrue(withText.getContent().contains("<failure_kind>max_turns</failure_kind>"), withText.getContent());
+        assertTrue(withText.getContent().contains("summary"), "用同条消息里的文字作答：" + withText.getContent());
+        assertFalse(withText.getContent().contains("Maximum turns reached"), withText.getContent());
+        assertEquals(2, bodies.size(), "收尾回合的工具调用不执行，不再请求模型");
+
+        script.add("tool");
+        script.add("tool");
+        ToolResult noText = talent.task(op(null, "p2"), ws.toString(), "s1", null);
+        assertTrue(noText.getContent().contains("Maximum turns reached (1)"), noText.getContent());
+        assertEquals(4, bodies.size());
     }
 
     /** 完成后追问：保留上次的答案，追问追加其后，子代理带着完整上下文回答；父 trace 只加本次增量 */

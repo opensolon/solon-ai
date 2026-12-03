@@ -640,15 +640,18 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         }
 
         /**
-         * 单次任务允许的最大推理回合数（防止死循环）
+         * 单次任务允许的最大推理回合数（0 或负数表示不限；到上限时停用工具，让模型用文字收尾）
          */
         public Builder maxTurns(int val) {
             config.getDefaultOptions().setMaxTurns(val);
             return this;
         }
 
+        /**
+         * @deprecated 4.2.1 此方法已无用
+         */
+        @Deprecated
         public Builder autoRethink(boolean val) {
-            config.getDefaultOptions().setAutoRethink(val);
             return this;
         }
 

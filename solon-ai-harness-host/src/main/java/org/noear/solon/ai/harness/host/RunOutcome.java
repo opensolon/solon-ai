@@ -112,7 +112,8 @@ public final class RunOutcome {
     }
 
     /**
-     * ReAct 是否异常结束（如超出 maxTurns 被强制收尾）。流本身正常结束，所以结束方式仍是 COMPLETED；
+     * ReAct 是否异常结束（如模型调用失败、空响应重试耗尽、回合用尽后收尾也没收住）。
+     * 回合用尽但模型已用文字收尾不算异常（是否用尽看 {@code ReActTrace#isMaxTurnsReached()}）。流本身正常结束，所以结束方式仍是 COMPLETED；
      * 此时 {@link #getResultText()} 可能是半成品，宿主通常应改用安全文案、按失败计费或提示用户。
      */
     public boolean isAbnormal() {

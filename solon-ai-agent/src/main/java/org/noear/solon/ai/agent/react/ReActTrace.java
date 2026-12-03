@@ -392,6 +392,16 @@ public class ReActTrace implements AgentTrace {
     }
 
     /**
+     * 是否用尽了最大回合数（已进入停用工具的收尾回合；不限时恒为 false）
+     *
+     * @since 4.2.1
+     */
+    public boolean isMaxTurnsReached() {
+        int maxTurns = options == null ? 0 : options.getMaxTurns();
+        return maxTurns > 0 && getTurnCount() > maxTurns;
+    }
+
+    /**
      * 递增回合数
      */
     public int nextTurn() {

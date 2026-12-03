@@ -93,8 +93,7 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | HTTP | `httpProxy(host, port)` / `httpProxy(Proxy)` | 直连 | 引擎级代理；传 `null`（Proxy 形式）表示直连 |
 | HTTP | `httpCustomizeAdd(Consumer<HttpUtils>)` | — | 每次 LLM 请求创建 `HttpUtils` 后执行，可覆盖/追加 proxy、header、timeout 等 |
 | HTTP | `httpCustomizeSet(Consumer<HttpUtils>)` | — | 同上，但替换既有钩子 |
-| 推理 | `maxTurns(Integer)` | `20` | 最大推理-行动轮次 |
-| 推理 | `autoRethink(Boolean)` | `true` | 失败后自动重试 |
+| 推理 | `maxTurns(Integer)` | `0` | 最大推理-行动轮次（0 不限；到上限时停用工具，让模型用文字总结收尾） |
 | 历史 | `sessionWindowSize(Integer)` | `12` | 带最近 N 条历史消息（只对 `simple` 策略有效；`0` 表示所有策略都不带历史） |
 | 历史 | `historyPolicy(HistoryPolicy)` | `simple` | 引擎缺省的会话历史策略（§1.7） |
 | 历史 | `compressionThreshold(maxMessages, maxContextRatio)` | `100` / `0.75` | 触发历史压缩的阈值 |

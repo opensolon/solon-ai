@@ -73,7 +73,6 @@ class HarnessEngineBuilderTest {
                 .systemPrompt("sys")
                 .userAgent("ua")
                 .maxTurns(7)
-                .autoRethink(false)
                 .sessionWindowSize(3)
                 .compressionThreshold(20, 0.4d)
                 .compressionDefaultContextLength(9_000L)
@@ -99,7 +98,6 @@ class HarnessEngineBuilderTest {
         assertEquals("sys", e.getSystemPrompt());
         assertEquals("ua", e.getUserAgent());
         assertEquals(7, e.getMaxTurns());
-        assertFalse(e.isAutoRethink());
         assertEquals(3, e.getSessionWindowSize());
         assertEquals(20, e.getCompressionMaxMessages());
         assertEquals(0.4d, e.getCompressionMaxContextRatio(), 1e-9);

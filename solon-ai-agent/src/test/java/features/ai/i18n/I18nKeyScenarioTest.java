@@ -72,10 +72,10 @@ public class I18nKeyScenarioTest {
 
     // ==================== ReAct：推理 ====================
 
-    static class RethinkOptions extends ReActOptions {
+    static class LastTurnOptions extends ReActOptions {
         private final Locale locale;
 
-        RethinkOptions(ChatModel chatModel, Locale locale) {
+        LastTurnOptions(ChatModel chatModel, Locale locale) {
             super(chatModel);
             this.locale = locale;
         }
@@ -91,33 +91,33 @@ public class I18nKeyScenarioTest {
         }
 
         @Override
-        public boolean isAutoRethink() {
-            return true;
-        }
-
-        @Override
         public int getMaxTurns() {
             return 1;
         }
     }
 
     @Test
-    public void reason_rethink() throws Throwable {
+    @SuppressWarnings("unchecked")
+    public void reason_maxTurns() throws Throwable {
         for (Locale l : LOCALES) {
             ReActRuntimeI18nTest.ReasonEnv env = new ReActRuntimeI18nTest.ReasonEnv(l);
-            ReActOptions options = new RethinkOptions(env.chatModel, l);
+            ReActOptions options = new LastTurnOptions(env.chatModel, l);
             when(env.trace.getOptions()).thenReturn(options);
+            // 上限 1：第 2 回合是收尾回合
+            when(env.trace.nextTurn()).thenReturn(2);
+            when(env.trace.isMaxTurnsReached()).thenReturn(true);
             env.respond("{\"role\":\"assistant\",\"content\":\"ok\"}");
 
-            String expected = FrozenMessages.of(l).fmt(AgentI18nKeys.REACT_REASON_RETHINK, "turn", 1);
-            String actual = null;
+            ArgumentCaptor<List<ChatMessage>> captor = ArgumentCaptor.forClass(List.class);
+            verify(env.chatModel).prompt(captor.capture());
+            List<ChatMessage> sent = captor.getValue();
+
+            String expected = FrozenMessages.of(l).fmt(AgentI18nKeys.REACT_REASON_MAX_TURNS, "max_turns", 1);
+            // 收尾提示是请求的最后一条，且不写工作记忆
+            assertText(l, expected, sent.get(sent.size() - 1).getContent());
             for (ChatMessage m : env.workingMemory.getMessages()) {
-                if (expected.equals(m.getContent())) {
-                    actual = m.getContent();
-                }
+                Assertions.assertNotEquals(expected, m.getContent(), l + "");
             }
-            Assertions.assertNotNull(actual, l + ": rethink prompt not found");
-            assertText(l, expected, actual);
         }
     }
 

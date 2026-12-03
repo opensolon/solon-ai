@@ -1537,7 +1537,7 @@ public class TaskTalent extends AbsTalent {
 
                 final ReActTrace prior = session.getContext().getAs(traceKey);
                 final ReActRequest request;
-                final int maxTurns;
+                final int usedTurns;
 
                 if (resume) {
                     // 上次按停止结束留下的标记：这次重新开始，不能沿用
@@ -1547,12 +1547,10 @@ public class TaskTalent extends AbsTalent {
                     sealRun(prior, asString(subtaskMeta(session).get("parentCallId")));
                     // 有可续的进度已在 openForResume 校验过
                     prepareResume(prior, session, plan.op.prompt);
-                    // 回合计数不随续跑归零：在已用回合数上再给一份完整预算。
-                    // autoRethink 下同样要设：否则上限回到初始值，续跑第一回合就越过反思阈值、被插入一条反思提示
-                    maxTurns = prior.getTurnCount() + agent.getConfig().getDefaultOptions().getMaxTurns();
+                    usedTurns = prior.getTurnCount();
                     request = agent.prompt();
                 } else {
-                    maxTurns = 0;
+                    usedTurns = 0;
                     Prompt originalPrompt = Prompt.of(plan.op.prompt);
                     originalPrompt.attrs().computeIfAbsent(ChatSession.ATTR_SESSIONID, k -> session.getSessionId());
                     request = agent.prompt(originalPrompt);
@@ -1572,8 +1570,9 @@ public class TaskTalent extends AbsTalent {
                         }
                     }
 
-                    if (maxTurns > 0) {
-                        o.maxTurns(maxTurns);
+                    // 回合计数不随续跑归零：有上限时（代理缺省或扩展设的），在已用回合数上再给一份完整预算
+                    if (usedTurns > 0 && o.getMaxTurns() > 0) {
+                        o.maxTurns(usedTurns + o.getMaxTurns());
                     }
 
                     o.interceptorAdd(new StopGuard(ctx));
@@ -1803,7 +1802,7 @@ public class TaskTalent extends AbsTalent {
         }
 
         ReActTrace trace = agentEnd.getTrace();
-        if (trace != null && trace.getOptions() != null && trace.getTurnCount() > trace.getOptions().getMaxTurns()) {
+        if (trace != null && trace.isMaxTurnsReached()) {
             return "max_turns";
         }
 

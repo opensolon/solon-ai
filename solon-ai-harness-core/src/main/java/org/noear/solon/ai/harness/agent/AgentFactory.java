@@ -72,7 +72,6 @@ public class AgentFactory {
         builder.name(agentDefinition.getName());
         builder.retryConfig(engine.getModelRetries(), 1000L);
         builder.maxTurns(engine.getMaxTurns());
-        builder.autoRethink(engine.isAutoRethink());
         builder.sessionWindowSize(engine.getSessionWindowSize());
         builder.defaultInterceptorAdd(engine.getCompressionInterceptor());
         builder.defaultInterceptorAdd(9, engine.getStopLoopInterceptor());

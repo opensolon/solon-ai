@@ -63,8 +63,8 @@ public final class AgentI18nKeys {
     public static final String SIMPLE_PROMPT_INSTRUCTION_TITLE = "simple.prompt.instruction.title";
 
     // ---- ReAct runtime: ReasonTask ----
-    /** 占位符：{@code {turn}} */
-    public static final String REACT_REASON_RETHINK = "react.reason.rethink";
+    /** 占位符：{@code {max_turns}} */
+    public static final String REACT_REASON_MAX_TURNS = "react.reason.max_turns";
     /** 占位符：{@code {turn}}, {@code {attempt}} */
     public static final String REACT_REASON_FORMAT_FIX = "react.reason.format_fix";
     /** 占位符：{@code {turn}}, {@code {attempt}} */

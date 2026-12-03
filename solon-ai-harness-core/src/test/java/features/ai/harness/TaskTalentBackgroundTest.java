@@ -194,7 +194,6 @@ public class TaskTalentBackgroundTest {
         return HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .sessionProvider((id, parentId, create) -> create ? sessions.computeIfAbsent(id, InMemoryAgentSession::of) : sessions.get(id))
                 .extensionAdd(new HarnessExtension() {
                     @Override

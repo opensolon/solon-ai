@@ -254,7 +254,6 @@ public class AgentPermissionGuardTest {
         return HarnessEngine.of(ws.toString(), ".soloncode/")
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .sessionProvider((id, parentId, create) -> create
                         ? sessions.computeIfAbsent(id, InMemoryAgentSession::of)
                         : sessions.get(id))

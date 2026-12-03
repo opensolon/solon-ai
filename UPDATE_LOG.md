@@ -33,6 +33,9 @@
 * 修复 solon-ai-agent `ContextCompressionInterceptor` 最新一组消息（如一轮并行读多个大文件）单独超过预算时被整组删除或整组交给摘要的问题：参照 opencode“最新一轮只缩短不省略”，最新一组始终原样保留，收敛时按比例截短其中的工具结果（头尾保留），仍放不下才删除（gitee IKZUUD）
 * 优化 solon-ai-agent `ContextCompressionInterceptor` 过期区与保护段合并为一次摘要调用（原来各调一次、各分一半摘要预算，摘要容易被截断）；有压缩策略时摘要预留至少 2500 Token（原为可用预算的 10%，32k 上下文实测近半数摘要被截断），但不超过本次可变目标的一半；无策略时预留不变（有行为变化，gitee IKZUUD）
 * 修复 solon-ai-harness `HarnessEngine.Builder.compressionDefaultContextLength(...)` 构建时未下发到默认压缩拦截器的问题（原来只有运行时调用 `setCompressionDefaultContextLength` 才生效，未配置 contextLength 的模型一直按 128k 计算阈值）（有行为变化）
+* 调整 solon-ai-agent 移除 `autoRethink`（`ReActAgent.Builder` / `ReActOptionsAmend.autoRethink`、`ReActOptions.isAutoRethink` / `addMaxTurns` / `getInitialMaxTurns` / `getInitialMaxSteps`、文案 `react.reason.rethink`）；`maxTurns` 小于等于 0 表示不限，超出上限后不再直接报错，而是再给一个收尾回合：工具定义照带、`tool_choice=none`，并在请求末尾追加收尾提示（`react.reason.max_turns`，不写工作记忆），让模型用文字总结已完成与未完成的工作（参考 opencode `steps`）；收尾回合模型仍调工具时不执行：同一条消息里写了文字就用它作答，没写才按原文案结束（**不兼容变更**，有行为变化）
+* 添加 solon-ai-agent `ReActTrace.isMaxTurnsReached()`、`ReActOptionsAmend.getMaxTurns()`
+* 调整 solon-ai-harness 移除 `autoRethink`（`Builder.autoRethink`、`HarnessEngine.isAutoRethink`），`maxTurns` 缺省由 20 改为 0（不限；原缺省开着 autoRethink，实际也不受限）；子代理续跑按实际生效的上限（含扩展设的）在已用回合上再给一份预算；`failure_kind=max_turns` 改用 `isMaxTurnsReached()` 判定（**不兼容变更**）
 * 调整 solon-ai-harness 默认压缩策略由 `KeyInfoExtraction + Hierarchical` 组合改为单一 `HierarchicalCompressionStrategy`（每次压缩由 2 次模型调用降为 1 次，上下文里不再有“已确认的关键信息”一节；需要组合策略时用 `Builder.compressionInterceptor(...)` 自行装配），并设消息数触发滞后 1.2（达到上限后不再每轮都压缩）（有行为变化，gitee IKZUUD）
 
 ### v4.2.0

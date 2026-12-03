@@ -194,8 +194,7 @@ class HarnessEngineAccessorTest {
     @Test
     void defaultConfigValuesAreExposedThroughEngine() {
         HarnessEngine e = bareEngine();
-        assertEquals(20, e.getMaxTurns());
-        assertTrue(e.isAutoRethink());
+        assertEquals(0, e.getMaxTurns(), "缺省不限");
         assertEquals(12, e.getSessionWindowSize());
         assertEquals(100, e.getCompressionMaxMessages());
         assertEquals(0.75d, e.getCompressionMaxContextRatio(), 1e-9);

@@ -92,15 +92,9 @@ public class ReActOptions implements NonSerializable {
     private String talentInstruction;
 
     /**
-     * 最大推理回合数（防止死循环）
+     * 最大推理回合数（0 或负数表示不限；到上限的那一回合停用工具，让模型用文字收尾）
      */
-    private int maxTurns = 8; //初始 maxTurns
-    private int maxTurnsNew = 0; //被改过后的 maxTurns
-
-    /**
-     * 自动反思
-     */
-    private boolean autoRethink = false;
+    private int maxTurns = 0;
 
     /**
      * 最大重试次数
@@ -159,7 +153,6 @@ public class ReActOptions implements NonSerializable {
 
         tmp.chatModel = chatModel;
         tmp.maxTurns = maxTurns;
-        tmp.autoRethink = autoRethink;
         tmp.maxRetries = maxRetries;
         tmp.retryDelayMs = retryDelayMs;
         tmp.sessionWindowSize = sessionWindowSize;
@@ -288,21 +281,6 @@ public class ReActOptions implements NonSerializable {
         this.maxTurns = val;
     }
 
-    public void addMaxTurns(int val) {
-        if (maxTurnsNew > 0) {
-            this.maxTurnsNew += val;
-        } else {
-            this.maxTurnsNew = maxTurns + val;
-        }
-    }
-
-    /**
-     * 自动反思
-     */
-    protected void setAutoRethink(boolean autoRethink) {
-        this.autoRethink = autoRethink;
-    }
-
     protected void setOutputSchema(String val) {
         this.outputSchema = val;
     }
@@ -414,26 +392,10 @@ public class ReActOptions implements NonSerializable {
     }
 
     /**
-     * 初始 maxTurns 值
+     * 最大推理回合数（0 或负数表示不限）
      */
-    public int getInitialMaxTurns() {
-        return maxTurns;
-    }
-
     public int getMaxTurns() {
-        if (maxTurnsNew > 0) {
-            return maxTurnsNew;
-        } else {
-            return maxTurns;
-        }
-    }
-
-    /**
-     * @deprecated 4.0 Use {@link #getInitialMaxTurns()} instead.
-     */
-    @Deprecated
-    public int getInitialMaxSteps() {
-        return getInitialMaxTurns();
+        return maxTurns;
     }
 
     /**
@@ -444,8 +406,12 @@ public class ReActOptions implements NonSerializable {
         return getMaxTurns();
     }
 
+    /**
+     * @deprecated 4.2.1 此方法已无用
+     */
+    @Deprecated
     public boolean isAutoRethink() {
-        return autoRethink;
+        return true;
     }
 
     public int getMaxRetries() {

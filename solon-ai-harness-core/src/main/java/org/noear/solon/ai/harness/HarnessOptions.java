@@ -84,10 +84,10 @@ class HarnessOptions implements NonSerializable {
     private Set<String> disallowedAgents = new CopyOnWriteArraySet<>();
 
     // ========== 执行控制 ==========
-    private volatile int maxTurns = 20;
+    /** 最大推理回合数（0 表示不限） */
+    private volatile int maxTurns = 0;
     /** 受理占位时限（毫秒）：handle 返回 TASK 后宿主始终不开流时，会话最多被占这么久 */
     private volatile long admissionTimeoutMs = AdmissionGate.DEFAULT_TIMEOUT_MS;
-    private volatile boolean autoRethink = true;
 
     // ========== 会话与压缩 ==========
     private volatile int sessionWindowSize = 12;
@@ -340,16 +340,6 @@ class HarnessOptions implements NonSerializable {
     void setMaxTurns(Integer maxTurns) {
         if (maxTurns != null) {
             this.maxTurns = maxTurns;
-        }
-    }
-
-    boolean isAutoRethink() {
-        return autoRethink;
-    }
-
-    void setAutoRethink(Boolean autoRethink) {
-        if (autoRethink != null) {
-            this.autoRethink = autoRethink;
         }
     }
 

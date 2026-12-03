@@ -73,8 +73,7 @@ class HarnessOptionsAccessorTest {
     @Test
     void defaultsMatchDocumentedContract() {
         HarnessOptions o = fresh();
-        assertEquals(20, o.getMaxTurns());
-        assertTrue(o.isAutoRethink());
+        assertEquals(0, o.getMaxTurns(), "缺省不限");
         assertEquals(12, o.getSessionWindowSize());
         assertEquals(100, o.getCompressionMaxMessages());
         assertEquals(0.75d, o.getCompressionMaxContextRatio(), 1e-9);
@@ -117,10 +116,6 @@ class HarnessOptionsAccessorTest {
         o.setAdmissionTimeoutMs(null);
         assertEquals(5_000L, o.getAdmissionTimeoutMs());
         assertThrows(IllegalArgumentException.class, () -> o.setAdmissionTimeoutMs(0L), "时限必须为正");
-
-        o.setAutoRethink(false);
-        o.setAutoRethink(null);
-        assertFalse(o.isAutoRethink());
 
         o.setSessionWindowSize(30);
         o.setSessionWindowSize(null);
@@ -465,7 +460,7 @@ class HarnessOptionsAccessorTest {
         // 与上方用例点名的 setter 集合比对
         List<String> covered = Arrays.asList(
                 "setSystemPrompt", "setUserAgent", "setHttpProxy", "setHttpCustomize",
-                "setMaxTurns", "setAdmissionTimeoutMs", "setAutoRethink", "setSessionWindowSize",
+                "setMaxTurns", "setAdmissionTimeoutMs", "setSessionWindowSize",
                 "setHistoryPolicy",
                 "setCompressionMaxMessages", "setCompressionMaxContextRatio",
                 "setCompressionDefaultContextLength",

@@ -125,7 +125,7 @@ public class ReActOptionsAmend extends ModelOptionsAmend<ReActOptionsAmend, ReAc
     }
 
     /**
-     * 设置单次任务最大推理回合数
+     * 设置单次任务最大推理回合数（0 或负数表示不限）
      */
     public ReActOptionsAmend maxTurns(int val) {
         if (LOG.isDebugEnabled()) {
@@ -135,8 +135,11 @@ public class ReActOptionsAmend extends ModelOptionsAmend<ReActOptionsAmend, ReAc
         return this;
     }
 
+    /**
+     * @deprecated 4.2.1 此方法已无用
+     */
+    @Deprecated
     public ReActOptionsAmend autoRethink(boolean val) {
-        options.setAutoRethink(val);
         return this;
     }
 

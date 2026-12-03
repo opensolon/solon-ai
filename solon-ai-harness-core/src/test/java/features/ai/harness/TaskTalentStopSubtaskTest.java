@@ -153,7 +153,6 @@ public class TaskTalentStopSubtaskTest {
         HarnessEngine engine = HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .sessionProvider((id, parentId, create) -> create ? sessions.computeIfAbsent(id, InMemoryAgentSession::of) : sessions.get(id))
                 .extensionAdd(new HarnessExtension() {
                     @Override
@@ -227,7 +226,6 @@ public class TaskTalentStopSubtaskTest {
         HarnessEngine engine = HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .extensionAdd(new HarnessExtension() {
                     @Override
                     public void onRequestAssemble(HarnessEngine engine, String agentName, boolean isDelegated, ReActOptionsAmend o) {
@@ -406,7 +404,6 @@ public class TaskTalentStopSubtaskTest {
         HarnessEngine.Builder builder = HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .extensionAdd(new HarnessExtension() {
                     @Override
                     public void onRequestAssemble(HarnessEngine engine, String agentName, boolean isDelegated, ReActOptionsAmend o) {
@@ -483,7 +480,6 @@ public class TaskTalentStopSubtaskTest {
         HarnessEngine engine = HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .sessionProvider((id, parentId, create) -> create
                         ? sessions.computeIfAbsent(id, k -> new FileAgentSession(k, dir))
                         : sessions.get(id))

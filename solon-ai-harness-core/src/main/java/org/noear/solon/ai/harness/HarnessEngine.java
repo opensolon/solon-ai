@@ -898,12 +898,19 @@ public class HarnessEngine {
         return options.getSystemPrompt();
     }
 
+    /**
+     * 最大推理回合数（0 表示不限，缺省 0）
+     */
     public int getMaxTurns() {
         return options.getMaxTurns();
     }
 
+    /**
+     * @deprecated 4.2.1 此方法已无用
+     */
+    @Deprecated
     public boolean isAutoRethink() {
-        return options.isAutoRethink();
+        return true;
     }
 
     public int getSessionWindowSize() {
@@ -2591,6 +2598,9 @@ public class HarnessEngine {
             return this;
         }
 
+        /**
+         * 最大推理回合数（0 表示不限，缺省 0；到上限时停用工具，让模型用文字收尾）
+         */
         public Builder maxTurns(Integer maxTurns) {
             options.setMaxTurns(maxTurns);
             return this;
@@ -2610,8 +2620,11 @@ public class HarnessEngine {
             return this;
         }
 
+        /**
+         * @deprecated 4.2.1 此方法已无用
+         */
+        @Deprecated
         public Builder autoRethink(Boolean autoRethink) {
-            options.setAutoRethink(autoRethink);
             return this;
         }
 

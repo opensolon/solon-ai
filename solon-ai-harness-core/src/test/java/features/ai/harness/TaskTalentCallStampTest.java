@@ -134,7 +134,6 @@ public class TaskTalentCallStampTest {
         return HarnessFixtures.builder(ws)
                 .modelAdd(model)
                 .defaultModel("srv")
-                .autoRethink(false)
                 .sessionProvider(fileProvider(ws.resolve("sessions")))
                 .extensionAdd(new HarnessExtension() {
                     @Override

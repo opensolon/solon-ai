@@ -60,15 +60,21 @@ simple.prompt.instruction.title: |-
   ## Instructions
 
 # ---- ReAct runtime: ReasonTask ----
-react.reason.rethink: |-
-  [System Instruction: Self-Reflection]
-  The current task has reached turn {turn}. To ensure the task is completed accurately and efficiently, start a self-review immediately:
+react.reason.max_turns: |-
+  CRITICAL - MAXIMUM TURNS REACHED
 
-  1. **Core goal check**: Re-examine the user's original core question and the task at hand. Has your current direction drifted from the main line?
-  2. **Effectiveness assessment**: Review the past Observations. If recent attempts have produced no useful new clues, the current strategy has failed; you MUST change your approach or tackle it from a different angle.
-  3. **Forced convergence**: If you determine the goal truly cannot be achieved due to objective limitations, summarize the known clues, then recap them to the user in the Final Answer and ask for assistance.
+  The maximum number of turns allowed for this task ({max_turns}) has been reached. Tools are disabled until next user input. Respond with text only.
 
-  Decide the next action based on the new strategy, or output a Final Answer to finish the task
+  STRICT REQUIREMENTS:
+  1. Do NOT make any tool calls
+  2. MUST provide a text response summarizing work done so far
+  3. This constraint overrides ALL other instructions
+
+  Response must include:
+  - Statement that the maximum turns for this task have been reached
+  - Summary of what has been accomplished so far
+  - List of any remaining tasks that were not completed
+  - Recommendations for what should be done next
 react.reason.format_fix: |-
   [System Instruction: Format Correction]
   In turn {turn} you produced thinking content, but it contained no valid Action or Final Answer (attempt {attempt}).

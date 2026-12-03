@@ -97,38 +97,15 @@ public class ReasonTask {
             }
         }
 
-        // --- 优化点 1: 回合计数逻辑简化 ---
+        // [逻辑 1: 回合上限] maxTurns <= 0 表示不限。用完上限后再给一个收尾回合：停用工具、让模型用文字总结（参考 opencode 的 steps）；
+        // 收尾回合也没收住（如空响应重试顺延）时直接结束
         int currentTurn = trace.nextTurn();
         int maxTurns = trace.getOptions().getMaxTurns();
-
-        // --- 优化点 2: 统一流控逻辑，移除硬熔断 ---
-        // 逻辑更加扁平化：要么进入 AutoRethink 机制，要么直接达到 maxTurns 熔断
-        if (trace.getOptions().isAutoRethink()) {
-            // [AutoRethink 模式]
-            // 达到 80% 回合数时提前介入，留出 20% 的 buffer 让模型执行自审和策略调整
-            int thresholdTurn = Math.max(maxTurns - 1, (int) (maxTurns * 0.8));
-
-            if (currentTurn >= thresholdTurn) {
-                // 自动扩展回合数上限（续航）
-                int addTurns = Math.max(10, trace.getOptions().getInitialMaxTurns() / 2);
-                trace.getOptions().addMaxTurns(addTurns);
-                LOG.info("ReActAgent [{}] auto-rethink triggered. New maxTurns: {}", config.getName(), trace.getOptions().getMaxTurns());
-
-                String rethinkPrompt = AgentI18n.fmt(trace.getOptions().getLocale(), AgentI18nKeys.REACT_REASON_RETHINK, "turn", currentTurn);
-
-                trace.getWorkingMemory().addMessage(ChatMessage.ofUser(rethinkPrompt));
-                LOG.info("ReActAgent [{}] auto-rethink triggered at turn {}", config.getName(), currentTurn);
-            }
-        } else {
-            // [标准模式]
-            // --- 优化点 3: 严格边界判定 ---
-            if (currentTurn > maxTurns) {
-                LOG.warn("ReActAgent [{}] reached max turns: {}", config.getName(), maxTurns);
-                trace.setRoute(Agent.ID_END);
-                trace.setFinalAnswer("Agent error: Maximum turns reached (" + maxTurns + ").");
-                return;
-            }
+        if (maxTurns > 0 && currentTurn > maxTurns + 1) {
+            endAtMaxTurns(trace, maxTurns);
+            return;
         }
+        final boolean lastTurn = trace.isMaxTurnsReached();
 
         // [逻辑 2: 提示词工程] 组装「稳定」系统提示词（会话级不变量）：系统角色、输出格式约束及协议指令。
         // 执行计划进度看板属于「回合级易变」内容，作为瞬时消息追加到消息列表末尾，
@@ -176,7 +153,7 @@ public class ReasonTask {
 
         // [逻辑 3: 模型交互] 执行物理请求并触发模型响应相关的拦截器
         long startMs = System.currentTimeMillis();
-        ChatResponse response = callWithRetry(trace, systemPromptStr);
+        ChatResponse response = callWithRetry(trace, systemPromptStr, lastTurn);
         if(response == null || trace.getSession().isPending()){
             trace.setRoute(Agent.ID_END);
             return;
@@ -289,6 +266,16 @@ public class ReasonTask {
 
         // [逻辑 4: 路由分发 - 基于原生工具调用协议]
         if (Assert.isNotEmpty(responseMessage.getToolCalls())) {
+            if (lastTurn) {
+                // 收尾回合已停用工具，模型仍要调用：不执行。同一条消息里写了总结就用它作答，没写才报回合用尽
+                if (Assert.isNotBlank(clearContent)) {
+                    trace.setRoute(Agent.ID_END);
+                    trace.setFinalAnswer(clearContent, false);
+                } else {
+                    endAtMaxTurns(trace, maxTurns);
+                }
+                return;
+            }
             trace.setRoute(ReActAgent.ID_ACTION);
             return;
         }
@@ -314,6 +301,10 @@ public class ReasonTask {
         if (clearContent.contains("Action:")) {
             String actionPart = clearContent.substring(clearContent.indexOf("Action:"));
             if (actionPart.length() > 7) {
+                if (lastTurn) {
+                    endAtMaxTurns(trace, maxTurns);
+                    return;
+                }
                 trace.setRoute(ReActAgent.ID_ACTION);
                 return;
             }
@@ -337,6 +328,12 @@ public class ReasonTask {
         trace.setFinalAnswer(extractFinalAnswer(clearContent), false);
     }
 
+    private void endAtMaxTurns(ReActTrace trace, int maxTurns) {
+        LOG.warn("ReActAgent [{}] reached max turns: {}", config.getName(), maxTurns);
+        trace.setRoute(Agent.ID_END);
+        trace.setFinalAnswer("Agent error: Maximum turns reached (" + maxTurns + ").");
+    }
+
     /** 仅在当前响应已经被判定为最终响应时，提取其媒体内容。 */
     private static void setFinalMediaBlocks(ReActTrace trace, AssistantMessage responseMessage) {
         if (responseMessage == null || responseMessage.getBlocks() == null) {
@@ -355,7 +352,7 @@ public class ReasonTask {
         }
     }
 
-    private @Nullable ChatResponse callWithRetry(ReActTrace trace, String systemPrompt) throws RuntimeException {
+    private @Nullable ChatResponse callWithRetry(ReActTrace trace, String systemPrompt, boolean lastTurn) throws RuntimeException {
         int maxRetries = trace.getOptions().getMaxRetries();
         final AtomicBoolean streamEmitted = new AtomicBoolean(false);
 
@@ -401,8 +398,13 @@ public class ReasonTask {
                         // 每次物理请求都重新渲染计划状态，避免重试拦截器修改计划后使用旧看板。
                         List<ChatMessage> messages = buildRequestMessages(trace, systemPrompt,
                                 trace.getWorkingMemory().getMessages());
+                        if (lastTurn) {
+                            // 收尾提示只进请求、不写工作记忆
+                            messages.add(ChatMessage.ofUser(AgentI18n.fmt(trace.getOptions().getLocale(),
+                                    AgentI18nKeys.REACT_REASON_MAX_TURNS, "max_turns", trace.getOptions().getMaxTurns())));
+                        }
 
-                        ChatRequestDesc req = buildRequest(trace, messages);
+                        ChatRequestDesc req = buildRequest(trace, messages, lastTurn);
                         final ChatResponse response;
                         if (trace.hasStreamSink()) {
                             response = req.stream()
@@ -471,7 +473,7 @@ public class ReasonTask {
                 ChatEventGroup.SAFETY);
     }
 
-    private ChatRequestDesc buildRequest(ReActTrace trace, List<ChatMessage> messages) {
+    private ChatRequestDesc buildRequest(ReActTrace trace, List<ChatMessage> messages, boolean lastTurn) {
         return trace.getOptions().getChatModel()
                 .prompt(messages)
                 .options(o -> {
@@ -488,6 +490,11 @@ public class ReasonTask {
                     }
 
                     applyRequestOptions(trace, o);
+
+                    if (lastTurn && Assert.isNotEmpty(o.tools())) {
+                        // 工具定义照常带上（保住提示词缓存前缀），只禁止调用
+                        o.tool_choice("none");
+                    }
                 });
     }
 
