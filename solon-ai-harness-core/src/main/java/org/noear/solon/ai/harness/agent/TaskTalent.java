@@ -128,8 +128,7 @@ public class TaskTalent extends AbsTalent {
     public static final String TOOL_TASK_STOP = "task_stop";
 
     /**
-     * 是否本才能的委派工具（task / task_start / task_wait / task_stop）。宿主据此把它们当内部工具
-     * （不作行动证据、不单独展示工具卡），不要自己维护工具名清单。
+     * 是否为任务工具
      *
      * @since 4.2.0
      */
@@ -138,6 +137,16 @@ public class TaskTalent extends AbsTalent {
                 TOOL_TASK_START.equals(toolName) ||
                 TOOL_TASK_WAIT.equals(toolName) ||
                 TOOL_TASK_STOP.equals(toolName);
+    }
+
+    /**
+     * 是否为任务开始工具
+     *
+     * @since 4.2.1
+     */
+    public static boolean isTaskStartTool(@Nullable String toolName) {
+        return TOOL_TASK.equals(toolName) ||
+                TOOL_TASK_START.equals(toolName);
     }
 
     /**

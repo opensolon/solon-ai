@@ -88,6 +88,10 @@ public class TaskWrapEvent extends AbsAgentEvent {
         return taskOp.description;
     }
 
+    public String getTaskPrompt(){
+        return taskOp.prompt;
+    }
+
     /**
      * 是否为后台任务：由 task_start 发起为 true，由同步 task 发起为 false。
      *
