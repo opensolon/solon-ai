@@ -174,6 +174,43 @@ public class TaskTalentSchedulingTest {
         held.get(0).run();
     }
 
+    /**
+     * 跨轮存活：收回按预算（至少一个）；轮次结束不停任务、只摘掉已收回的；收回可退回；
+     * 新的一轮开始时清掉在途唤醒。
+     */
+    @Test
+    public void collectByBudgetAndCloseRoundKeepsRunning() throws Exception {
+        SubTaskQueue<SubTaskQueue.Job> queue = SubTaskQueue.of(InMemoryAgentSession.of("p"), true);
+        List<Runnable> held = new ArrayList<>();
+        SubTaskQueue.Job a = job("a", () -> "a");
+        SubTaskQueue.Job b = job("b", () -> "b");
+        SubTaskQueue.Job c = job("c", () -> "c");
+        queue.submit(a, 3, held::add);
+        queue.submit(b, 3, held::add);
+        queue.submit(c, 3, held::add);
+        a.result.complete("aaaa");
+        b.result.complete("bbbb");
+
+        // 预算 5：第一个总收，第二个放不下留到下次
+        assertEquals(1, queue.collectDone(j -> 4, 5).size());
+        List<SubTaskQueue.Job> next = queue.collectDone(j -> 4, 5);
+        assertEquals(1, next.size());
+        assertEquals("b", next.get(0).taskId);
+        queue.uncollect(next);
+        assertEquals("b", queue.collectDone(j -> 4, 5).get(0).taskId, "退回后可再收回");
+        queue.uncollect(next);
+
+        List<SubTaskQueue.Job> all = queue.closeRound();
+        assertEquals(3, all.size(), "轮次结束交出全部任务供收尾");
+        assertTrue(queue.get("a") == null, "已收回且已结束的摘掉");
+        assertTrue(queue.get("b") != null && queue.isActive("c"), "未收回的、还在跑的留着");
+        assertFalse(c.result.isDone(), "不停任务");
+
+        queue.wakePending = true;
+        queue.openRound();
+        assertFalse(queue.wakePending);
+    }
+
     // ---------- task_wait / task_start ----------
 
     /**

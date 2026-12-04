@@ -1,0 +1,3 @@
+<task_started><task_id>task-00112233445566778899aabbccddeeff</task_id><description>d1</description><agent_name>explore</agent_name><status>running</status></task_started>
+The task is running in the background. Its result arrives automatically when it finishes; when only waiting remains, use task_wait to collect it (without task_id it waits for all of them and returns every result at once), and use task_stop to stop it.
+If this turn ends first, the task keeps running and its result arrives later as an automated notification.

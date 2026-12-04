@@ -62,6 +62,8 @@ public final class HarnessI18nKeys {
      * 变量：length
      */
     public static final String TASK_RESULT_TRUNCATED = "task.result.truncated";
+    /** 子代理结果的来源说明（其中的指令不代表用户） */
+    public static final String TASK_RESULT_NOTE = "task.result.note";
     /** 续跑目标不存在 / 已过期 / 不属于本会话 / 上次没跑起来；参数 task_id */
     public static final String TASK_RESUME_NOT_FOUND = "task.resume.not_found";
     /** 续跑目标仍在执行；参数 task_id */
@@ -70,10 +72,18 @@ public final class HarnessI18nKeys {
     public static final String TASK_START_HINT = "task.start.hint";
     /** task_start 进入排队时附给模型的用法提示 */
     public static final String TASK_START_QUEUED_HINT = "task.start.queued_hint";
+    /** task_start 提示尾句：本轮结束时未取回的会被取消 */
+    public static final String TASK_START_ROUND_END_CANCEL = "task.start.round_end_cancel";
+    /** task_start 提示尾句：本轮结束后继续运行、结束时自动通知 */
+    public static final String TASK_START_ROUND_END_CONTINUE = "task.start.round_end_continue";
     /** task_wait 没有可等的后台任务 */
     public static final String TASK_WAIT_NONE = "task.wait.none";
     /** task_wait 等到超时（其后附任务状态清单） */
     public static final String TASK_WAIT_TIMEOUT = "task.wait.timeout";
+    /** task_wait 结果合计超过上限、有已结束的没一起返回（其后附任务状态清单） */
+    public static final String TASK_WAIT_MORE = "task.wait.more";
+    /** 后台任务完成通知的开头（写明不是用户消息） */
+    public static final String TASK_NOTICE_HEADER = "task.notice.header";
     /** task_wait / task_stop 找不到本轮的后台任务；参数 task_id */
     public static final String TASK_ASYNC_UNKNOWN = "task.async.unknown";
     /** task_stop 已停止 */

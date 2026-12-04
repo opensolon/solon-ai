@@ -59,6 +59,11 @@ public class ClearCommand extends AbsCommand {
             return;
         }
 
+        // 后台子任务可能跨轮还在跑：先停掉，否则结束时会把结果送进刚清空的对话
+        if (engine != null && engine.getTaskTalent() != null) {
+            engine.getTaskTalent().stopAll(session);
+        }
+
         session.clear();
     }
 }

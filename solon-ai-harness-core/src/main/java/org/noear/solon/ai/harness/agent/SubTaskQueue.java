@@ -20,17 +20,22 @@ import org.noear.solon.lang.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.ToIntFunction;
 
 /**
  * 后台子任务队列（{@code task_start} 用）：每个父会话一个，放在父会话的 {@code attrs()} 里。
  *
  * <p><b>为什么按父会话</b>：{@code task_start} 一次只交一个任务，模型连续调用多次时，这些任务要进同一个队列、
- * 共用同一个并发上限，否则上限形同虚设。{@code attrs()} 只在内存里、不进快照，正好与「任务跟着这一轮走」一致。</p>
+ * 共用同一个并发上限，否则上限形同虚设。{@code attrs()} 只在内存里、不进快照：进程重启后任务不恢复（进度在子会话里，可续跑）。</p>
+ *
+ * <p><b>收回</b>：父代理有一轮在跑时，已结束的结果由推理前的自动送达或 {@code task_wait} 收回；
+ * 会话空闲（任务跨轮存活时）由唤醒送达。都在本对象的锁里收回（{@link #collectDone}），同一结果只会被收回一次。</p>
  *
  * <p><b>调度形态</b>：FIFO 队列 + 不超过上限的 worker 自取，跑完一个立刻取下一个，
  * 取到空就退出；新任务入队时存活 worker 不足上限就补起一个。「判空退出（存活数减一）」与「入队后判断要不要补」
@@ -59,6 +64,8 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
     private final ArrayDeque<J> pending = new ArrayDeque<>();
     /** 存活的 worker 数 */
     private int workers;
+    /** 已发出唤醒、对应的一轮还没开始：期间结束的任务不再另发唤醒，留给那一轮推理前送达 */
+    boolean wakePending;
 
     private SubTaskQueue() {
     }
@@ -200,6 +207,37 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
         job.collected = true;
     }
 
+    /**
+     * 收回已结束、还没收回的任务（按启动顺序），合计不超过预算：至少收一个，放不下的留到下次。
+     *
+     * @param sizeOf 一个任务结果的长度
+     * @param budget 合计预算（字符）
+     */
+    synchronized List<J> collectDone(ToIntFunction<J> sizeOf, int budget) {
+        List<J> list = new ArrayList<>();
+        int total = 0;
+        for (J job : all) {
+            if (job.collected || job.result.isDone() == false) {
+                continue;
+            }
+            int size = sizeOf.applyAsInt(job);
+            if (list.isEmpty() == false && total + size > budget) {
+                break;
+            }
+            job.collected = true;
+            list.add(job);
+            total += size;
+        }
+        return list;
+    }
+
+    /** 送达失败（唤醒未被受理）：退回未收回，留给下一轮推理前送达 */
+    synchronized void uncollect(List<J> jobs) {
+        for (J job : jobs) {
+            job.collected = false;
+        }
+    }
+
     /** 是否已被 worker 取走（取走后由任务体自己判断还能不能启动） */
     synchronized boolean isTaken(J job) {
         return job.taken;
@@ -225,9 +263,35 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
      */
     synchronized List<J> drain() {
         skipPending();
+        wakePending = false;
         List<J> out = new ArrayList<>(all);
         all.clear();
         jobs.clear();
         return out;
+    }
+
+    /**
+     * 轮次结束、任务跨轮存活：不停任何任务，只摘掉已结束且已收回的（它们不会再被等、被送达）。
+     *
+     * @return 本轮结束时的全部任务（含已收回的），按启动顺序
+     */
+    synchronized List<J> closeRound() {
+        wakePending = false;
+        List<J> out = new ArrayList<>(all);
+        for (Iterator<J> it = all.iterator(); it.hasNext(); ) {
+            J job = it.next();
+            if (job.collected && job.result.isDone()) {
+                it.remove();
+                if (jobs.get(job.taskId) == job) {
+                    jobs.remove(job.taskId);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 父代理开始新的一轮：被唤醒的那一轮已开出（或用户先开了一轮），清掉在途唤醒 */
+    synchronized void openRound() {
+        wakePending = false;
     }
 }

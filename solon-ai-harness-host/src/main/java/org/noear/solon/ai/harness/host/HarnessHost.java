@@ -17,6 +17,8 @@ import org.noear.solon.ai.harness.HarnessResult;
 import org.noear.solon.ai.harness.InterruptMode;
 import org.noear.solon.ai.harness.InterruptPlan;
 import org.noear.solon.ai.harness.RunTicket;
+import org.noear.solon.ai.harness.agent.TaskTalent;
+import org.noear.solon.ai.harness.agent.TaskWakeHandler;
 import org.noear.solon.ai.harness.extension.goal.GoalExecutor;
 import org.noear.solon.ai.harness.extension.goal.GoalExtension;
 import org.noear.solon.ai.harness.extension.goal.GoalOutcome;
@@ -54,6 +56,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -1034,11 +1037,55 @@ public final class HarnessHost {
             engine.getExtension(LoopExtension.class).ifPresent(loop ->
                     loop.addExecutor(EXECUTOR_CHANNEL, programFilter, (LoopExecutor) (sid, prompt, locale) ->
                             runProgram(tenant, engine, sid, prompt, locale, "loop").toLoopOutcome()));
+            // 后台子任务跨轮存活：结束时以一条自动通知开一轮（对齐 Claude Code 的后台子代理）
+            TaskTalent tasks = engine.getTaskTalent();
+            if (tasks != null) {
+                tasks.addWakeHandler(EXECUTOR_CHANNEL, programFilter, (TaskWakeHandler) (session, notice, locale) ->
+                        wakeForTasks(tenant, session, notice, locale));
+            }
         } catch (Throwable e) {
             // 插件未挂接等：保留插件自带的缺省执行器
             LOG.warn("[HarnessHost] bind program runs failed: {}", tenant, e);
         }
     }
+
+    /**
+     * 后台子任务结束、父代理已空闲：把完成通知当作一条输入提交（与用户输入同一条链：忙时进积压排队、事件照常交给 sink）。
+     * 来源通道为 {@link TaskTalent#SOURCE_TASK_NOTICE}，宿主据此不显示成用户消息。
+     *
+     * <p>调用方是任务的 worker 线程或引擎收尾线程（可能已在某层 {@link Builder#wrap} 里）：提交转到 boundedElastic 上套 wrap 执行，
+     * 不嵌套套 wrap（内层收尾会清掉外层的上下文），调用方只等受理结局。</p>
+     *
+     * @return 是否已受理（开出一轮或进了积压）
+     */
+    private boolean wakeForTasks(String tenant, AgentSession session, String notice, @Nullable Locale locale) {
+        final HarnessInput in = HarnessInput.of(notice)
+                .origin(InputOrigin.channel(TaskTalent.SOURCE_TASK_NOTICE))
+                .commandAware(false)
+                .agentAware(false)
+                .locale(locale);
+        final CompletableFuture<SubmitResult> f = new CompletableFuture<>();
+        try {
+            Schedulers.boundedElastic().schedule(() -> {
+                try {
+                    wrap.apply(tenant, () -> f.complete(submit(tenant, session.getSessionId(), in))).run();
+                } catch (Throwable e) {
+                    f.completeExceptionally(e);
+                }
+            });
+            SubmitResult r = f.get(WAKE_SUBMIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            return r != null && (r.getDisposition() == Disposition.STARTED || r.getDisposition() == Disposition.DEFERRED);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Throwable e) {
+            LOG.warn("[HarnessHost] task notice wake failed: {}/{}", tenant, session.getSessionId(), e);
+            return false;
+        }
+    }
+
+    /** 完成通知提交的等待上限：只等受理结局（开流在执行器上异步进行），正常是毫秒级 */
+    private static final long WAKE_SUBMIT_TIMEOUT_MS = 30_000L;
 
     /**
      * 读索引失败后的重试间隔（毫秒）：第 n 档是第 n 次后台尝试之前的等待；档位用完后按最后一档一直重试，

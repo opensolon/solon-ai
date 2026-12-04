@@ -18,12 +18,18 @@ import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.ChatSession;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.message.ChatMessage;
+import org.noear.solon.ai.chat.message.UserMessage;
 import org.noear.solon.ai.chat.message.ToolMessage;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.agent.TaskWrapEvent;
+import org.noear.solon.ai.harness.command.BufferedCommandOutput;
+import org.noear.solon.ai.harness.command.CommandInput;
+import org.noear.solon.ai.harness.command.ParsedCommand;
+import org.noear.solon.ai.harness.command.builtin.ClearCommand;
+import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.i18n.HarnessI18n;
 import org.noear.solon.ai.harness.i18n.HarnessI18nKeys;
 import org.noear.solon.ai.talents.cli.TerminalTalent;
@@ -59,10 +65,11 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 后台子任务（task_start / task_wait / task_stop）：先完成的先取回、超时只是先返回、单独停一个、
- * 父代理这一轮结束时取消没完成的并把结果补回索引；被取消的可带 task_id 接着做。
+ * 后台子任务（task_start / task_wait / task_stop）：不带 task_id 等全部、一次取回；超时只是先返回（已结束的照常取回）、
+ * 单独停一个、父代理这一轮结束时取消没完成的并把结果补回索引；被取消的可带 task_id 接着做。
  *
- * <p>本地假模型：提示词含 slow 的第一次请求卡住（模拟子代理卡在长调用里、不再产出事件），其余立即答 done。</p>
+ * <p>本地假模型：提示词含 slow 的第一次请求卡住（模拟子代理卡在长调用里、不再产出事件），
+ * 含 fail-task 的返回 400（子任务失败），其余立即答 done。</p>
  */
 public class TaskTalentBackgroundTest {
     private static final Pattern TASK_ID = Pattern.compile("<task_id>(task-[0-9a-f]{32})</task_id>");
@@ -99,6 +106,16 @@ public class TaskTalentBackgroundTest {
             handleToolTask(ex, body);
             return;
         }
+        if (body.contains("fail-task")) {
+            byte[] bytes = "{\"error\":{\"message\":\"bad request\",\"type\":\"invalid_request_error\"}}"
+                    .getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/json");
+            ex.sendResponseHeaders(400, bytes.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(bytes);
+            }
+            return;
+        }
         if (body.contains("slow-task") && slowSeen.compareAndSet(false, true)) {
             slowArrived.countDown();
             try {
@@ -108,7 +125,9 @@ public class TaskTalentBackgroundTest {
             }
         }
 
-        String message = "\"role\":\"assistant\",\"content\":\"done\"";
+        // big-task：两个合计放得下、三个超过一次送达的预算（RESULT_BATCH_CHARS = 24K 字符）
+        String content = body.contains("big-task") ? HarnessFixtures.repeat('x', 10_000) : "done";
+        String message = "\"role\":\"assistant\",\"content\":\"" + content + "\"";
         String usage = "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}";
         if (body.replace(" ", "").contains("\"stream\":true")) {
             send(ex, "text/event-stream; charset=utf-8",
@@ -235,12 +254,12 @@ public class TaskTalentBackgroundTest {
     }
 
     /**
-     * 先完成的先取回；父代理这一轮结束时，没完成的后台任务被取消（经代理拦截器），本轮任务的结果补回各自 task_start 的索引项；
-     * 被取消的任务之后仍可带 task_id 接着做。
+     * 超时只是先返回：已结束的照常取回，其余列出状态；父代理这一轮结束时，没完成的后台任务被取消（经代理拦截器），
+     * 本轮任务的结果补回各自 task_start 的索引项；被取消的任务之后仍可带 task_id 接着做。
      */
     @Test
     @SuppressWarnings("unchecked")
-    public void firstDoneFirstAndRoundEndCancelsTheRest() throws Throwable {
+    public void timeoutCollectsFinishedAndRoundEndCancelsTheRest() throws Throwable {
         Map<String, AgentSession> sessions = new ConcurrentHashMap<>();
         HarnessEngine engine = engine(sessions);
         TaskTalent talent = engine.getTaskTalent();
@@ -258,17 +277,19 @@ public class TaskTalentBackgroundTest {
             String fastId = idOf(start(talent, trace, "call-fast", op(2, "fast-task"), ws.toString()));
             assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
 
-            // 不指定 task_id：返回最先完成的那个，并列出还没取回的
-            ToolResult first = talent.taskWait(null, null, "s1", null);
+            // 不指定 task_id 且超时：快的已结束，照常取回；慢的列出状态、继续跑
+            ToolResult first = talent.taskWait(null, 3000, "s1", null);
             assertFalse(first.isError(), first.getContent());
             String out = first.getContent();
             assertTrue(out.contains("<task_id>" + fastId + "</task_id>") && out.contains("<result_status>success</result_status>"), out);
+            assertTrue(out.contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_WAIT_TIMEOUT)), out);
             assertTrue(out.contains("<background_tasks>") && out.contains("<task_id>" + slowId + "</task_id>")
                     && out.contains("<status>running</status>"), out);
 
-            // 超时只是先返回：任务继续跑
-            ToolResult timeout = talent.taskWait(slowId, 100, "s1", null);
+            // 快的已取回：再等只剩慢的
+            ToolResult timeout = talent.taskWait(null, 100, "s1", null);
             assertFalse(timeout.isError(), timeout.getContent());
+            assertFalse(timeout.getContent().contains(fastId), timeout.getContent());
             assertTrue(timeout.getContent().contains("<status>running</status>"), timeout.getContent());
 
             // 父代理这一轮结束（拦截器）：慢任务被取消
@@ -312,6 +333,74 @@ public class TaskTalentBackgroundTest {
             assertEquals(Boolean.TRUE, backgroundByCall.get("call-fast"), String.valueOf(backgroundByCall));
             assertEquals(Boolean.TRUE, backgroundByCall.get("call-slow"), String.valueOf(backgroundByCall));
             assertEquals(Boolean.FALSE, backgroundByCall.get("call-resume"), String.valueOf(backgroundByCall));
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /**
+     * 不带 task_id：等全部结束、按启动顺序一次返回全部结果（主代理不必一个一个取）。
+     * 部分失败整体算成功（失败的带 ERROR 与 failure_kind）；取回后没有待取回的。
+     */
+    @Test
+    public void waitWithoutIdReturnsAllResultsAtOnce() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        HarnessFixtures.bindTrace(engine.getSession("s1"), trace);
+
+        ExecutorService waiter = Executors.newSingleThreadExecutor();
+        try {
+            String slowId = idOf(start(talent, trace, "call-slow", op(1, "slow-task"), ws.toString()));
+            String fastId = idOf(start(talent, trace, "call-fast", op(2, "fast-task"), ws.toString()));
+            String failId = idOf(start(talent, trace, "call-fail", op(3, "fail-task"), ws.toString()));
+            assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
+
+            Future<ToolResult> waiting = waiter.submit(() -> talent.taskWait(null, null, "s1", null));
+            Thread.sleep(500);
+            assertFalse(waiting.isDone(), "还有没结束的就不返回（快的、失败的早已结束）");
+
+            releaseSlow.countDown();
+            ToolResult all = waiting.get(10, TimeUnit.SECONDS);
+            String out = all.getContent();
+            assertFalse(all.isError(), "部分失败整体算成功: " + out);
+            int slowAt = out.indexOf("<task_id>" + slowId + "</task_id>");
+            int fastAt = out.indexOf("<task_id>" + fastId + "</task_id>");
+            int failAt = out.indexOf("<task_id>" + failId + "</task_id>");
+            assertTrue(slowAt >= 0 && fastAt > slowAt && failAt > fastAt, "三个结果都在、按启动顺序: " + out);
+            assertTrue(out.contains("<failure_kind>"), "失败的带失败类型: " + out);
+            assertFalse(out.contains("<background_tasks>"), "全部取回后不再列状态: " + out);
+
+            assertTrue(talent.taskWait(null, null, "s1", null).getContent().startsWith("WARNING: "), "已全部取回");
+            // 带 task_id 再取一次照样返回
+            assertTrue(talent.taskWait(fastId, null, "s1", null).getContent().contains("<task_id>" + fastId + "</task_id>"));
+        } finally {
+            waiter.shutdownNow();
+            parentStream.dispose();
+        }
+    }
+
+    /** 取回的结果全部失败才算失败（同单个任务时跟着它） */
+    @Test
+    public void waitAllFailedIsError() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        HarnessFixtures.bindTrace(engine.getSession("s1"), trace);
+
+        try {
+            String a = idOf(start(talent, trace, "call-a", op(1, "fail-task a"), ws.toString()));
+            String b = idOf(start(talent, trace, "call-b", op(2, "fail-task b"), ws.toString()));
+
+            ToolResult r = talent.taskWait(null, 10_000, "s1", null);
+            assertTrue(r.isError(), r.getContent());
+            assertTrue(r.getContent().contains(a) && r.getContent().contains(b), r.getContent());
         } finally {
             parentStream.dispose();
         }
@@ -520,6 +609,244 @@ public class TaskTalentBackgroundTest {
         } finally {
             parentStream.dispose();
         }
+    }
+
+    /**
+     * 本轮内自动送达：推理前把已结束、未取回的结果合成一条自动通知（user 角色、source=task_notification）追加到末尾，
+     * 附上其余仍在运行的状态；同一结果只送一次，送达后 task_wait 不再返回它。
+     */
+    @Test
+    public void finishedResultsAreDeliveredBeforeReasoning() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        AgentSession parent = engine.getSession("s1");
+        HarnessFixtures.bindTrace(parent, trace);
+        HarnessFixtures.set(trace, "session", parent);
+
+        try {
+            String slowId = idOf(start(talent, trace, "call-slow", op(1, "slow-task"), ws.toString()));
+            String fastId = idOf(start(talent, trace, "call-fast", op(2, "fast-task"), ws.toString()));
+            assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
+            Map<String, String> running = runningOf(talent);
+            assertTrue(waitUntil(() -> running.containsKey(fastId) == false), "快任务应已结束");
+
+            int before = trace.getWorkingMemory().getMessages().size();
+            talent.getInterceptor().onReasonStart(trace, new StringBuilder());
+            List<ChatMessage> messages = trace.getWorkingMemory().getMessages();
+            assertEquals(before + 1, messages.size());
+            ChatMessage notice = messages.get(messages.size() - 1);
+            assertTrue(isNotice(notice), String.valueOf(notice));
+            String text = notice.getContent();
+            assertTrue(text.startsWith(HarnessI18n.get(null, HarnessI18nKeys.TASK_NOTICE_HEADER)), text);
+            assertTrue(text.contains("<task_id>" + fastId + "</task_id>") && text.contains("<result_note>"), text);
+            assertTrue(text.contains("<background_tasks>") && text.contains("<task_id>" + slowId + "</task_id>"), text);
+
+            // 只送一次；已送达的 task_wait 不再返回
+            talent.getInterceptor().onReasonStart(trace, new StringBuilder());
+            assertEquals(before + 1, trace.getWorkingMemory().getMessages().size());
+            ToolResult waiting = talent.taskWait(null, 100, "s1", null);
+            assertFalse(waiting.getContent().contains("<result_status>"), waiting.getContent());
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /** 合计超过一次送达的预算：放不下的留到下次（不被单条上限头尾截断、丢掉中间的结果） */
+    @Test
+    public void waitDefersResultsBeyondBudget() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        HarnessFixtures.bindTrace(engine.getSession("s1"), trace);
+
+        try {
+            String a = idOf(start(talent, trace, "call-a", op(1, "big-task a"), ws.toString()));
+            String b = idOf(start(talent, trace, "call-b", op(2, "big-task b"), ws.toString()));
+            String c = idOf(start(talent, trace, "call-c", op(3, "big-task c"), ws.toString()));
+
+            ToolResult first = talent.taskWait(null, 10_000, "s1", null);
+            String out = first.getContent();
+            assertTrue(out.contains("<task_id>" + a + "</task_id>") && out.contains("<task_id>" + b + "</task_id>"), out);
+            assertTrue(out.contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_WAIT_MORE)), out);
+            assertTrue(out.contains("<task_id>" + c + "</task_id><description>") && out.contains("<status>completed</status>"), out);
+
+            ToolResult second = talent.taskWait(null, 10_000, "s1", null);
+            assertTrue(second.getContent().contains("<task_id>" + c + "</task_id>"), second.getContent());
+            assertFalse(second.getContent().contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_WAIT_MORE)), second.getContent());
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /**
+     * 宿主认领了唤醒：本轮结束不取消后台任务，任务结束时以一条通知唤醒；只唤醒一次，唤醒的那一轮里不再重复送达。
+     */
+    @Test
+    public void tasksOutliveRoundAndWakeParent() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+        List<String> notices = new CopyOnWriteArrayList<>();
+        talent.addWakeHandler("test", sid -> "s1".equals(sid), (session, notice, locale) -> notices.add(notice));
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        AgentSession parent = engine.getSession("s1");
+        HarnessFixtures.bindTrace(parent, trace);
+        HarnessFixtures.set(trace, "session", parent);
+
+        try {
+            ToolResult started = start(talent, trace, "call-slow", op(1, "slow-task"), ws.toString());
+            assertTrue(started.getContent().contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_START_ROUND_END_CONTINUE)),
+                    started.getContent());
+            String slowId = idOf(started);
+            assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
+
+            // 本轮结束：不取消
+            talent.getInterceptor().onAgentEnd(trace);
+            ToolResult still = talent.taskWait(slowId, 100, "s1", null);
+            assertTrue(still.getContent().contains("<status>running</status>"), still.getContent());
+            assertTrue(notices.isEmpty());
+
+            releaseSlow.countDown();
+            assertTrue(waitUntil(() -> notices.isEmpty() == false), "任务结束后应唤醒父代理");
+            String notice = notices.get(0);
+            assertTrue(notice.startsWith(HarnessI18n.get(null, HarnessI18nKeys.TASK_NOTICE_HEADER)), notice);
+            assertTrue(notice.contains("<task_id>" + slowId + "</task_id>") && notice.contains("<result_status>success</result_status>"), notice);
+
+            // 唤醒的那一轮：结果已在通知里，推理前不再送
+            talent.getInterceptor().onAgentStart(trace);
+            int before = trace.getWorkingMemory().getMessages().size();
+            talent.getInterceptor().onReasonStart(trace, new StringBuilder());
+            assertEquals(before, trace.getWorkingMemory().getMessages().size());
+            assertEquals(1, notices.size());
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /** 唤醒没被受理（如待审批）：结果退回未取回，下一轮推理前送达 */
+    @Test
+    public void rejectedWakeFallsBackToNextRound() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+        AtomicInteger calls = new AtomicInteger();
+        talent.addWakeHandler("test", null, (session, notice, locale) -> {
+            calls.incrementAndGet();
+            return false;
+        });
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        AgentSession parent = engine.getSession("s1");
+        HarnessFixtures.bindTrace(parent, trace);
+        HarnessFixtures.set(trace, "session", parent);
+
+        try {
+            String slowId = idOf(start(talent, trace, "call-slow", op(1, "slow-task"), ws.toString()));
+            assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
+            talent.getInterceptor().onAgentEnd(trace);
+
+            releaseSlow.countDown();
+            assertTrue(waitUntil(() -> calls.get() > 0), "应尝试唤醒");
+
+            // 下一轮（用户输入）：推理前送达
+            talent.getInterceptor().onAgentStart(trace);
+            talent.getInterceptor().onReasonStart(trace, new StringBuilder());
+            List<ChatMessage> messages = trace.getWorkingMemory().getMessages();
+            ChatMessage last = messages.get(messages.size() - 1);
+            assertTrue(isNotice(last) && last.getContent().contains("<task_id>" + slowId + "</task_id>"),
+                    String.valueOf(last));
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /** 本轮结束后用户按停止：后台任务随之停下，不唤醒（不能自己开一轮来报「已取消」） */
+    @Test
+    public void userStopAfterRoundStopsTasksWithoutWake() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+        AtomicInteger calls = new AtomicInteger();
+        talent.addWakeHandler("test", null, (session, notice, locale) -> calls.incrementAndGet() > 0);
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        AgentSession parent = engine.getSession("s1");
+        HarnessFixtures.bindTrace(parent, trace);
+        HarnessFixtures.set(trace, "session", parent);
+
+        try {
+            String slowId = idOf(start(talent, trace, "call-slow", op(1, "slow-task"), ws.toString()));
+            assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
+            talent.getInterceptor().onAgentEnd(trace);
+
+            SessionRuns.cancelAll(parent);
+            Map<String, String> running = runningOf(talent);
+            assertTrue(waitUntil(() -> running.containsKey(slowId) == false), "子任务应已停下");
+            Thread.sleep(300);
+            assertEquals(0, calls.get(), "用户停止后不应唤醒");
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /**
+     * 任务跨轮存活时 /clear：会话空闲但仍有后台任务在跑，清空前停掉它们，结束后不再唤醒（不把结果送进刚清空的对话）。
+     */
+    @Test
+    public void clearStopsBackgroundTasksWithoutWake() throws Throwable {
+        HarnessEngine engine = engine(new ConcurrentHashMap<>());
+        TaskTalent talent = engine.getTaskTalent();
+        AtomicInteger calls = new AtomicInteger();
+        talent.addWakeHandler("test", null, (session, notice, locale) -> calls.incrementAndGet() > 0);
+
+        AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        ReActTrace trace = traceWithSink(sinkRef.get());
+        AgentSession parent = engine.getSession("s1");
+        HarnessFixtures.bindTrace(parent, trace);
+        HarnessFixtures.set(trace, "session", parent);
+
+        try {
+            String slowId = idOf(start(talent, trace, "call-slow", op(1, "slow-task"), ws.toString()));
+            assertTrue(slowArrived.await(10, TimeUnit.SECONDS), "慢任务应已发出模型请求");
+            talent.getInterceptor().onAgentEnd(trace);
+            assertTrue(talent.taskWait(slowId, 100, "s1", null).getContent().contains("<status>running</status>"),
+                    "本轮结束后任务仍在跑");
+
+            BufferedCommandOutput out = new BufferedCommandOutput();
+            new ClearCommand().execute(engine,
+                    CommandInput.of(engine, HarnessInput.of(parent, "/clear"), ParsedCommand.parse("/clear")), out);
+
+            Map<String, String> running = runningOf(talent);
+            assertTrue(waitUntil(() -> running.containsKey(slowId) == false), "子任务应已停下");
+            Thread.sleep(300);
+            assertEquals(0, calls.get(), "/clear 后不应唤醒");
+            assertTrue(talent.taskWait(null, null, "s1", null).getContent().startsWith("WARNING: "), "队列已清空");
+        } finally {
+            parentStream.dispose();
+        }
+    }
+
+    /** 完成通知：user 角色、来源为 task_notification */
+    private static boolean isNotice(ChatMessage message) {
+        return message instanceof UserMessage
+                && TaskTalent.SOURCE_TASK_NOTICE.equals(message.getMetadataAs("source"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> runningOf(TaskTalent talent) throws Throwable {
+        return (Map<String, String>) HarnessFixtures.get(talent, "runningTasks");
     }
 
     /** 父轨迹挂一个可随时取消的流 sink（模拟用户按停止） */

@@ -1,1 +1,1 @@
-ERROR: Background task task-ffffffffffffffffffffffffffffffff does not exist in this turn (it may have ended with an earlier turn, or the id is wrong). To continue it, call task or task_start with this task_id.
+ERROR: Background task task-ffffffffffffffffffffffffffffffff does not exist (it may have finished and been collected, been stopped, or the id is wrong). To continue it, call task or task_start with this task_id.

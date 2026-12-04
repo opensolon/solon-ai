@@ -43,11 +43,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
 /**
@@ -174,6 +176,7 @@ public class HarnessRenderGoldenTest {
      * 后台任务（task_start / task_wait / task_stop）的文案：启动提示、等待超时、等待中被取消 / 中断、找不到、停止。
      * 不跑真实子代理：往父会话的后台队列里放一个不会被执行的任务（执行器什么都不做），固定 task_id 保证快照稳定。
      */
+    @SuppressWarnings("unchecked")
     static void renderBackground(Map<String, String> out, TaskTalent talent, AgentSession s1, ReActTrace trace,
                                  Locale locale, String tag, String suffix) throws Throwable {
         final String id = "task-00112233445566778899aabbccddeeff";
@@ -182,9 +185,11 @@ public class HarnessRenderGoldenTest {
         HarnessFixtures.set(plan, "taskId", id);
 
         out.put("task_start_started" + suffix, (String) HarnessFixtures.invoke(TaskTalent.class, "renderStarted",
-                new Class<?>[]{plan.getClass(), String.class, Locale.class}, plan, "running", locale));
+                new Class<?>[]{plan.getClass(), String.class, boolean.class, Locale.class}, plan, "running", false, locale));
         out.put("task_start_queued" + suffix, (String) HarnessFixtures.invoke(TaskTalent.class, "renderStarted",
-                new Class<?>[]{plan.getClass(), String.class, Locale.class}, plan, "queued", locale));
+                new Class<?>[]{plan.getClass(), String.class, boolean.class, Locale.class}, plan, "queued", false, locale));
+        out.put("task_start_outlives" + suffix, (String) HarnessFixtures.invoke(TaskTalent.class, "renderStarted",
+                new Class<?>[]{plan.getClass(), String.class, boolean.class, Locale.class}, plan, "running", true, locale));
 
         Object ctx = HarnessFixtures.callContext(trace);
         Class<?> asyncType = Class.forName(TaskTalent.class.getName() + "$AsyncTask");
@@ -199,6 +204,16 @@ public class HarnessRenderGoldenTest {
         Executor idle = r -> { };
         HarnessFixtures.invoke(queue, "submit", new Class<?>[]{jobType, int.class, Executor.class}, task, 0, idle);
         // 执行器什么都不做：worker 永远不会取走它，保持「排队中」
+
+        // 完成通知：一个已结束的（结果手工定下，不进队列）+ 队列里仍在排队的那个
+        Object donePlan = HarnessFixtures.invoke(talent, "preparePlan", planType, s1, HarnessFixtures.taskOp("explore", 2), null, locale);
+        HarnessFixtures.set(donePlan, "taskId", "task-ffeeddccbbaa99887766554433221100");
+        Object doneTask = asyncCtor.newInstance(talent, ctx, donePlan, s1);
+        ((CompletableFuture<String>) HarnessFixtures.get(doneTask, "result")).complete("<task_result>...</task_result>");
+        out.put("task_notice" + suffix, (String) HarnessFixtures.invoke(talent, "noticeText",
+                new Class<?>[]{queueType, List.class, Locale.class}, queue, Collections.singletonList(doneTask), locale));
+        out.put("task_wait_more" + suffix, (String) HarnessFixtures.invoke(TaskTalent.class, "waitMoreHint",
+                new Class<?>[]{Locale.class}, locale));
 
         HarnessFixtures.bindTrace(s1, trace);
         out.put("task_wait_timeout" + suffix, talent.taskWait(null, 1, "s1", tag).getContent());
