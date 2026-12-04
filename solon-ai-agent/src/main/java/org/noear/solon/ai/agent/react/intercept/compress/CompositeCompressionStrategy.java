@@ -46,7 +46,7 @@ import java.util.Map;
  *     .addStrategy(new HierarchicalCompressionStrategy()); // 后压缩
  *
  * // 2. 注入拦截器
- * ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(12, 0.75D, composite);
+ * ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(composite);
  * }</pre>
  *
  * @author noear

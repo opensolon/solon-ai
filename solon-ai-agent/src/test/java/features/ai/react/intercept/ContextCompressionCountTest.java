@@ -46,7 +46,7 @@ public class ContextCompressionCountTest {
         invokePrepare(trace, config, options, InMemoryAgentSession.of("count"));
 
         // 只按 Token 触发（构造参数 maxMessages 不生效）：需要普通压缩的用例先用 triggerJustAbove 调小窗口
-        interceptor = new ContextCompressionInterceptor(10, null);
+        interceptor = new ContextCompressionInterceptor();
     }
 
     @Test

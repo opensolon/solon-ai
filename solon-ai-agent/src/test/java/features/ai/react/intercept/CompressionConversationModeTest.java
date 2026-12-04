@@ -340,8 +340,7 @@ public class CompressionConversationModeTest {
         when(trace.getWorkingMemory()).thenReturn(memory);
         ((Opts) trace.getOptions()).model = fake.model;
 
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10,
-                new CompositeCompressionStrategy(new HierarchicalCompressionStrategy().conversationMode(true)));
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(new CompositeCompressionStrategy(new HierarchicalCompressionStrategy().conversationMode(true)));
         CompressionWindows.triggerJustAbove(interceptor, memory.getMessages(), "SYSTEM-PROMPT");
         interceptor.onReasonStart(trace, new StringBuilder("SYSTEM-PROMPT"));
 

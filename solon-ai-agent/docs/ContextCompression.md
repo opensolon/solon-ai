@@ -47,12 +47,8 @@ ReActAgent agent = ReActAgent.builder(model)
 // 1. 创建压缩策略（LLM 语义摘要），策略直接接收 ChatModel 实例
 LLMCompressionStrategy strategy = new LLMCompressionStrategy();
 
-// 2. 创建拦截器
-ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-        0,                     // maxMessages: 不再生效，仅为接口兼容保留
-        0.75D,                 // maxContextLengthRatio: 模型上下文窗口比例 (0, 1]
-        strategy               // 压缩策略
-);
+// 2. 创建拦截器（其余参数按需用 setter 调整，见 3.2）
+ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
 
 // 3. 注册到 Agent
 ReActAgent agent = ReActAgent.builder(model)
@@ -79,35 +75,22 @@ Harness 默认只用 `HierarchicalCompressionStrategy`（滚动摘要）。拦�
 ### 3.1 构造函数
 
 ```java
-// 构造函数 1：两参数（ratio 默认 0.75）
-public ContextCompressionInterceptor(int maxMessages, CompressionStrategy compressionStrategy)
+// 带压缩策略（可为 null，即纯裁剪）
+public ContextCompressionInterceptor(CompressionStrategy compressionStrategy)
 
-// 构造函数 2：三参数（标准）
-public ContextCompressionInterceptor(
-        int maxMessages,                        // 不再生效（只按 Token 触发），仅为接口兼容保留
-        double maxContextRatio,                 // 模型上下文窗口比例 (0, 1]
-        CompressionStrategy compressionStrategy  // 压缩策略（可为 null）
-)
-
-// 构造函数 3：四参数（含重试次数）
-public ContextCompressionInterceptor(
-        int maxMessages,
-        double maxContextRatio,                 // 模型上下文窗口比例 (0, 1]
-        int maxRetries,                         // LLM 调用重试次数
-        CompressionStrategy compressionStrategy
-)
-
-// 构造函数 4：无参默认
+// 无参：等价于 new ContextCompressionInterceptor(null)
 public ContextCompressionInterceptor()
-// 等价于 new ContextCompressionInterceptor(15, 0.75D, null)
 ```
+
+带 `maxMessages` 的三个旧构造器与 `copyWith(int)` 已弃用：`maxMessages` 不再生效（只按 Token 触发，见 DR-4），仅为接口兼容保留；上下文比例、重试次数改用 setter。
 
 ### 3.2 可调参数（Setter）
 
 | 参数 | Setter | 默认值 | 说明 |
 |------|--------|--------|------|
-| `maxMessages` | `setMaxMessages(int)` | / | 已弃用：不再生效（只按 Token 触发），仅为接口兼容保留 |
 | `maxContextLengthRatio` | `setMaxContextLengthRatio(double)` | 0.75 | 模型上下文窗口使用比例，范围 (0, 1]，用于计算最终 Token 阈值：`contextLength × maxContextLengthRatio` |
+| `tokenTargetRatio` | `setTokenTargetRatio(double)` | 0.3 | 压缩后总量的目标 = Token 阈值 × 此比例（约为窗口的 22%），范围 (0, 1]。越小压缩后保留的近期原文越少、下次压缩来得越晚（见 DR-5） |
+| `maxMessages` | `setMaxMessages(int)` | / | 已弃用：不再生效（只按 Token 触发），仅为接口兼容保留 |
 | `minReservedMessages` | `setMinReservedMessages(int)` | 动态推导（未显式设置时按 Token 预算现算，clamp 到 [3, 20]） | 保留窗口的绝对下限，防止 Token 维度过度截断。显式设置正数即固定为该值（最低 3）；设 ≤0 恢复动态 |
 | `maxRetries` | `setMaxRetries(int)` | 3 | LLM 调用网络重试次数 |
 | `perMessageCap` | `setPerMessageCap(int)` | 0（自动推导） | 单条消息 Token 硬上限。0 = 按最终 Token 阈值自动推导（不超过半窗口，且封顶 32,000） |
@@ -162,8 +145,7 @@ LLMCompressionStrategy strategy = new LLMCompressionStrategy();
 // 可选：自定义系统指令
 strategy.systemInstruction("请用 200 字总结执行历史，重点保留关键决策和当前状态。");
 
-ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-        20, 0.75D, strategy);
+ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
 ```
 
 **PTL 重试机制**：当待压缩历史本身过大导致 LLM 调用失败（返回 "prompt is too long" 或抛出 context length 异常）时，自动丢弃最旧的一半消息缩小范围后重试，最多重试 3 次。
@@ -178,8 +160,7 @@ KeyInfoExtractionStrategy strategy = new KeyInfoExtractionStrategy();
 // 可选：自定义提取指令
 strategy.systemInstruction("提取所有用户 ID、订单号和操作结果。");
 
-ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-        20, 0.75D, strategy);
+ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
 ```
 
 ### 4.5 HierarchicalCompressionStrategy
@@ -195,8 +176,7 @@ strategy.maxSummaryLength(500);
 // 可选：自定义系统指令
 strategy.systemInstruction("合并旧摘要和新历史，保持 500 token 以内。");
 
-ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-        20, 0.75D, strategy);
+ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
 ```
 
 ### 4.6 VectorStoreCompressionStrategy
@@ -211,7 +191,7 @@ VectorStoreCompressionStrategy strategy = new VectorStoreCompressionStrategy(rep
 
 // strategy 同时也是 AbsTalent，需注册为 Agent 的 Talent
 ReActAgent agent = ReActAgent.builder(model)
-        .defaultInterceptorAdd(new ContextCompressionInterceptor(20, 0.75D, strategy))
+        .defaultInterceptorAdd(new ContextCompressionInterceptor(strategy))
         .talent(strategy)  // 注册 recall_history 工具
         .build();
 ```
@@ -236,8 +216,7 @@ CompositeCompressionStrategy composite = new CompositeCompressionStrategy()
         .addStrategy(new KeyInfoExtractionStrategy())                 // 再提取干货
         .addStrategy(new HierarchicalCompressionStrategy());          // 后滚动摘要
 
-ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-        20, 0.75D, composite);
+ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(composite);
 ```
 
 ### 4.8 自定义策略
@@ -652,3 +631,16 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 1. **实测与 DR-2 的推断相反**——IL057J 在 1M 窗口模型上对照：未越过 100 条线的代理缓存命中 95%，越线的只有 72%～73%；放宽条数后回到 97%。历史只追加不改写时前缀缓存本来就命中，并非“每轮全价重发”；每次压缩改写摘要才是击穿缓存的主因，按条数触发只会让它来得更频繁。
 2. **条数与花费、窗口压力都不对应**——100 条短消息可能只有几千 Token。opencode 与 Claude Code 都只按 Token 判断。
 3. **单条巨型输出另有处理**——自动单条上限封顶 32,000 Token，终端的 read / grep 单次返回 50KB。
+
+### DR-5：压缩后只留近期一小部分原文（tokenTargetRatio 0.7 → 0.3，4.2.1，gitee IL057J）
+
+**决策**：`tokenTargetRatio` 默认由 0.7 改为 0.3，压缩后总量降到 Token 阈值的 30%（约为窗口的 22%，含固定开销与摘要），参照 deepseek-harness（默认触发 80%、保留约 16% 窗口的近期原文 + 摘要）。触发比例 0.75 不变。
+
+**论证**：
+
+1. **压缩次数主要取决于压完后留了多少**——0.7 时 1M 窗口压完只能再长约 22.5 万 Token 就再次触发，0.3 时约 52.5 万，压缩次数约为原来的 2/5。每次压缩都会改写摘要、使之后的缓存失效，并多一次摘要调用。
+2. **按比例而不按固定值**——opencode 固定保留约 15k Token，在 32k 与 1M 窗口上一个太多一个太少；按比例大小窗口都适用，且沿用已有的 `tokenTargetRatio`，不加新机制。
+3. **不牺牲已有的保真规则**——最新一轮只截短不删除、最少保留条数、工具调用与结果不拆开都照旧；固定开销大的小窗口仍有「可变部分至少留可用预算一半」的下限。
+4. **触发比例不跟着提高**——Token 是本地估算，需要余量；且宿主配置里已存了 75%，提高到 0.8 收益很小。
+
+**代价与待验证**：原样保留的对话变少，更依赖摘要质量。需要在真实长任务上对比缓存命中率与总 Token。

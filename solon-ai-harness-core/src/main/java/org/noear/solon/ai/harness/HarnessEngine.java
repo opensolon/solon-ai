@@ -1874,7 +1874,7 @@ public class HarnessEngine {
             // 需要组合策略时，通过 Builder.compressionInterceptor(...) 自行装配。
             CompressionStrategy strategy = new HierarchicalCompressionStrategy();
 
-            // 拦截器只按 Token 估算比例触发（第一个参数 maxMessages 仅为接口兼容保留，不再生效）
+            // 拦截器只按 Token 估算比例触发；压缩后只留近期一小部分原文（tokenTargetRatio 默认 0.3，参照 deepseek-harness）
             ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
             interceptor.setMaxContextLengthRatio(options.getCompressionMaxContextRatio());
             interceptor.setMaxRetries(options.getModelRetries());

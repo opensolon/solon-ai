@@ -102,7 +102,7 @@ public class CompressionMetricsTest {
     @Test
     public void notTriggeredReportsNone() {
         addSteps(3, "x");
-        new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy()).onReasonStart(trace, null);
+        new ContextCompressionInterceptor(new HierarchicalCompressionStrategy()).onReasonStart(trace, null);
         ContextSizeEvent e = lastEvent();
         assertFalse(e.isCompressed());
         assertEquals(ContextSizeEvent.Trigger.NONE, e.getTrigger());
@@ -114,7 +114,7 @@ public class CompressionMetricsTest {
     public void completeSummaryByTokens() {
         reply = "1. **已确认的事实与决策**：无\n5. **当前断点**：在改 A\n6. **下一步**：跑测试";
         addSteps(20, body());
-        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy())).onReasonStart(trace, null);
+        triggerJustAbove(new ContextCompressionInterceptor(new HierarchicalCompressionStrategy())).onReasonStart(trace, null);
         ContextSizeEvent e = lastEvent();
         assertTrue(e.isCompressed());
         assertEquals(ContextSizeEvent.Trigger.TOKENS, e.getTrigger());
@@ -127,7 +127,7 @@ public class CompressionMetricsTest {
     public void missingSectionsAreReported() {
         reply = "just some prose without the required sections";
         addSteps(20, body());
-        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy())).onReasonStart(trace, null);
+        triggerJustAbove(new ContextCompressionInterceptor(new HierarchicalCompressionStrategy())).onReasonStart(trace, null);
         assertTrue(lastEvent().isCompressed());
         assertTrue(lastEvent().isSummaryIncomplete());
     }
@@ -144,7 +144,7 @@ public class CompressionMetricsTest {
     public void customInstructionIsNotChecked() {
         reply = "free form";
         addSteps(20, body());
-        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy().systemInstruction("custom")))
+        triggerJustAbove(new ContextCompressionInterceptor(new HierarchicalCompressionStrategy().systemInstruction("custom")))
                 .onReasonStart(trace, null);
         assertTrue(lastEvent().isCompressed());
         assertTrue(lastEvent().getSummaryTokenCount() > 0);
@@ -160,7 +160,7 @@ public class CompressionMetricsTest {
         sb.append("\n**下一步**：b");
         reply = sb.toString();
         addSteps(20, body());
-        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy().maxSummaryLength(100)))
+        triggerJustAbove(new ContextCompressionInterceptor(new HierarchicalCompressionStrategy().maxSummaryLength(100)))
                 .onReasonStart(trace, null);
         ContextSizeEvent e = lastEvent();
         assertTrue(e.isCompressed());
@@ -177,7 +177,7 @@ public class CompressionMetricsTest {
         }
         String huge = sb.toString();
         CompressionStrategy custom = (m, r, t, msgs, ctx) -> ChatMessage.ofUser(huge);
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10, custom);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(custom);
         interceptor.setPerMessageCap(500);
         addSteps(20, body());
         triggerJustAbove(interceptor).onReasonStart(trace, null);
@@ -191,7 +191,7 @@ public class CompressionMetricsTest {
     @Test
     public void tokenAndForceTriggers() {
         reply = "**当前断点**：a\n**下一步**：b";
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(100, new HierarchicalCompressionStrategy());
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         interceptor.setDefaultContextLength(8_000);
         StringBuilder big = new StringBuilder();
         for (int i = 0; i < 300; i++) {

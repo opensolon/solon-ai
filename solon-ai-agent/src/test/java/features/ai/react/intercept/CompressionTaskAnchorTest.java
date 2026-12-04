@@ -96,7 +96,7 @@ public class CompressionTaskAnchorTest {
         }
 
         ContextCompressionInterceptor interceptor =
-                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+                new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         CompressionWindows.triggerJustAbove(interceptor, workingMemory.getMessages(), null);
         interceptor.onReasonStart(trace, null);
 

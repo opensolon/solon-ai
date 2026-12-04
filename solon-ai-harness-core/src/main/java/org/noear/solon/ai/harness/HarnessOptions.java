@@ -93,7 +93,7 @@ class HarnessOptions implements NonSerializable {
     private volatile int sessionWindowSize = 12;
     /** 会话历史策略（null 表示 simple） */
     private volatile HistoryPolicy historyPolicy;
-    private volatile double compressionMaxContextRatio = 0.75D;
+    private volatile double compressionMaxContextRatio = 0.8D;
     private volatile long compressionDefaultContextLength = 128_000L; //128k
 
     // ========== 记忆 ==========

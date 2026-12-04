@@ -65,9 +65,9 @@ public class ContextCompressionInterceptorTest {
                 new org.noear.solon.ai.agent.react.ReActOptions(chatModel);
         when(trace.getOptions()).thenReturn(options);
 
-        // 只按 Token 触发：构造参数 maxMessages 已不生效。默认 128k 窗口下这些短消息不会触发，
+        // 只按 Token 触发。默认 128k 窗口下这些短消息不会触发，
         // 需要压缩的用例先用 triggerJustAbove 把窗口调到当前消息刚好超过阈值
-        interceptor = new ContextCompressionInterceptor(6, null);
+        interceptor = new ContextCompressionInterceptor();
     }
 
     /**
@@ -493,7 +493,7 @@ public class ContextCompressionInterceptorTest {
         CompressionStrategy strategy = mock(CompressionStrategy.class);
         when(strategy.compress(any(), anyInt(), any(), anyList(), any()))
                 .thenReturn(ChatMessage.ofUser("summary"));
-        ContextCompressionInterceptor withStrategy = new ContextCompressionInterceptor(6, strategy);
+        ContextCompressionInterceptor withStrategy = new ContextCompressionInterceptor(strategy);
         triggerJustAbove(withStrategy);
         withStrategy.onReasonStart(trace, null);
         ArgumentCaptor<List> captor = ArgumentCaptor.forClass(List.class);
@@ -675,7 +675,7 @@ public class ContextCompressionInterceptorTest {
      */
     @Test
     public void testSetMinReservedMessages() {
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setMinReservedMessages(5);
 
         // 构造初心
@@ -710,7 +710,7 @@ public class ContextCompressionInterceptorTest {
      */
     @Test
     public void testDynamicMinReservedHitsCeiling() throws Exception {
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(6, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
 
         ChatMessage sys = ChatMessage.ofSystem("System");
         sys.addMetadata(AgentTrace.META_FIRST, 1);
@@ -729,7 +729,7 @@ public class ContextCompressionInterceptorTest {
         // 预算极紧：一条都装不下 → FLOOR(3)
         assertEquals(3, resolve.invoke(custom, workingMemory.getMessages(), 1, 1));
         // 显式设置优先
-        ContextCompressionInterceptor explicit = new ContextCompressionInterceptor(6, null);
+        ContextCompressionInterceptor explicit = new ContextCompressionInterceptor();
         explicit.setMinReservedMessages(7);
         assertEquals(7, resolve.invoke(explicit, workingMemory.getMessages(), 1, 100_000));
 
@@ -755,7 +755,7 @@ public class ContextCompressionInterceptorTest {
      */
     @Test
     public void testDynamicMinReservedHitsFloorNoThrash() {
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(6, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setDefaultContextLength(8_000L); // 小上下文 → windowBudget 很小
 
         ChatMessage sys = ChatMessage.ofSystem("System");
@@ -833,7 +833,7 @@ public class ContextCompressionInterceptorTest {
      */
     @Test
     public void testAutoPerMessageCapIsBoundedOnLargeWindow() {
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(0, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setDefaultContextLength(1_000_000L);
 
         ChatMessage goal = ChatMessage.ofUser("Read the big file");
@@ -860,12 +860,11 @@ public class ContextCompressionInterceptorTest {
     }
 
     /**
-     * 只按 Token 触发：条数很多但 Token 未超阈值时不压缩，Token 超了才压缩（构造参数 maxMessages 不生效）。
+     * 只按 Token 触发：条数很多但 Token 未超阈值时不压缩，Token 超了才压缩。
      */
     @Test
     public void testManyMessagesTriggerOnlyWhenTokensExceed() {
-        // 构造参数 maxMessages 只为接口兼容保留：传很小的值也不影响触发
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
 
         ChatMessage goal = ChatMessage.ofUser("Goal");
         goal.addMetadata(AgentTrace.META_FIRST, 1);
@@ -1372,7 +1371,7 @@ public class ContextCompressionInterceptorTest {
         when(model.getConfig()).thenReturn(readonly);
         when(readonly.getContextLength()).thenReturn(100_000L);
 
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(20, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setMaxContextLengthRatio(0.8D);
 
         assertEquals(80_000, invokeFinalTokenThreshold(custom, model), "配置 contextLength 后应按比例计算");
@@ -1385,7 +1384,7 @@ public class ContextCompressionInterceptorTest {
         when(model.getConfig()).thenReturn(readonly);
         when(readonly.getContextLength()).thenReturn(0L);
 
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(20, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setMaxContextLengthRatio(0.8D);
 
         assertEquals(102_400, invokeFinalTokenThreshold(custom, model),
@@ -1397,7 +1396,7 @@ public class ContextCompressionInterceptorTest {
         ChatModel model = mock(ChatModel.class);
         when(model.getConfig()).thenThrow(new RuntimeException("broken config"));
 
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(20, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
 
         assertEquals(96_000, invokeFinalTokenThreshold(custom, model));
     }
@@ -1409,7 +1408,7 @@ public class ContextCompressionInterceptorTest {
         when(model.getConfig()).thenReturn(readonly);
         when(readonly.getContextLength()).thenReturn(0L);
 
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(20, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setDefaultContextLength(64_000L);
         custom.setMaxContextLengthRatio(0.5D);
 
@@ -1455,8 +1454,7 @@ public class ContextCompressionInterceptorTest {
         source.setDefaultContextLength(200_000L);
         source.setTokenTargetRatio(0.6D);
 
-        // 参数 maxMessages 仅为接口兼容保留，不再生效
-        ContextCompressionInterceptor copied = source.copyWith(30);
+        ContextCompressionInterceptor copied = source.copyWith();
 
         assertEquals(2, readIntField(copied, "maxRetries"));
         assertEquals(7, readIntField(copied, "minReservedMessages"));
@@ -1538,7 +1536,7 @@ public class ContextCompressionInterceptorTest {
         CompressionStrategy failing = (model, retries, currentTrace, messages, ctx) -> {
             throw new RuntimeException("compression failed");
         };
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, failing);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(failing);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         for (int i = 0; i < 20; i++) {
             workingMemory.addMessage(ChatMessage.ofAssistant("history " + i));
@@ -1564,7 +1562,7 @@ public class ContextCompressionInterceptorTest {
         // 对照：同样的历史与窗口，策略成功时保留窗口是哪几条
         CompressionStrategy succeeding = mock(CompressionStrategy.class);
         when(succeeding.compress(any(), anyInt(), any(), anyList(), any())).thenReturn(ChatMessage.ofUser("ok"));
-        ContextCompressionInterceptor reference = new ContextCompressionInterceptor(10, succeeding);
+        ContextCompressionInterceptor reference = new ContextCompressionInterceptor(succeeding);
         workingMemory.replaceMessages(new ArrayList<>(history));
         long contextLength = CompressionWindows.triggerJustAbove(reference, workingMemory.getMessages(), null);
         reference.onReasonStart(trace, null);
@@ -1576,8 +1574,7 @@ public class ContextCompressionInterceptorTest {
         int windowStart = history.indexOf(window.get(0));
         assertTrue(windowStart > 1, "Token 超阈值应触发压缩，留下过期区");
 
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(
-                10, new HierarchicalCompressionStrategy());
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         custom.setDefaultContextLength(contextLength);
         workingMemory.replaceMessages(new ArrayList<>(history));
 
@@ -1601,7 +1598,7 @@ public class ContextCompressionInterceptorTest {
 
     @Test
     public void testForgedTokenSizeCannotBypassSingleMessageCap() {
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         custom.setPerMessageCap(200);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         ChatMessage huge = ChatMessage.ofUser(repeat("large-data ", 5_000));
@@ -1703,7 +1700,7 @@ public class ContextCompressionInterceptorTest {
                 "custom summary", "", null, null, null, null,
                 Collections.singletonMap("vendor.protocol", new MessageProtocolState(1)));
         CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> shared;
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(strategy);
 
         ChatMessage summary = invokeSafeCompress(custom, Arrays.<ChatMessage>asList(shared), 1_000);
 
@@ -1728,7 +1725,7 @@ public class ContextCompressionInterceptorTest {
                         "\"protocolStates\":{\"vendor.protocol\":{\"version\":1,\"data\":{}}}}");
         AssistantMessage strategyResult = (AssistantMessage) ChatMessage.fromJson(strategyNode);
         CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> strategyResult;
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(strategy);
 
         AssistantMessage summary = (AssistantMessage) invokeSafeCompress(custom,
                 Arrays.<ChatMessage>asList(ChatMessage.ofAssistant("history")), 1_000);
@@ -1753,7 +1750,7 @@ public class ContextCompressionInterceptorTest {
                 sharedBase.getBlocks(), null, null,
                 Collections.singletonMap("vendor.protocol", new MessageProtocolState(1)));
         CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> messages.get(0);
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(strategy);
 
         assertNull(invokeSafeCompress(custom, Arrays.<ChatMessage>asList(sharedInput), 32));
         assertFalse(sharedInput.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED));
@@ -1785,7 +1782,7 @@ public class ContextCompressionInterceptorTest {
      */
     @Test
     public void testFinalTokensConvergeWithoutStrategy() {
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         for (int i = 0; i < 20; i++) {
             workingMemory.addMessage(ChatMessage.ofAssistant("short " + i + " " + repeat("detail ", 20)));
@@ -1824,7 +1821,7 @@ public class ContextCompressionInterceptorTest {
         when(chatModel.getConfig()).thenReturn(readonly);
         when(readonly.getContextLength()).thenReturn(1_000_000L);
 
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
         // 模型配置了 contextLength 时，默认窗口不参与
         custom.setDefaultContextLength(1_000L);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
@@ -1906,7 +1903,7 @@ public class ContextCompressionInterceptorTest {
     public void testOversizedCustomSummaryIsBounded() {
         String oversized = repeat("summary-detail ", 8_000);
         CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> ChatMessage.ofUser(oversized);
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(strategy);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         // 历史稍长，使 Token 触发后的摘要预算足以容纳一份（截短后的）摘要
         for (int i = 0; i < 20; i++) {
@@ -2087,7 +2084,7 @@ public class ContextCompressionInterceptorTest {
     @Test
     public void testTinySummaryBudgetSkipsCompressionStrategy() throws Exception {
         CompressionStrategy strategy = mock(CompressionStrategy.class);
-        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(strategy);
         Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "safeCompress", ChatModel.class, ReActTrace.class, List.class, int.class);
         method.setAccessible(true);

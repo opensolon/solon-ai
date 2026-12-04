@@ -108,7 +108,7 @@ public class CompressionIssueIKZUUDTest {
     @Test
     public void summaryModelSeesOriginalGoal() {
         ContextCompressionInterceptor interceptor =
-                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+                new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         addGoal();
         when(trace.getOriginalPrompt()).thenReturn(Prompt.of(workingMemory.getMessages().get(0)));
         addSteps("r1", 20);
@@ -128,7 +128,7 @@ public class CompressionIssueIKZUUDTest {
     @Test
     public void hierarchicalRollingDoesNotReinjectOldSummary() {
         ContextCompressionInterceptor interceptor =
-                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+                new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         replies.add("HIER-R1");
         replies.add("HIER-R2");
 
@@ -152,7 +152,7 @@ public class CompressionIssueIKZUUDTest {
     @Test
     public void hierarchicalWithoutStoredSummaryStillUsesOldSummaryMessage() {
         ContextCompressionInterceptor interceptor =
-                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+                new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         addGoal();
         workingMemory.addMessage(ChatMessage.ofUser("OLD-SUMMARY")
                 .addMetadata(ContextCompressionInterceptor.META_COMPRESSED, 1));
@@ -168,8 +168,7 @@ public class CompressionIssueIKZUUDTest {
      */
     @Test
     public void compositeRollingDoesNotReinjectIntoHierarchical() {
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(6,
-                new CompositeCompressionStrategy()
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(new CompositeCompressionStrategy()
                         .addStrategy(new KeyInfoExtractionStrategy())
                         .addStrategy(new HierarchicalCompressionStrategy()));
         replies.add("KEYINFO-R1");
@@ -246,7 +245,7 @@ public class CompressionIssueIKZUUDTest {
     public void interceptorBudgetCapsStoredSummary() {
         replies.add(structuredSummary(400));
         ContextCompressionInterceptor interceptor =
-                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+                new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
         interceptor.setDefaultContextLength(8_000);
         addGoal();
         // 8k 窗口（阈值 6000）：步骤足够大，使 Token 超过阈值；拦截器分给摘要的预算小于策略默认上限

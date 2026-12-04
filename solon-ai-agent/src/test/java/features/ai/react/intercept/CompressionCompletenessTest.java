@@ -101,7 +101,7 @@ public class CompressionCompletenessTest {
         memory.addMessage(goal);
 
         RecordingStrategy strategy = new RecordingStrategy();
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(0, withStrategy ? strategy : null);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(withStrategy ? strategy : null);
         if (contextLength > 0) {
             interceptor.setDefaultContextLength(contextLength);
         }
@@ -206,7 +206,7 @@ public class CompressionCompletenessTest {
             memory.addMessage(m);
         }
         RecordingStrategy strategy = new RecordingStrategy();
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10, strategy);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
         CompressionWindows.triggerJustAbove(interceptor, memory.getMessages(), null);
         interceptor.onReasonStart(newTrace(memory, false), null);
 
@@ -281,7 +281,7 @@ public class CompressionCompletenessTest {
             }
 
             RecordingStrategy strategy = new RecordingStrategy();
-            ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(100, strategy);
+            ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
             interceptor.setDefaultContextLength(16_000);
             interceptor.onReasonStart(newTrace(memory, nativeTool), null);
 
@@ -345,7 +345,7 @@ public class CompressionCompletenessTest {
             memory.addMessage(m);
         }
         List<ChatMessage> all = new ArrayList<>(memory.getMessages());
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10, null);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor();
         CompressionWindows.triggerJustAbove(interceptor, memory.getMessages(), null);
         interceptor.onReasonStart(newTrace(memory, true), null);
 

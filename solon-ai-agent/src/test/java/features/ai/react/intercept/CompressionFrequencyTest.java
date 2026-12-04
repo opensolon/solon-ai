@@ -32,7 +32,7 @@ public class CompressionFrequencyTest {
             calls[0]++;
             return ChatMessage.ofUser("summary-" + calls[0] + " " + repeat("word ", summaryWords));
         };
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(0, strategy);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
         interceptor.setDefaultContextLength(contextLength);
         if (tokenTargetRatio != null) {
             interceptor.setTokenTargetRatio(tokenTargetRatio);
@@ -103,6 +103,20 @@ public class CompressionFrequencyTest {
         assertFalse(base.isEmpty(), "应发生压缩: " + base);
         assertTrue(minGap(now) >= minGap(base), "base=" + base + " now=" + now);
         assertTrue(now.size() <= base.size(), "base=" + base + " now=" + now);
+    }
+
+    /**
+     * 默认比例（0.3，参照 deepseek-harness 只留近期一小部分原文）比旧默认 0.7 压缩次数更少、间隔更长：
+     * 每次压缩都会改写摘要、使之后的缓存失效（gitee IL057J）。
+     */
+    @Test
+    public void defaultRatioCompressesLessOftenThanOldDefault() {
+        assertEquals(0.3D, ContextCompressionInterceptor.TOKEN_TARGET_RATIO_DEFAULT, 1e-9);
+        List<Integer> old = run(32_000, 400, 0.7);
+        List<Integer> now = run(32_000, 400, null);
+        assertTrue(old.size() >= 3, "旧默认应多次压缩: " + old);
+        assertTrue(now.size() < old.size(), "old=" + old + " now=" + now);
+        assertTrue(minGap(now) > minGap(old), "old=" + old + " now=" + now);
     }
 
     @Test

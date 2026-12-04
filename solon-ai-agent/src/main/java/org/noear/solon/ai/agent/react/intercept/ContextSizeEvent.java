@@ -91,12 +91,8 @@ public class ContextSizeEvent extends AbsReActEvent {
     public enum Trigger {
         /** 未触发 */
         NONE,
-        /** 可变消息条数超过触发阈值 */
-        MESSAGES,
-        /** Token 超过触发阈值 */
+        /** Token 超过触发阈值（只按 Token 触发，不按消息条数） */
         TOKENS,
-        /** 条数与 Token 同时超过 */
-        MESSAGES_AND_TOKENS,
         /** 服务端报上下文超长后的强制压缩 */
         FORCE
     }

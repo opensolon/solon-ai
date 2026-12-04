@@ -77,7 +77,8 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     private static final Logger log = LoggerFactory.getLogger(ContextCompressionInterceptor.class);
 
     public final static String META_COMPRESSED = "_compressed";
-    public final  static  double  MAX_CONTEXT_LENGTH_RATIO_DEFAULT = 0.75D;
+    public final static double MAX_CONTEXT_LENGTH_RATIO_DEFAULT = 0.8D;
+    public final static double TOKEN_TARGET_RATIO_DEFAULT = 0.3D;
 
     // 复用 CompressionUtil 的 Encoding 实例，避免重复加载编码注册表（~2MB 内存开销）
     private static final Encoding ENCODING_FOR_MODEL = CompressionUtil.getEncoding();
@@ -120,12 +121,13 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     // 注：只按 Token 估算比例触发压缩，不按消息条数（参考 opencode；条数与花费、窗口压力都不对应，
     //    大窗口模型下会早早触发、反复改写摘要，gitee IL057J）。构造器与 setter 里的 maxMessages 只为接口兼容保留，不再生效。
     // ⭐ Token 维度的压缩目标比例（滞后带）。
-    //    非强制压缩时，保留窗口 + 摘要的目标 = 可用预算 × tokenTargetRatio，压缩后总量低于触发阈值，
+    //    非强制压缩时，压缩后总量（固定开销 + 摘要 + 保留原文）的目标 = 触发阈值 × tokenTargetRatio，
     //    为后续轮次留出增长空间；否则压缩后贴着阈值，下一两轮就会再次触发，摘要被反复改写（gitee IKZUUD）。
-    //    收敛阶段仍按完整预算兜底，不会因此多删未总结的消息。设为 1.0 等同旧行为。
-    private double tokenTargetRatio = 0.7D;
+    //    默认 0.3（约为窗口的 22%），参照 deepseek-harness（保留约 16% 窗口的近期原文 + 摘要）：
+    //    压缩后少留原文、长时间不再压缩，摘要改写少、缓存更稳（gitee IL057J）。收敛阶段仍按完整预算兜底。
+    private double tokenTargetRatio = TOKEN_TARGET_RATIO_DEFAULT;
     // maxContextLengthRatio: 模型上下文窗口比例（默认 75%），用于计算最终 Token 阈值：contextLength × maxContextLengthRatio
-    private double maxContextLengthRatio = 0.75D;
+    private double maxContextLengthRatio = MAX_CONTEXT_LENGTH_RATIO_DEFAULT;
     // 重试次数（默认 3）
     private int maxRetries = 3;
 
@@ -161,9 +163,9 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     }
 
     /**
-     * 设置 Token 维度的压缩目标比例（(0, 1]，默认 0.7）。
-     * <p>非强制压缩时，压缩后（保留窗口 + 摘要）的目标为可用预算 × ratio，低于触发阈值，
-     * 为后续轮次留出增长空间，避免压缩后很快再次触发。设为 1.0 表示无滞后（等同旧行为）。
+     * 设置 Token 维度的压缩目标比例（(0, 1]，默认 {@value #TOKEN_TARGET_RATIO_DEFAULT}）。
+     * <p>非强制压缩时，压缩后总量的目标为触发阈值 × ratio，为后续轮次留出增长空间。
+     * 值越小，压缩后保留的近期原文越少、下次压缩来得越晚；设为 1.0 表示无滞后。
      * 强制压缩（服务端报上下文超限）不受影响，按失败次数逐级收紧。
      *
      * @since 4.2.1
@@ -496,7 +498,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             return microCompacted;
         }
         // 压缩后可变部分（摘要 + 保留窗口）的目标。
-        // 非强制压缩参照 opencode（压缩后保持在预算约 2/3 以下，给后续轮次留空间）：
+        // 非强制压缩压到触发阈值的 tokenTargetRatio（默认 0.3，参照 deepseek-harness 只留近期一小部分原文），给后续轮次留空间：
         // 按含固定开销的总量计算 compressionBudget × tokenTargetRatio。只按可变部分打折时，固定开销大（系统提示与工具定义
         // 占阈值三四成）的小窗口压完只空出一两步的空间（gitee IKZUUD 实测）。固定开销超过预算 (1-ratio) 时，
         // 可变部分至少留可用预算的一半。强制模式已按失败次数收紧，不再叠加。收敛阶段仍用 compressionBudget 兜底。
