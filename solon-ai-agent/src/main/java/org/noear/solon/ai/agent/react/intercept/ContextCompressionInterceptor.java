@@ -139,7 +139,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     // 单条消息硬上限（0 表示由系统自动推导，见 enforcePerMessageCap，自动值不超过 MAX_AUTO_PER_MESSAGE_CAP）
     // ⭐ 对应 claude-code 的 MicroCompact TRUNCATION_THRESHOLD（10000 chars）
     //    与 claude-code 按字符数不同，此处按 Token 数截断，更精确。
-    private int perMessageCap;
+    private int perMessageCap = 0;
 
     // 压缩策略
     private final CompressionStrategy compressionStrategy;
