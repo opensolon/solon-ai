@@ -93,7 +93,6 @@ class HarnessOptions implements NonSerializable {
     private volatile int sessionWindowSize = 12;
     /** 会话历史策略（null 表示 simple） */
     private volatile HistoryPolicy historyPolicy;
-    private volatile int compressionMaxMessages = 100;
     private volatile double compressionMaxContextRatio = 0.75D;
     private volatile long compressionDefaultContextLength = 128_000L; //128k
 
@@ -359,16 +358,6 @@ class HarnessOptions implements NonSerializable {
 
     void setHistoryPolicy(HistoryPolicy historyPolicy) {
         this.historyPolicy = historyPolicy;
-    }
-
-    int getCompressionMaxMessages() {
-        return compressionMaxMessages;
-    }
-
-    void setCompressionMaxMessages(Integer compressionMaxMessages) {
-        if (compressionMaxMessages != null) {
-            this.compressionMaxMessages = compressionMaxMessages;
-        }
     }
 
     double getCompressionMaxContextRatio() {

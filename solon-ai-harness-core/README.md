@@ -96,7 +96,7 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 推理 | `maxTurns(Integer)` | `0` | 最大推理-行动轮次（0 不限；到上限时停用工具，让模型用文字总结收尾） |
 | 历史 | `sessionWindowSize(Integer)` | `12` | 带最近 N 条历史消息（只对 `simple` 策略有效；`0` 表示所有策略都不带历史） |
 | 历史 | `historyPolicy(HistoryPolicy)` | `simple` | 引擎缺省的会话历史策略（§1.7） |
-| 历史 | `compressionThreshold(maxMessages, maxContextRatio)` | `100` / `0.75` | 触发历史压缩的阈值 |
+| 历史 | `compressionThreshold(maxContextRatio)` | `0.75` | 触发压缩的上下文占比（只按 Token 估算，不按消息条数） |
 | 历史 | `compressionDefaultContextLength(Long)` | `128000` | 未知上下文长度时按此估算 |
 | 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor` |
 | 历史 | `cacheControl(CacheControl)` | `null` | 提示词缓存控制（如 Anthropic 式缓存） |
@@ -1452,6 +1452,7 @@ enabled: true
 | `tools` | 工具名或快捷权限 `pi` / `*` / `**`（`skills` / `mcpServers` 走定义里同名字段） |
 | `disallowedTools` | 在 `tools` 结果上做减法 |
 | `model` | 指定模型 |
+| `maxTurns` | 最大推理回合数（与 Claude Code 同名）。正数生效，不配沿用引擎的 `maxTurns`（缺省不限）。到上限后停用工具、让模型用文字收尾，子代理结果标 `failure_kind=max_turns`，可带 `task_id` 接着做。用来给容易空转的子代理设上限 |
 | `hidden` | 不在列表里展示（按名字仍可调用，区别于 `enabled: false`） |
 | `primary` | 是否为主代理。**只有主代理能使用 `hitl`**：子代理即使配了 `hitl` 或 `**` 也不会被挂载（子代理挂起后无人能决策，而父代理正阻塞等待它，互等不可解） |
 | `enabled` | 是否启用；`false` 时列表不展示、按名字也调不到（§6.1） |

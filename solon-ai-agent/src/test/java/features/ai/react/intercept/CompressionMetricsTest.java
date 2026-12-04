@@ -77,6 +77,21 @@ public class CompressionMetricsTest {
         }
     }
 
+    /** 每步正文（带一定体量，压缩只按 Token 触发） */
+    private static String body() {
+        StringBuilder sb = new StringBuilder("x");
+        for (int i = 0; i < 20; i++) {
+            sb.append(" detail").append(i);
+        }
+        return sb.toString();
+    }
+
+    /** 只按 Token 触发：把窗口调到当前工作记忆刚好超过阈值 */
+    private ContextCompressionInterceptor triggerJustAbove(ContextCompressionInterceptor interceptor) {
+        CompressionWindows.triggerJustAbove(interceptor, workingMemory.getMessages(), null);
+        return interceptor;
+    }
+
     private ContextSizeEvent lastEvent() {
         ArgumentCaptor<AgentEvent> captor = ArgumentCaptor.forClass(AgentEvent.class);
         verify(trace, atLeastOnce()).pushAgentEvent(captor.capture());
@@ -94,14 +109,15 @@ public class CompressionMetricsTest {
         assertEquals(0, e.getSummaryTokenCount());
     }
 
+    /** 只按 Token 触发（不再有按条数的 MESSAGES 触发）：完整摘要的指标 */
     @Test
-    public void completeSummaryByMessageCount() {
+    public void completeSummaryByTokens() {
         reply = "1. **已确认的事实与决策**：无\n5. **当前断点**：在改 A\n6. **下一步**：跑测试";
-        addSteps(20, "x");
-        new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy()).onReasonStart(trace, null);
+        addSteps(20, body());
+        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy())).onReasonStart(trace, null);
         ContextSizeEvent e = lastEvent();
         assertTrue(e.isCompressed());
-        assertEquals(ContextSizeEvent.Trigger.MESSAGES, e.getTrigger());
+        assertEquals(ContextSizeEvent.Trigger.TOKENS, e.getTrigger());
         assertTrue(e.getSummaryTokenCount() > 0);
         assertFalse(e.isSummaryTruncated());
         assertFalse(e.isSummaryIncomplete());
@@ -110,8 +126,9 @@ public class CompressionMetricsTest {
     @Test
     public void missingSectionsAreReported() {
         reply = "just some prose without the required sections";
-        addSteps(20, "x");
-        new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy()).onReasonStart(trace, null);
+        addSteps(20, body());
+        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy())).onReasonStart(trace, null);
+        assertTrue(lastEvent().isCompressed());
         assertTrue(lastEvent().isSummaryIncomplete());
     }
 
@@ -126,9 +143,11 @@ public class CompressionMetricsTest {
     @Test
     public void customInstructionIsNotChecked() {
         reply = "free form";
-        addSteps(20, "x");
-        new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy().systemInstruction("custom"))
+        addSteps(20, body());
+        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy().systemInstruction("custom")))
                 .onReasonStart(trace, null);
+        assertTrue(lastEvent().isCompressed());
+        assertTrue(lastEvent().getSummaryTokenCount() > 0);
         assertFalse(lastEvent().isSummaryIncomplete());
     }
 
@@ -140,10 +159,11 @@ public class CompressionMetricsTest {
         }
         sb.append("\n**下一步**：b");
         reply = sb.toString();
-        addSteps(20, "x");
-        new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy().maxSummaryLength(100))
+        addSteps(20, body());
+        triggerJustAbove(new ContextCompressionInterceptor(10, new HierarchicalCompressionStrategy().maxSummaryLength(100)))
                 .onReasonStart(trace, null);
         ContextSizeEvent e = lastEvent();
+        assertTrue(e.isCompressed());
         assertTrue(e.isSummaryTruncated());
         // 首尾截断：两个必写节仍在
         assertFalse(e.isSummaryIncomplete());
@@ -159,9 +179,11 @@ public class CompressionMetricsTest {
         CompressionStrategy custom = (m, r, t, msgs, ctx) -> ChatMessage.ofUser(huge);
         ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10, custom);
         interceptor.setPerMessageCap(500);
-        addSteps(20, "x");
-        interceptor.onReasonStart(trace, null);
+        addSteps(20, body());
+        triggerJustAbove(interceptor).onReasonStart(trace, null);
         ContextSizeEvent e = lastEvent();
+        assertTrue(e.isCompressed());
+        assertTrue(e.getSummaryTokenCount() > 0);
         assertTrue(e.isSummaryTruncated());
         assertFalse(e.isSummaryIncomplete(), "自定义策略不做模板检查");
     }

@@ -332,7 +332,8 @@ public class CompressionConversationModeTest {
         FakeModel fake = new FakeModel(COMPLETE);
         ReActTrace trace = trace(true);
         Prompt memory = Prompt.of();
-        List<ChatMessage> messages = history(12, 10);
+        // 工具结果较大：只按 Token 触发，窗口调到刚好超过阈值；整段对话请求加摘要指令仍放得进模型窗口（阈值只占窗口 75%）
+        List<ChatMessage> messages = history(12, 400);
         for (ChatMessage m : messages) {
             memory.addMessage(m);
         }
@@ -341,6 +342,7 @@ public class CompressionConversationModeTest {
 
         ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10,
                 new CompositeCompressionStrategy(new HierarchicalCompressionStrategy().conversationMode(true)));
+        CompressionWindows.triggerJustAbove(interceptor, memory.getMessages(), "SYSTEM-PROMPT");
         interceptor.onReasonStart(trace, new StringBuilder("SYSTEM-PROMPT"));
 
         assertEquals(1, fake.conversations.size());

@@ -195,6 +195,10 @@ public class AgentDefinition {
         // 模型配置
         private String model;
 
+        // 最大推理回合数（与 Claude Code 代理定义同名）：正数生效，不配或 ≤ 0 时沿用引擎的值（缺省不限）。
+        // 到上限后停用工具、让模型用文字收尾，子代理结果标 failure_kind=max_turns，可续跑
+        private Integer maxTurns;
+
         // 允许工具
         private List<String> tools = new ArrayList<>();
 

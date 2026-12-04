@@ -26,15 +26,14 @@ public class CompressionFrequencyTest {
     private static final int TURNS = 120;
 
     /** 模拟一段长任务，返回每次压缩发生的轮次 */
-    private List<Integer> run(long contextLength, int summaryWords, Double tokenTargetRatio, double messageFactor) {
+    private List<Integer> run(long contextLength, int summaryWords, Double tokenTargetRatio) {
         int[] calls = {0};
         CompressionStrategy strategy = (m, r, t, msgs, ctx) -> {
             calls[0]++;
             return ChatMessage.ofUser("summary-" + calls[0] + " " + repeat("word ", summaryWords));
         };
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(100, strategy);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(0, strategy);
         interceptor.setDefaultContextLength(contextLength);
-        interceptor.setMessageTriggerFactor(messageFactor);
         if (tokenTargetRatio != null) {
             interceptor.setTokenTargetRatio(tokenTargetRatio);
         }
@@ -77,14 +76,14 @@ public class CompressionFrequencyTest {
     @Test
     public void smallContextLongSummaryDoesNotThrash() {
         // 32k 上下文 + 长摘要：旧行为每 2~3 轮压缩一次
-        List<Integer> turns = run(32_000, 1500, null, 1.2);
+        List<Integer> turns = run(32_000, 1500, null);
         assertTrue(turns.size() >= 3, "应发生多次压缩: " + turns);
         assertTrue(minGap(turns) >= MIN_GAP, "压缩间隔过短（抖动）: " + turns);
     }
 
     @Test
     public void smallContextShortSummaryDoesNotThrash() {
-        List<Integer> turns = run(32_000, 20, null, 1.2);
+        List<Integer> turns = run(32_000, 20, null);
         assertTrue(turns.size() >= 3, "应发生多次压缩: " + turns);
         assertTrue(minGap(turns) >= MIN_GAP, "压缩间隔过短（抖动）: " + turns);
     }
@@ -92,15 +91,16 @@ public class CompressionFrequencyTest {
     @Test
     public void ratioOneKeepsOldBehaviorAndThrashes() {
         // 故障注入：关掉滞后（1.0 = 旧行为），上面两个用例的判据必须能识别出抖动
-        List<Integer> turns = run(32_000, 1500, 1.0, 1.2);
+        List<Integer> turns = run(32_000, 1500, 1.0);
         assertTrue(minGap(turns) < MIN_GAP, "1.0 应复现旧的频繁压缩: " + turns);
     }
 
     @Test
     public void largeContextIsNotWorse() {
-        // 128k 上下文由消息数先触发（1.2 滞后），Token 目标比例不应让它更频繁
-        List<Integer> base = run(128_000, 400, 1.0, 1.2);
-        List<Integer> now = run(128_000, 400, null, 1.2);
+        // 较大上下文：Token 目标比例不应让压缩更频繁（只按 Token 触发，窗口要小到 120 轮内确实触发）
+        List<Integer> base = run(64_000, 400, 1.0);
+        List<Integer> now = run(64_000, 400, null);
+        assertFalse(base.isEmpty(), "应发生压缩: " + base);
         assertTrue(minGap(now) >= minGap(base), "base=" + base + " now=" + now);
         assertTrue(now.size() <= base.size(), "base=" + base + " now=" + now);
     }

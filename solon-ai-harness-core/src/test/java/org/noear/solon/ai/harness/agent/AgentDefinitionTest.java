@@ -1,8 +1,14 @@
 package org.noear.solon.ai.harness.agent;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.noear.solon.ai.agent.react.ReActAgent;
+import org.noear.solon.ai.agent.session.InMemoryAgentSession;
+import org.noear.solon.ai.chat.ChatConfig;
+import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.agent.AgentDefinition.Metadata;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -185,6 +191,42 @@ class AgentDefinitionTest {
                 org.noear.solon.ai.util.MarkdownUtil.resolve(java.util.Arrays.asList(src.split("\\n"))));
         assertEquals("parsed-agent", d.getName());
         assertTrue(d.getSystemPrompt().contains("parsed-agent"));
+    }
+
+    // ---------- maxTurns（与 Claude Code 代理定义同名） ----------
+
+    @Test
+    void maxTurnsParsesAndRoundTrips() {
+        AgentDefinition d = parse("---\nname: capped\nmaxTurns: 3\n---\nbody");
+        assertEquals(Integer.valueOf(3), d.getMetadata().getMaxTurns());
+        assertEquals(Integer.valueOf(3), parse(d.toMarkdown()).getMetadata().getMaxTurns());
+
+        // 没配时不写出
+        AgentDefinition plain = AgentDefinition.builder().name("plain").systemPrompt("b").build();
+        assertNull(plain.getMetadata().getMaxTurns());
+        assertFalse(plain.toMarkdown().contains("maxTurns"), plain.toMarkdown());
+    }
+
+    @Test
+    void agentMaxTurnsOverridesEngineOnlyWhenPositive(@TempDir Path ws) {
+        ChatConfig model = new ChatConfig();
+        model.setName("srv");
+        model.setModel("m");
+        model.setApiUrl("http://127.0.0.1:1/v1/chat/completions");
+        HarnessEngine engine = HarnessEngine.of(ws.toString(), ".soloncode/")
+                .modelAdd(model)
+                .defaultModel("srv")
+                .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id))
+                .maxTurns(9)
+                .build();
+
+        assertEquals(3, maxTurnsOf(AgentFactory.create(engine, parse("---\nname: a\nmaxTurns: 3\n---\nb")).build()));
+        assertEquals(9, maxTurnsOf(AgentFactory.create(engine, parse("---\nname: b\n---\nb")).build()), "没配沿用引擎");
+        assertEquals(9, maxTurnsOf(AgentFactory.create(engine, parse("---\nname: c\nmaxTurns: 0\n---\nb")).build()), "0 当作没配");
+    }
+
+    private static int maxTurnsOf(ReActAgent agent) {
+        return agent.getConfig().getDefaultOptions().getMaxTurns();
     }
 
     // ---------- AgentManager ----------

@@ -75,7 +75,6 @@ class HarnessOptionsAccessorTest {
         HarnessOptions o = fresh();
         assertEquals(0, o.getMaxTurns(), "缺省不限");
         assertEquals(12, o.getSessionWindowSize());
-        assertEquals(100, o.getCompressionMaxMessages());
         assertEquals(0.75d, o.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(128_000L, o.getCompressionDefaultContextLength());
         assertTrue(o.isMemoryEnabled());
@@ -126,10 +125,6 @@ class HarnessOptionsAccessorTest {
         assertEquals(HistoryPolicies.tiered(), o.getHistoryPolicy());
         o.setHistoryPolicy(null);
         assertEquals(HistoryMode.SIMPLE, HistoryPolicies.modeOf(o.getHistoryPolicy()), "null 回到 simple");
-
-        o.setCompressionMaxMessages(50);
-        o.setCompressionMaxMessages(null);
-        assertEquals(50, o.getCompressionMaxMessages());
 
         o.setCompressionMaxContextRatio(0.5d);
         o.setCompressionMaxContextRatio(null);

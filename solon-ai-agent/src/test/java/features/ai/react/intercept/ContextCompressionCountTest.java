@@ -45,6 +45,7 @@ public class ContextCompressionCountTest {
         invokeReset(trace, Prompt.of("goal"));
         invokePrepare(trace, config, options, InMemoryAgentSession.of("count"));
 
+        // 只按 Token 触发（构造参数 maxMessages 不生效）：需要普通压缩的用例先用 triggerJustAbove 调小窗口
         interceptor = new ContextCompressionInterceptor(10, null);
     }
 
@@ -60,6 +61,7 @@ public class ContextCompressionCountTest {
     @Test
     public void testNormalCompressionCountsOncePerChange() {
         fill(15);
+        triggerJustAbove(trace);
         interceptor.onReasonStart(trace, null);
         assertEquals(1, trace.getCompressionCount());
 
@@ -67,7 +69,7 @@ public class ContextCompressionCountTest {
         interceptor.onReasonStart(trace, null);
         assertEquals(1, trace.getCompressionCount());
 
-        // 再次超限：再计一次
+        // 窗口不变，再追加 15 条后 Token 再次超限：再计一次
         fill(15);
         interceptor.onReasonStart(trace, null);
         assertEquals(2, trace.getCompressionCount());
@@ -108,6 +110,7 @@ public class ContextCompressionCountTest {
     public void testCountsWithoutStreamSink() {
         assertFalse(trace.hasStreamSink());
         fill(15);
+        triggerJustAbove(trace);
 
         interceptor.onReasonStart(trace, null);
 
@@ -123,8 +126,9 @@ public class ContextCompressionCountTest {
         // 1) 未压缩
         fill(spied, 3);
         interceptor.onReasonStart(spied, null);
-        // 2) 普通压缩
+        // 2) 普通压缩（Token 超阈值）
         fill(spied, 15);
+        triggerJustAbove(spied);
         interceptor.onReasonStart(spied, null);
         // 3) 强制压缩
         fill(spied, 15);
@@ -153,6 +157,7 @@ public class ContextCompressionCountTest {
     @Test
     public void testResetClearsAndPrepareKeeps() throws Exception {
         fill(15);
+        triggerJustAbove(trace);
         interceptor.onReasonStart(trace, null);
         fill(15);
         interceptor.onReasonRetry(trace, PTL, 1, null);
@@ -176,6 +181,11 @@ public class ContextCompressionCountTest {
     }
 
     // ---------------- helpers ----------------
+
+    /** 只按 Token 触发：把窗口调到当前工作记忆刚好超过阈值 */
+    private void triggerJustAbove(ReActTrace target) {
+        CompressionWindows.triggerJustAbove(interceptor, target.getWorkingMemory().getMessages(), null);
+    }
 
     private void fill(int variableCount) {
         fill(trace, variableCount);

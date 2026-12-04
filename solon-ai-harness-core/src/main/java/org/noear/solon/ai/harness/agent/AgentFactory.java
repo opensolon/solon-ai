@@ -71,7 +71,9 @@ public class AgentFactory {
 
         builder.name(agentDefinition.getName());
         builder.retryConfig(engine.getModelRetries(), 1000L);
-        builder.maxTurns(engine.getMaxTurns());
+        // 代理定义里配了正数就用它，否则沿用引擎的值（缺省 0 不限）
+        Integer agentMaxTurns = metadata.getMaxTurns();
+        builder.maxTurns(agentMaxTurns != null && agentMaxTurns > 0 ? agentMaxTurns : engine.getMaxTurns());
         builder.sessionWindowSize(engine.getSessionWindowSize());
         builder.defaultInterceptorAdd(engine.getCompressionInterceptor());
         builder.defaultInterceptorAdd(9, engine.getStopLoopInterceptor());

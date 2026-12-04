@@ -76,17 +76,29 @@ public class CompressionTaskAnchorTest {
         return list;
     }
 
+    private static String pad(int words) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < words; i++) {
+            sb.append("detail").append(i).append(' ');
+        }
+        return sb.toString();
+    }
+
     @Test
     public void hierarchicalSeesCurrentTaskFromOriginalPrompt() {
         ChatMessage goal = first("UNLOCK-SECTION-A in program A", "run-1");
         when(trace.getOriginalPrompt()).thenReturn(Prompt.of(goal));
         when(trace.getRunId()).thenReturn("run-1");
         workingMemory.addMessage(goal);
-        for (ChatMessage m : steps(20)) {
-            workingMemory.addMessage(m);
+        // 每步带一定体量：压缩只按 Token 触发，窗口调到刚好超过阈值
+        for (int i = 0; i < 20; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant("step-" + i + " " + pad(20)));
         }
 
-        new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy()).onReasonStart(trace, null);
+        ContextCompressionInterceptor interceptor =
+                new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
+        CompressionWindows.triggerJustAbove(interceptor, workingMemory.getMessages(), null);
+        interceptor.onReasonStart(trace, null);
 
         assertEquals(1, prompts.size());
         String prompt = prompts.get(0);

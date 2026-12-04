@@ -70,11 +70,11 @@ public class TerminalSupport {
             this.isLooseMatch = isLooseMatch;
         }
     }
-    int maxCharacterLimit = 128 * 1024;
+    int maxCharacterLimit = 50 * 1024;
 
     /**
      * 设置单次读取/搜索的最大物理长度限制（字符数）。
-     * 默认 128KB (128 * 1024)。
+     * 默认 50KB (50 * 1024)，与 opencode read 一致；超出时提示模型分页。
      */
     public void setMaxCharacterLimit(int maxCharacterLimit) {
         this.maxCharacterLimit = maxCharacterLimit;

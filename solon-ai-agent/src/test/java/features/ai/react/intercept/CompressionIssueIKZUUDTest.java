@@ -10,6 +10,7 @@ import org.noear.solon.ai.agent.react.ReActStyle;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.intercept.compress.CompositeCompressionStrategy;
+import org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil;
 import org.noear.solon.ai.agent.react.intercept.compress.HierarchicalCompressionStrategy;
 import org.noear.solon.ai.agent.react.intercept.compress.KeyInfoExtractionStrategy;
 import org.noear.solon.ai.chat.ChatModel;
@@ -82,9 +83,23 @@ public class CompressionIssueIKZUUDTest {
     }
 
     private void addSteps(String tag, int n) {
-        for (int i = 0; i < n; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant(tag + "-step-" + i));
+        addSteps(tag, n, 20);
+    }
+
+    /** 每步带 padWords 个填充词：压缩只按 Token 触发，步骤需要有一定体量 */
+    private void addSteps(String tag, int n, int padWords) {
+        StringBuilder pad = new StringBuilder();
+        for (int i = 0; i < padWords; i++) {
+            pad.append(" detail").append(i);
         }
+        for (int i = 0; i < n; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant(tag + "-step-" + i + pad));
+        }
+    }
+
+    /** 只按 Token 触发：把窗口调到当前工作记忆刚好超过阈值 */
+    private void triggerJustAbove(ContextCompressionInterceptor interceptor) {
+        CompressionWindows.triggerJustAbove(interceptor, workingMemory.getMessages(), null);
     }
 
     /**
@@ -97,6 +112,7 @@ public class CompressionIssueIKZUUDTest {
         addGoal();
         when(trace.getOriginalPrompt()).thenReturn(Prompt.of(workingMemory.getMessages().get(0)));
         addSteps("r1", 20);
+        triggerJustAbove(interceptor);
 
         interceptor.onReasonStart(trace, null);
 
@@ -118,9 +134,11 @@ public class CompressionIssueIKZUUDTest {
 
         addGoal();
         addSteps("r1", 20);
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
         assertEquals(1, prompts.size());
 
+        // 窗口不变，再追加 20 步后 Token 再次超过阈值
         addSteps("r2", 20);
         interceptor.onReasonStart(trace, null);
         assertEquals(2, prompts.size());
@@ -139,6 +157,7 @@ public class CompressionIssueIKZUUDTest {
         workingMemory.addMessage(ChatMessage.ofUser("OLD-SUMMARY")
                 .addMetadata(ContextCompressionInterceptor.META_COMPRESSED, 1));
         addSteps("r1", 20);
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
         assertEquals(1, prompts.size());
         assertTrue(prompts.get(0).contains("OLD-SUMMARY"));
@@ -160,9 +179,11 @@ public class CompressionIssueIKZUUDTest {
 
         addGoal();
         addSteps("r1", 20);
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
         assertEquals(2, prompts.size(), "一次压缩触发 2 次模型调用");
 
+        // 窗口不变，再追加 20 步后 Token 再次超过阈值
         addSteps("r2", 20);
         interceptor.onReasonStart(trace, null);
         assertEquals(4, prompts.size());
@@ -212,7 +233,7 @@ public class CompressionIssueIKZUUDTest {
                 java.util.Collections.singletonList(ChatMessage.ofAssistant("A")), null);
 
         String stored = (String) extras.get("agent:summary:hierarchical");
-        assertTrue(org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil.countTokens(stored) <= 300);
+        assertTrue(CompressionUtil.countTokens(stored) <= 300);
         assertTrue(stored.contains(GOAL), "开头的目标保留");
         assertTrue(stored.endsWith("NEXT-ACTION-MARKER"), "结尾的下一步保留");
         assertFalse(stored.contains("...[Truncated]"));
@@ -228,7 +249,8 @@ public class CompressionIssueIKZUUDTest {
                 new ContextCompressionInterceptor(6, new HierarchicalCompressionStrategy());
         interceptor.setDefaultContextLength(8_000);
         addGoal();
-        addSteps("r1", 20);
+        // 8k 窗口（阈值 6000）：步骤足够大，使 Token 超过阈值；拦截器分给摘要的预算小于策略默认上限
+        addSteps("r1", 20, 150);
 
         interceptor.onReasonStart(trace, null);
 
@@ -237,8 +259,11 @@ public class CompressionIssueIKZUUDTest {
                 .filter(m -> m.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED))
                 .findFirst().get().getContent();
         assertTrue(stored.endsWith("NEXT-ACTION-MARKER"));
+        // 按拦截器预算收紧，而不是策略默认上限
+        assertTrue(CompressionUtil.countTokens(stored)
+                < HierarchicalCompressionStrategy.DEFAULT_MAX_SUMMARY_LENGTH);
         assertTrue(inContext.endsWith(stored), "上下文里的摘要就是存下的滚动摘要，没有被拦截器再截一次");
-        assertFalse(extras.containsKey(org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil.SUMMARY_BUDGET_KEY));
+        assertFalse(extras.containsKey(CompressionUtil.SUMMARY_BUDGET_KEY));
     }
 
     @Test

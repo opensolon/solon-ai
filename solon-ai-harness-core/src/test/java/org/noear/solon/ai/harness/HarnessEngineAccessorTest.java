@@ -151,8 +151,7 @@ class HarnessEngineAccessorTest {
         assertEquals(8, e.getSessionWindowSize());
         e.setHistoryPolicy(HistoryPolicies.full());
         assertEquals(HistoryPolicies.full(), e.getHistoryPolicy());
-        e.setCompressionThreshold(40, 0.5d);
-        assertEquals(40, e.getCompressionMaxMessages());
+        e.setCompressionThreshold(0.5d);
         assertEquals(0.5d, e.getCompressionMaxContextRatio(), 1e-9);
         e.setCompressionDefaultContextLength(9_000L);
         assertEquals(9_000L, e.getCompressionDefaultContextLength());
@@ -196,7 +195,6 @@ class HarnessEngineAccessorTest {
         HarnessEngine e = bareEngine();
         assertEquals(0, e.getMaxTurns(), "缺省不限");
         assertEquals(12, e.getSessionWindowSize());
-        assertEquals(100, e.getCompressionMaxMessages());
         assertEquals(0.75d, e.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(128_000L, e.getCompressionDefaultContextLength());
         assertTrue(e.isMemoryEnabled());

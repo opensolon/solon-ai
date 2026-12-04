@@ -74,7 +74,7 @@ class HarnessEngineBuilderTest {
                 .userAgent("ua")
                 .maxTurns(7)
                 .sessionWindowSize(3)
-                .compressionThreshold(20, 0.4d)
+                .compressionThreshold(0.4d)
                 .compressionDefaultContextLength(9_000L)
                 .cacheControl(new CacheControl())
                 .memoryEnabled(false)
@@ -99,7 +99,6 @@ class HarnessEngineBuilderTest {
         assertEquals("ua", e.getUserAgent());
         assertEquals(7, e.getMaxTurns());
         assertEquals(3, e.getSessionWindowSize());
-        assertEquals(20, e.getCompressionMaxMessages());
         assertEquals(0.4d, e.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(9_000L, e.getCompressionDefaultContextLength());
         assertNotNull(e.getCacheControl());
@@ -120,18 +119,13 @@ class HarnessEngineBuilderTest {
     }
 
     @Test
-    void defaultCompressionUsesSingleHierarchicalStrategyWithHysteresis() {
-        // gitee IKZUUD：默认只用层级滚动摘要（每次压缩一次模型调用），并带消息数滞后，避免到上限后每轮都压缩
+    void defaultCompressionUsesSingleHierarchicalStrategy() {
+        // gitee IKZUUD：默认只用层级滚动摘要（每次压缩一次模型调用）
         HarnessEngine e = builder().build();
         ContextCompressionInterceptor interceptor = e.getCompressionInterceptor();
         assertNotNull(interceptor);
         // 拦截器不为此公开 getter，按字段核对默认装配
         assertTrue(fieldOf(interceptor, "compressionStrategy") instanceof HierarchicalCompressionStrategy);
-        assertEquals(HarnessEngine.DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR,
-                (Double) fieldOf(interceptor, "messageTriggerFactor"), 1e-9);
-        // copyWith（子代理按自身限制复制）保留滞后系数
-        assertEquals(HarnessEngine.DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR,
-                (Double) fieldOf(interceptor.copyWith(30), "messageTriggerFactor"), 1e-9);
     }
 
     @Test

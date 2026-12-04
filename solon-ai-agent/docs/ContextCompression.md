@@ -32,7 +32,7 @@
 
 ```java
 // 创建拦截器，使用默认配置
-// 默认: maxMessages=15, maxContextLengthRatio=0.75, 无压缩策略
+// 默认: maxContextLengthRatio=0.75, 无压缩策略（只按 Token 触发）
 ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor();
 
 // 注册到 ReActAgent
@@ -49,7 +49,7 @@ LLMCompressionStrategy strategy = new LLMCompressionStrategy();
 
 // 2. 创建拦截器
 ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-        20,                    // maxMessages: 保留窗口最大消息数
+        0,                     // maxMessages: 不再生效，仅为接口兼容保留
         0.75D,                 // maxContextLengthRatio: 模型上下文窗口比例 (0, 1]
         strategy               // 压缩策略
 );
@@ -66,12 +66,11 @@ Solon AI Harness 已内置默认压缩配置，无需手动创建：
 
 ```java
 HarnessEngine engine = HarnessEngine.of(workspace, harnessHome)
-        .compressionThreshold(20)    // maxMessages
-        .compressionModel("deepseek-chat") // 指定压缩用的模型（可选，默认用主模型）
+        .compressionThreshold(0.75)  // 上下文占比（只按 Token 触发）
         .build();
 ```
 
-Harness 默认使用 `CompositeCompressionStrategy`，组合了 `KeyInfoExtractionStrategy`（提取干货）+ `HierarchicalCompressionStrategy`（滚动摘要）。
+Harness 默认只用 `HierarchicalCompressionStrategy`（滚动摘要）。拦截器只按 Token 估算比例触发，不按消息条数。
 
 ---
 
@@ -85,7 +84,7 @@ public ContextCompressionInterceptor(int maxMessages, CompressionStrategy compre
 
 // 构造函数 2：三参数（标准）
 public ContextCompressionInterceptor(
-        int maxMessages,                        // 保留窗口最大消息数（最低 10）
+        int maxMessages,                        // 不再生效（只按 Token 触发），仅为接口兼容保留
         double maxContextRatio,                 // 模型上下文窗口比例 (0, 1]
         CompressionStrategy compressionStrategy  // 压缩策略（可为 null）
 )
@@ -107,11 +106,11 @@ public ContextCompressionInterceptor()
 
 | 参数 | Setter | 默认值 | 说明 |
 |------|--------|--------|------|
-| `maxMessages` | `setMaxMessages(int)` | 15 | 保留窗口最大消息数，最低强制为 10 |
+| `maxMessages` | `setMaxMessages(int)` | / | 已弃用：不再生效（只按 Token 触发），仅为接口兼容保留 |
 | `maxContextLengthRatio` | `setMaxContextLengthRatio(double)` | 0.75 | 模型上下文窗口使用比例，范围 (0, 1]，用于计算最终 Token 阈值：`contextLength × maxContextLengthRatio` |
 | `minReservedMessages` | `setMinReservedMessages(int)` | 动态推导（未显式设置时按 Token 预算现算，clamp 到 [3, 20]） | 保留窗口的绝对下限，防止 Token 维度过度截断。显式设置正数即固定为该值（最低 3）；设 ≤0 恢复动态 |
 | `maxRetries` | `setMaxRetries(int)` | 3 | LLM 调用网络重试次数 |
-| `perMessageCap` | `setPerMessageCap(int)` | 0（自动推导） | 单条消息 Token 硬上限。0 = 自动推导为 `max(2000, 最终Token阈值/2)` |
+| `perMessageCap` | `setPerMessageCap(int)` | 0（自动推导） | 单条消息 Token 硬上限。0 = 按最终 Token 阈值自动推导（不超过半窗口，且封顶 32,000） |
 | `defaultContextWindow` | `setDefaultContextWindow(long)` | 128,000 | 模型上下文窗口默认值（当 ChatModel 未提供 contextLength 时回退使用） |
 
 ### 3.3 最终 Token 阈值计算
@@ -282,7 +281,7 @@ public class MyStrategy implements CompressionStrategy {
     │
     ├── 1. 模型感知阈值判断 ────────────────────────────────────
     │   finalTokenThreshold = contextLength × maxContextLengthRatio
-    │   若 消息数 <= maxMessages 且 Token <= finalTokenThreshold → 不压缩，返回
+    │   若 Token <= finalTokenThreshold → 不压缩，返回（不按消息条数，见 DR-4）
     │
     ├── 2. 提取初心链 ──────────────────────────────────────────
     │   收集所有 META_FIRST 标记的消息，计算固定 Token 开销
@@ -374,7 +373,7 @@ interceptor.setMinReservedMessages(5);
 
 ```
 finalTokenThreshold = contextLength × maxContextLengthRatio
-触发条件: Token > finalTokenThreshold 或 消息数 > maxMessages
+触发条件: Token > finalTokenThreshold
 ```
 
 **注意**：模型感知阈值用于触发判断和压缩目标预算。`maxContextLengthRatio` 默认 0.75，表示使用模型上下文窗口的 75%。
@@ -402,7 +401,7 @@ Error from provider (DeepSeek): Invalid assistant message: content or tool_calls
 
 ### 6.8 压缩效果警告
 
-压缩后若消息数 >= 原始 90%，输出 warn 日志提示压缩效果不显著，建议调整 `maxMessages` 或 `minReservedMessages`。
+压缩后若消息数 >= 原始 90%，输出 warn 日志提示压缩效果不显著，建议调整 `minReservedMessages`。
 
 ---
 
@@ -512,13 +511,13 @@ Token 计算结果缓存在消息元数据 `META_TOKEN_SIZE` 中，避免每轮�
 
 ### 10.1 参数调优建议
 
-| 场景 | maxMessages | maxContextLengthRatio | 推荐策略 |
-|------|-------------|----------------------|----------|
-| 轻量 Agent（快速问答） | 10-15 | 0.75 | `null`（纯裁剪） |
-| 通用 Agent（工具调用） | 15-25 | 0.75 | `LLMCompressionStrategy` |
-| 代码 Agent（长文件操作） | 20-30 | 0.75 | `CompositeCompressionStrategy` |
-| 超长对话（客服/陪聊） | 15-20 | 0.75 | `HierarchicalCompressionStrategy` |
-| 冷热记忆分离 | 15-20 | 0.75 | `VectorStoreCompressionStrategy` |
+| 场景 | maxContextLengthRatio | 推荐策略 |
+|------|----------------------|----------|
+| 轻量 Agent（快速问答） | 0.75 | `null`（纯裁剪） |
+| 通用 Agent（工具调用） | 0.75 | `LLMCompressionStrategy` |
+| 代码 Agent（长文件操作） | 0.75 | `HierarchicalCompressionStrategy` |
+| 超长对话（客服/陪聊） | 0.75 | `HierarchicalCompressionStrategy` |
+| 冷热记忆分离 | 0.75 | `VectorStoreCompressionStrategy` |
 
 ### 10.2 perMessageCap 调优
 
@@ -622,7 +621,7 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 
 **边界**：仅改这一项。`maxMessages` 未动、未加禁用开关、未在拦截器补缓存标记、未改摘要插入位置（理由见 DR-2 / DR-3）。
 
-### DR-2：不允许 maxMessages 为 0（不提供“禁用条数限制”）
+### DR-2：不允许 maxMessages 为 0（不提供“禁用条数限制”）——已被 DR-4 取代
 
 **决策**：`maxMessages` 维持最低强制为 10，**不允许设 0 以禁用条数维度限制**。
 
@@ -643,3 +642,13 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 **论证**：`cache_control` 是协议细节，只有 Dialect 层知道各家差异——Anthropic 用 `cache_control` block、DeepSeek 用 `prompt_cache_key`、OpenAI Responses 用 `previous_response_id`。拦截器操作的是 `ChatMessage` 抽象、拿不到也不该拿 HTTP JSON 节点。让拦截器打缓存标记会把协议知识泄露到通用层，且对非 Anthropic 方言毫无意义。此外，Anthropic 方言的“静态前缀 + 历史滚动断点（`applyMessageCacheBreakpoints`）”已实现完整增量缓存，历史消息缓存**已是既成事实，无需在拦截器补做**。
 
 **若未来确需“用满上下文”**：正确的前置改造不是放开 `maxMessages`，而是在压缩策略侧把“摘要替换中段”改为“摘要追加尾部”，将前缀变化点后移以减少缓存失效范围——这是另一个量级的工程，且只对前缀严格匹配类缓存有收益，应先用真实的缓存命中率指标证明现状不足再动手。
+
+### DR-4：只按 Token 触发，去掉消息条数维度（取代 DR-2，4.2.1，gitee IL057J）
+
+**决策**：拦截器只按 Token 估算比例触发压缩，内部不再有 `maxMessages` / `messageTriggerFactor`。构造器里的 `maxMessages` 参数、`setMaxMessages`、`setMessageTriggerFactor`、`copyWith(int)` 的参数只为接口兼容保留，不再生效。强制压缩（服务端报超长）仍按失败次数逐级收紧条数。
+
+**论证**：
+
+1. **实测与 DR-2 的推断相反**——IL057J 在 1M 窗口模型上对照：未越过 100 条线的代理缓存命中 95%，越线的只有 72%～73%；放宽条数后回到 97%。历史只追加不改写时前缀缓存本来就命中，并非“每轮全价重发”；每次压缩改写摘要才是击穿缓存的主因，按条数触发只会让它来得更频繁。
+2. **条数与花费、窗口压力都不对应**——100 条短消息可能只有几千 Token。opencode 与 Claude Code 都只按 Token 判断。
+3. **单条巨型输出另有处理**——自动单条上限封顶 32,000 Token，终端的 read / grep 单次返回 50KB。

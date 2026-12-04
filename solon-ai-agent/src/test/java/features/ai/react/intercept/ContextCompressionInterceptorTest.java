@@ -26,11 +26,14 @@ import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.rag.Document;
 import org.noear.solon.ai.rag.RepositoryStorable;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -62,7 +65,8 @@ public class ContextCompressionInterceptorTest {
                 new org.noear.solon.ai.agent.react.ReActOptions(chatModel);
         when(trace.getOptions()).thenReturn(options);
 
-        // 阈值设为 6，消息超过 6 条时触发压缩
+        // 只按 Token 触发：构造参数 maxMessages 已不生效。默认 128k 窗口下这些短消息不会触发，
+        // 需要压缩的用例先用 triggerJustAbove 把窗口调到当前消息刚好超过阈值
         interceptor = new ContextCompressionInterceptor(6, null);
     }
 
@@ -86,6 +90,7 @@ public class ContextCompressionInterceptorTest {
         }
 
         // 执行拦截
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         // 验证截断发生
@@ -161,6 +166,7 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(danglingTool);
         workingMemory.addMessage(ChatMessage.ofUser("continue"));
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(danglingTool),
@@ -220,6 +226,7 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(danglingAction);
         workingMemory.addMessage(ChatMessage.ofUser("continue"));
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(danglingAction),
@@ -245,6 +252,7 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(emptyThought);
         workingMemory.addMessage(ChatMessage.ofUser("continue"));
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(emptyThought),
@@ -331,6 +339,7 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(toolResult);
         workingMemory.addMessage(ChatMessage.ofUser("continue"));
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(action),
@@ -348,8 +357,9 @@ public class ContextCompressionInterceptorTest {
         goal.addMetadata(AgentTrace.META_FIRST, 1);
         workingMemory.addMessage(goal);
 
+        // 早期噪声消息较大：Token 触发后由它们让出空间，尾部的工具组与活跃消息落在保留窗口内
         for (int i = 0; i < 5; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("Noise " + i));
+            workingMemory.addMessage(ChatMessage.ofAssistant("Noise " + i + " " + repeat("noise ", 200)));
         }
 
         List<ToolCall> toolCalls = Arrays.asList(
@@ -369,9 +379,12 @@ public class ContextCompressionInterceptorTest {
             workingMemory.addMessage(ChatMessage.ofAssistant("Active " + i));
         }
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         List<ChatMessage> result = workingMemory.getMessages();
+        assertTrue(result.stream().noneMatch(m -> m.getContent() != null && m.getContent().startsWith("Noise 0 ")),
+                "Compression should have dropped the oldest noise");
         assertTrue(result.contains(action), "Complete multi tool call Assistant should be kept");
         assertTrue(result.contains(toolResult1), "Matching tool result should be kept");
         assertTrue(result.contains(toolResult2), "Matching tool result should be kept");
@@ -437,42 +450,86 @@ public class ContextCompressionInterceptorTest {
 
     @Test
     public void testSemanticCompletion_IncludesThought() {
-        // 1. 初心
+        // 1. 初心 + 早期历史（Token 触发后被丢弃）
         workingMemory.addMessage(ChatMessage.ofUser("Goal").addMetadata(AgentTrace.META_FIRST, 1));
-
-        // 2. 构造一个 Thought (Assistant 消息且无 ToolCalls)
-        AssistantMessage thought = new AssistantMessage("I should check the weather first.");
-        workingMemory.addMessage(thought); // 假设这是 targetIdx - 1 的位置
-
-        // 3. 构造活跃窗口消息
-        for (int i = 0; i < 10; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i));
+        for (int i = 0; i < 6; i++) {
+            workingMemory.addMessage(ChatMessage.ofUser("Old " + i));
         }
 
+        // 2. 构造一个 Thought (Assistant 消息且无 ToolCalls)，紧挨保留窗口之前
+        AssistantMessage thought = new AssistantMessage("I should check the weather first.");
+        workingMemory.addMessage(thought);
+
+        // 3. 构造活跃窗口消息：Token 预算装不下，由 minReserved 下限（3 条）保住
+        for (int i = 0; i < 3; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i + " " + repeat("detail ", 30)));
+        }
+
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
-        // 语义补齐不能突破条数预算（gitee IKZUUD）：旧实现把 thought 补进来后，收敛阶段删掉了窗口最旧的 Step 0，
-        // 留下“thought, Step 1..9”这样中间断档的上下文。现在预算不够时不补齐，保留窗口保持连续。
+        // 截断点前一条是带内容的 thought：语义补齐把它一并纳入保留区；
+        // 保留窗口保持连续（gitee IKZUUD：补齐后不能在 thought 与 Step 之间留下断档）
         List<ChatMessage> result = workingMemory.getMessages();
-        assertTrue(result.stream().anyMatch(m -> "Step 0".equals(m.getContent())), "Window must stay contiguous");
-        assertTrue(result.stream().anyMatch(m -> "Step 9".equals(m.getContent())));
-        assertTrue(result.size() - 1 <= 10);
+        assertFalse(result.stream().anyMatch(m -> "Old 0".equals(m.getContent())), "Compression should have occurred");
+        assertTrue(result.contains(thought), "Thought before the window should be kept by semantic completion");
+        int thoughtIdx = result.indexOf(thought);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(result.get(thoughtIdx + 1 + i).getContent().startsWith("Step " + i + " "),
+                    "Window must stay contiguous after the thought");
+        }
+        assertEquals(thoughtIdx + 4, result.size());
 
         // 有策略时，补不进来的 thought 交给策略总结，不会无声丢失
-        workingMemory.replaceMessages(new java.util.ArrayList<>());
+        workingMemory.replaceMessages(new ArrayList<>());
         workingMemory.addMessage(ChatMessage.ofUser("Goal").addMetadata(AgentTrace.META_FIRST, 1));
+        for (int i = 0; i < 6; i++) {
+            workingMemory.addMessage(ChatMessage.ofUser("Old " + i));
+        }
         workingMemory.addMessage(thought);
-        for (int i = 0; i < 10; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i));
+        for (int i = 0; i < 3; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i + " " + repeat("detail ", 30)));
         }
         CompressionStrategy strategy = mock(CompressionStrategy.class);
         when(strategy.compress(any(), anyInt(), any(), anyList(), any()))
                 .thenReturn(ChatMessage.ofUser("summary"));
-        new ContextCompressionInterceptor(6, strategy).onReasonStart(trace, null);
+        ContextCompressionInterceptor withStrategy = new ContextCompressionInterceptor(6, strategy);
+        triggerJustAbove(withStrategy);
+        withStrategy.onReasonStart(trace, null);
         ArgumentCaptor<List> captor = ArgumentCaptor.forClass(List.class);
         verify(strategy).compress(any(), anyInt(), any(), captor.capture(), any());
         assertTrue(captor.getValue().contains(thought) || workingMemory.getMessages().contains(thought),
                 "Thought must be either summarized or kept");
+    }
+
+    /**
+     * 语义补齐的 thought 不能在收敛阶段被豁免：更早的历史已经没有、保留区仍超预算时，
+     * 原先会跳过 thought、删掉紧跟其后的 Step 0，留下 [thought, Step 1, Step 2] 的断档。
+     * 应从最旧删起（thought 先走），保留区始终是连续尾部。
+     */
+    @Test
+    public void testSemanticAnchorDoesNotCauseGapWhenConverging() {
+        ChatMessage goal = ChatMessage.ofUser("Goal").addMetadata(AgentTrace.META_FIRST, 1);
+        AssistantMessage thought = new AssistantMessage("I should check the weather first.");
+        List<ChatMessage> steps = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            steps.add(ChatMessage.ofAssistant("Step " + i + " " + repeat("detail ", 100)));
+        }
+        workingMemory.addMessage(goal);
+        workingMemory.addMessage(thought);
+        steps.forEach(workingMemory::addMessage);
+        List<ChatMessage> original = new ArrayList<>(workingMemory.getMessages());
+
+        triggerJustAbove(interceptor);
+        interceptor.onReasonStart(trace, null);
+
+        List<ChatMessage> result = workingMemory.getMessages();
+        assertTrue(result.size() < original.size(), "Compression should have occurred");
+        assertSame(goal, result.get(0));
+        // 保留下来的是原序列连续的尾部
+        List<ChatMessage> tail = result.subList(1, result.size());
+        assertEquals(original.subList(original.size() - tail.size(), original.size()), tail, "kept window has a gap");
+        assertSame(steps.get(2), result.get(result.size() - 1), "newest step must be kept");
     }
 
     @Test
@@ -559,6 +616,7 @@ public class ContextCompressionInterceptorTest {
 
         int sizeBefore = workingMemory.getMessages().size(); // 27
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         List<ChatMessage> result = workingMemory.getMessages();
@@ -646,24 +704,37 @@ public class ContextCompressionInterceptorTest {
     }
 
     /**
-     * ⭐ 验证动态推导：未显式设置 minReservedMessages 时，保留条数按 windowBudget 自适应。
-     * 大上下文窗口 + 小消息：预算极宽松 → 动态保留条数被 CEIL(20) 截断（而非静态的 3）。
+     * ⭐ 验证动态推导：未显式设置 minReservedMessages 时，保留条数下限按 windowBudget 自适应，并被 CEIL(20) 截断。
+     * <p>只按 Token 触发后，保留窗口本身就由 Token 预算决定（下限只在预算装不下 FLOOR 条时起作用），
+     * 端到端结果里看不出 CEIL；因此 CEIL/FLOOR 直接验证推导结果，端到端验证宽松预算下保留条数显著多于 FLOOR。</p>
      */
     @Test
-    public void testDynamicMinReservedHitsCeiling() {
-        // 默认 defaultContextWindow=128000，ratio 默认 → windowBudget 极大；未调 setMinReservedMessages（走动态）
+    public void testDynamicMinReservedHitsCeiling() throws Exception {
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(6, null);
 
         ChatMessage sys = ChatMessage.ofSystem("System");
         sys.addMetadata(AgentTrace.META_FIRST, 1);
         workingMemory.addMessage(sys);
 
-        // 40 条小消息：单条 token 很小，预算能装下远超 20 条 → 应被 CEIL 截断为 20
-        for (int i = 0; i < 40; i++) {
+        // 400 条小消息：单条 token 很小
+        for (int i = 0; i < 400; i++) {
             workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i));
         }
 
+        Method resolve = ContextCompressionInterceptor.class.getDeclaredMethod(
+                "resolveMinReserved", List.class, int.class, int.class);
+        resolve.setAccessible(true);
+        // 预算极宽松：25% 预算能装下远超 20 条 → 被 CEIL(20) 截断
+        assertEquals(20, resolve.invoke(custom, workingMemory.getMessages(), 1, 100_000));
+        // 预算极紧：一条都装不下 → FLOOR(3)
+        assertEquals(3, resolve.invoke(custom, workingMemory.getMessages(), 1, 1));
+        // 显式设置优先
+        ContextCompressionInterceptor explicit = new ContextCompressionInterceptor(6, null);
+        explicit.setMinReservedMessages(7);
+        assertEquals(7, resolve.invoke(explicit, workingMemory.getMessages(), 1, 100_000));
+
         int sizeBefore = workingMemory.getMessages().size();
+        triggerJustAbove(custom);
         custom.onReasonStart(trace, null);
         List<ChatMessage> result = workingMemory.getMessages();
 
@@ -672,11 +743,10 @@ public class ContextCompressionInterceptorTest {
         long nonFirstCount = result.stream()
                 .filter(m -> !m.hasMetadata(AgentTrace.META_FIRST))
                 .count();
-        // 动态值被 CEIL(20) 截断：保留条数显著多于静态 3，但不超过 20（叠加可能的摘要条宽松到 22）
-        assertTrue(nonFirstCount > 3,
-                "Dynamic reserve under large budget should exceed static floor(3), got: " + nonFirstCount);
-        assertTrue(nonFirstCount <= 22,
-                "Dynamic reserve should be capped near CEIL(20), got: " + nonFirstCount);
+        // 宽松预算下保留条数由 Token 预算决定，显著多于 FLOOR(3)
+        assertTrue(nonFirstCount > 20,
+                "Reserve under large budget should exceed static floor(3) and CEIL(20), got: " + nonFirstCount);
+        assertEquals("Step 399", result.get(result.size() - 1).getContent());
     }
 
     /**
@@ -756,6 +826,63 @@ public class ContextCompressionInterceptorTest {
                 "Truncated content should carry the placeholder marker");
         // 截断后整体上下文应落在窗口内
         assertTrue(after.getContent().contains("token0 "), "Should keep head片段");
+    }
+
+    /**
+     * 大窗口（1M）下自动推导的单条上限有封顶：约 6 万 Token 的工具结果会被截短（原先上限约 37.5 万，不会截）。
+     */
+    @Test
+    public void testAutoPerMessageCapIsBoundedOnLargeWindow() {
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(0, null);
+        custom.setDefaultContextLength(1_000_000L);
+
+        ChatMessage goal = ChatMessage.ofUser("Read the big file");
+        goal.addMetadata(AgentTrace.META_FIRST, 1);
+        workingMemory.addMessage(goal);
+
+        List<ToolCall> toolCalls = Arrays.asList(new ToolCall("0", "call_1", "read", "{}", Utils.asMap()));
+        workingMemory.addMessage(new AssistantMessage("call", "", toolCalls, null));
+
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 20_000; i++) {
+            big.append("token").append(i).append(' ');
+        }
+        workingMemory.addMessage(ChatMessage.ofTool(big.toString(), "read", "call_1"));
+
+        custom.onReasonStart(trace, null);
+
+        ToolMessage after = (ToolMessage) workingMemory.getMessages().stream()
+                .filter(m -> m instanceof ToolMessage).findFirst().orElse(null);
+        assertNotNull(after);
+        assertTrue(after.getContent().length() < big.length(), "large tool result should be capped on a 1M window");
+        // 只截单条，没有触发压缩（消息数不变）
+        assertEquals(3, workingMemory.getMessages().size());
+    }
+
+    /**
+     * 只按 Token 触发：条数很多但 Token 未超阈值时不压缩，Token 超了才压缩（构造参数 maxMessages 不生效）。
+     */
+    @Test
+    public void testManyMessagesTriggerOnlyWhenTokensExceed() {
+        // 构造参数 maxMessages 只为接口兼容保留：传很小的值也不影响触发
+        ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+
+        ChatMessage goal = ChatMessage.ofUser("Goal");
+        goal.addMetadata(AgentTrace.META_FIRST, 1);
+        workingMemory.addMessage(goal);
+        for (int i = 0; i < 300; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i));
+        }
+
+        // 300 条短消息远低于 128k 窗口的 Token 阈值：不压缩
+        custom.onReasonStart(trace, null);
+        assertEquals(301, workingMemory.getMessages().size());
+
+        // 窗口调小到 Token 超限：照常压缩
+        custom.setDefaultContextLength(3_000L);
+        custom.onReasonStart(trace, null);
+        assertTrue(workingMemory.getMessages().size() < 301, "token threshold should still trigger compression");
+        assertTrue(workingMemory.getMessages().get(0).hasMetadata(AgentTrace.META_FIRST));
     }
 
     /**
@@ -1320,12 +1447,15 @@ public class ContextCompressionInterceptorTest {
 
     @Test
     public void testCopyWithPreservesRuntimeConfiguration() throws Exception {
-        ContextCompressionInterceptor source = new ContextCompressionInterceptor(20, 0.75D, 2, null);
+        ContextCompressionInterceptor source = new ContextCompressionInterceptor();
+        source.setMaxRetries(2);
         source.setMinReservedMessages(7);
         source.setPerMessageCap(1_500);
         source.setMaxContextLengthRatio(0.8D);
         source.setDefaultContextLength(200_000L);
+        source.setTokenTargetRatio(0.6D);
 
+        // 参数 maxMessages 仅为接口兼容保留，不再生效
         ContextCompressionInterceptor copied = source.copyWith(30);
 
         assertEquals(2, readIntField(copied, "maxRetries"));
@@ -1333,7 +1463,7 @@ public class ContextCompressionInterceptorTest {
         assertEquals(1_500, readIntField(copied, "perMessageCap"));
         assertEquals(0.8D, readDoubleField(copied, "maxContextLengthRatio"), 0.000001D);
         assertEquals(200_000L, readLongField(copied, "defaultContextLength"));
-        assertEquals(30, readIntField(copied, "maxMessages"));
+        assertEquals(0.6D, readDoubleField(copied, "tokenTargetRatio"), 0.000001D);
     }
 
     @Test
@@ -1367,12 +1497,12 @@ public class ContextCompressionInterceptorTest {
         ChatMessage recent = ChatMessage.ofAssistant(repeat("recent ", 300));
 
         List<ChatMessage> summaryOnly = Arrays.asList(goal, summary);
-        java.lang.reflect.Method estimateMethod = ContextCompressionInterceptor.class
+        Method estimateMethod = ContextCompressionInterceptor.class
                 .getDeclaredMethod("estimateTokens", List.class, String.class);
         estimateMethod.setAccessible(true);
         int summaryBudget = (int) estimateMethod.invoke(interceptor, summaryOnly, null);
 
-        java.lang.reflect.Method convergeMethod = ContextCompressionInterceptor.class
+        Method convergeMethod = ContextCompressionInterceptor.class
                 .getDeclaredMethod("convergeToBudget", List.class, String.class, int.class, int.class);
         convergeMethod.setAccessible(true);
         @SuppressWarnings("unchecked")
@@ -1425,25 +1555,47 @@ public class ContextCompressionInterceptorTest {
         when(request.call()).thenThrow(new RuntimeException("network failed"));
         when(chatModel.prompt(anyString())).thenReturn(request);
 
+        List<ChatMessage> history = new ArrayList<>();
+        history.add(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
+        for (int i = 0; i < 20; i++) {
+            history.add(ChatMessage.ofAssistant("history " + i + " " + repeat("detail ", 30)));
+        }
+
+        // 对照：同样的历史与窗口，策略成功时保留窗口是哪几条
+        CompressionStrategy succeeding = mock(CompressionStrategy.class);
+        when(succeeding.compress(any(), anyInt(), any(), anyList(), any())).thenReturn(ChatMessage.ofUser("ok"));
+        ContextCompressionInterceptor reference = new ContextCompressionInterceptor(10, succeeding);
+        workingMemory.replaceMessages(new ArrayList<>(history));
+        long contextLength = CompressionWindows.triggerJustAbove(reference, workingMemory.getMessages(), null);
+        reference.onReasonStart(trace, null);
+        List<ChatMessage> window = workingMemory.getMessages().stream()
+                .filter(m -> !m.hasMetadata(AgentTrace.META_FIRST)
+                        && !m.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED))
+                .collect(Collectors.toList());
+        assertFalse(window.isEmpty());
+        int windowStart = history.indexOf(window.get(0));
+        assertTrue(windowStart > 1, "Token 超阈值应触发压缩，留下过期区");
+
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(
                 10, new HierarchicalCompressionStrategy());
-        workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
-        for (int i = 0; i < 20; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("history " + i));
-        }
+        custom.setDefaultContextLength(contextLength);
+        workingMemory.replaceMessages(new ArrayList<>(history));
 
         assertDoesNotThrow(() -> custom.onReasonStart(trace, null));
 
+        // 策略确实被调用（摘要预算足够）且失败
+        verify(request, atLeastOnce()).call();
         List<ChatMessage> result = workingMemory.getMessages();
         assertFalse(result.isEmpty());
         assertFalse(result.stream().anyMatch(
                 m -> m.hasMetadata(ContextCompressionInterceptor.META_COMPRESSED)));
-        // 窗口为摘要预留了 1 个名额（history 11..19），过期区最近一条是 history 10；
-        // 策略失败时 fallback 用它补上该名额，结果是连续的 history 10..19。
-        assertTrue(result.stream().anyMatch(m -> "history 10".equals(m.getContent())),
+        // 策略失败时 fallback 把过期区最近一条补回，结果是连续的「过期区最近一条 + 保留窗口」
+        assertTrue(result.contains(history.get(windowStart - 1)),
                 "策略失败后应通过 fallback 保留过期区的最近历史，而不能把旧摘要误当作本轮成功结果");
-        assertTrue(result.stream().anyMatch(m -> "history 19".equals(m.getContent())));
-        assertEquals(11, result.size());
+        List<ChatMessage> expected = new ArrayList<>();
+        expected.add(history.get(0));
+        expected.addAll(history.subList(windowStart - 1, history.size()));
+        assertEquals(expected, result);
         verify(trace, never()).setExtra(eq("agent:summary:hierarchical"), anyString());
     }
 
@@ -1496,8 +1648,9 @@ public class ContextCompressionInterceptorTest {
         ToolMessage duplicateIdResult = ChatMessage.ofTool("result", "t1", "same");
 
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
+        // 早期历史较大：Token 触发后由它们让出空间，尾部两组工具调用都落在保留窗口内，由协议清理判定
         for (int i = 0; i < 12; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("history " + i));
+            workingMemory.addMessage(ChatMessage.ofAssistant("history " + i + " " + repeat("filler ", 100)));
         }
         workingMemory.addMessage(nullIdAction);
         workingMemory.addMessage(nullIdResult);
@@ -1505,8 +1658,12 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(duplicateIdResult);
         workingMemory.addMessage(ChatMessage.ofUser("continue"));
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
+        assertTrue(workingMemory.getMessages().stream()
+                .noneMatch(m -> m.getContent() != null && m.getContent().startsWith("history 0 ")),
+                "Compression should have dropped the oldest history");
         assertTrue(workingMemory.getMessages().contains(nullIdAction));
         assertTrue(workingMemory.getMessages().contains(nullIdResult));
         assertFalse(workingMemory.getMessages().contains(duplicateIdAction));
@@ -1532,6 +1689,7 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(wrongFirst);
         workingMemory.addMessage(wrongSecond);
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(action));
@@ -1612,7 +1770,7 @@ public class ContextCompressionInterceptorTest {
         List<ChatMessage> messages = Arrays.asList(ChatMessage.ofUser("prefix"), action, observation1, observation2,
                 ChatMessage.ofAssistant("next"));
 
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "findAtomicRemovalRange", List.class, int.class, boolean.class, int.class);
         method.setAccessible(true);
         int[] fromAction = (int[]) method.invoke(interceptor, messages, 1, false, 0);
@@ -1622,38 +1780,67 @@ public class ContextCompressionInterceptorTest {
         assertArrayEquals(new int[]{1, 4}, fromObservation);
     }
 
+    /**
+     * 无策略时（直接裁剪），压缩后的请求总量收敛到 Token 阈值以内，保留区是原序列连续的尾部；再次进入不会重复压缩。
+     */
     @Test
-    public void testFinalMessageCountConvergesWithoutStrategy() {
+    public void testFinalTokensConvergeWithoutStrategy() {
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         for (int i = 0; i < 20; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("short " + i));
+            workingMemory.addMessage(ChatMessage.ofAssistant("short " + i + " " + repeat("detail ", 20)));
         }
+        triggerJustAbove(custom);
+        int threshold = custom.getTokenThreshold(null);
+        assertTrue(CompressionWindows.requestTokens(custom, workingMemory.getMessages(), null) > threshold);
 
         custom.onReasonStart(trace, null);
 
-        long variableCount = workingMemory.getMessages().stream()
-                .filter(m -> !m.hasMetadata(AgentTrace.META_FIRST)).count();
-        assertTrue(variableCount <= 10, "最终可变消息数应收敛到 maxMessages");
+        List<ChatMessage> result = workingMemory.getMessages();
+        assertTrue(result.size() < 21, "Token 超阈值应触发压缩");
+        assertTrue(CompressionWindows.requestTokens(custom, result, null) <= threshold,
+                "最终请求 Token 应收敛到阈值以内");
+        assertTrue(result.get(0).hasMetadata(AgentTrace.META_FIRST));
+        // 保留区是连续尾部：short k..19
+        int first = Integer.parseInt(result.get(1).getContent().split(" ")[1]);
+        assertEquals(20 - first, result.size() - 1, "保留窗口应连续");
+        for (int i = 1; i < result.size(); i++) {
+            assertTrue(result.get(i).getContent().startsWith("short " + (first + i - 1) + " "));
+        }
+
+        // 已收敛：再次进入不再改写
+        List<ChatMessage> snapshot = new ArrayList<>(result);
+        custom.onReasonStart(trace, null);
+        assertEquals(snapshot, workingMemory.getMessages());
     }
 
+    /**
+     * 只按 Token 触发：大上下文模型下，消息条数再多、Token 未超阈值也不压缩；
+     * 阈值按模型配置的 contextLength 计算（优先于 defaultContextLength），调小后按 Token 照常触发。
+     */
     @Test
-    public void testMaxMessagesStillTriggersWithLargeModelContext() {
+    public void testManyMessagesDoNotTriggerWithLargeModelContext() {
         org.noear.solon.ai.chat.ChatConfigReadonly readonly = mock(org.noear.solon.ai.chat.ChatConfigReadonly.class);
         when(chatModel.getConfig()).thenReturn(readonly);
         when(readonly.getContextLength()).thenReturn(1_000_000L);
 
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, null);
+        // 模型配置了 contextLength 时，默认窗口不参与
+        custom.setDefaultContextLength(1_000L);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 200; i++) {
             workingMemory.addMessage(ChatMessage.ofAssistant("short " + i));
         }
 
         custom.onReasonStart(trace, null);
+        assertEquals(201, workingMemory.getMessages().size(), "条数多但 Token 未超阈值时不应压缩");
 
-        long variableCount = workingMemory.getMessages().stream()
-                .filter(m -> !m.hasMetadata(AgentTrace.META_FIRST)).count();
-        assertTrue(variableCount <= 10, "大模型上下文下 maxMessages 仍应独立触发并收敛");
+        // 模型窗口调小到 Token 超阈值：照常压缩
+        when(readonly.getContextLength()).thenReturn(1_200L);
+        custom.onReasonStart(trace, null);
+        assertTrue(workingMemory.getMessages().size() < 201, "Token 超阈值应触发压缩");
+        assertTrue(workingMemory.getMessages().get(0).hasMetadata(AgentTrace.META_FIRST));
+        assertEquals("short 199", workingMemory.getMessages().get(workingMemory.getMessages().size() - 1).getContent());
     }
 
     @Test
@@ -1675,6 +1862,7 @@ public class ContextCompressionInterceptorTest {
         workingMemory.addMessage(result2);
         workingMemory.addMessage(ChatMessage.ofUser("continue"));
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(action));
@@ -1704,14 +1892,14 @@ public class ContextCompressionInterceptorTest {
         when(trace.getOptions()).thenReturn(options);
         when(trace.getProtocolTools()).thenReturn(Arrays.asList(protocolShared, protocolOnly));
 
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "collectEffectiveTools", ChatModel.class, ReActTrace.class);
         method.setAccessible(true);
         @SuppressWarnings("unchecked")
         Collection<FunctionTool> tools = (Collection<FunctionTool>) method.invoke(interceptor, model, trace);
 
         assertEquals(3, tools.size());
-        assertEquals(Arrays.asList(protocolShared, defaultOnly, protocolOnly), new java.util.ArrayList<>(tools));
+        assertEquals(Arrays.asList(protocolShared, defaultOnly, protocolOnly), new ArrayList<>(tools));
     }
 
     @Test
@@ -1720,9 +1908,11 @@ public class ContextCompressionInterceptorTest {
         CompressionStrategy strategy = (model, retries, currentTrace, messages, ctx) -> ChatMessage.ofUser(oversized);
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
         workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
+        // 历史稍长，使 Token 触发后的摘要预算足以容纳一份（截短后的）摘要
         for (int i = 0; i < 20; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("history " + i));
+            workingMemory.addMessage(ChatMessage.ofAssistant("history " + i + " " + repeat("detail ", 30)));
         }
+        triggerJustAbove(custom);
 
         custom.onReasonStart(trace, null);
 
@@ -1736,7 +1926,7 @@ public class ContextCompressionInterceptorTest {
 
     @Test
     public void testAssistantRebuildOnlySupportsSingleSemanticChannel() throws Exception {
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "rebuildWithContent", ChatMessage.class, String.class);
         method.setAccessible(true);
 
@@ -1766,7 +1956,7 @@ public class ContextCompressionInterceptorTest {
     public void testThinkingMessageIsNotCleanedAsEmptyShell() throws Exception {
         AssistantMessage thinkingOnly = new AssistantMessage("", "thinking");
 
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "removeDanglingToolOutputs", List.class, boolean.class);
         method.setAccessible(true);
         @SuppressWarnings("unchecked")
@@ -1784,7 +1974,7 @@ public class ContextCompressionInterceptorTest {
                         "\"searchResultsRaw\":[{\"query\":\"important\"}]," +
                         "\"reasoningFieldName\":\"reasoning_content\"}");
 
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "rebuildWithContent", ChatMessage.class, String.class);
         method.setAccessible(true);
         assertNull(method.invoke(interceptor, extended, "truncated"),
@@ -1859,6 +2049,7 @@ public class ContextCompressionInterceptorTest {
             workingMemory.addMessage(ChatMessage.ofAssistant("tail " + i));
         }
 
+        triggerJustAbove(interceptor);
         interceptor.onReasonStart(trace, null);
 
         assertFalse(workingMemory.getMessages().contains(invalidFixed));
@@ -1868,7 +2059,7 @@ public class ContextCompressionInterceptorTest {
 
     @Test
     public void testRequestPreparationReserveIsBounded() throws Exception {
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "estimateRequestPreparationReserve", ChatModel.class, int.class);
         method.setAccessible(true);
 
@@ -1885,7 +2076,7 @@ public class ContextCompressionInterceptorTest {
         when(trace.getPlans()).thenReturn(Arrays.asList("收集资料", "形成结论"));
         when(trace.getPlanIndex()).thenReturn(0);
 
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "estimatePlanContextTokens", ReActTrace.class);
         method.setAccessible(true);
 
@@ -1897,7 +2088,7 @@ public class ContextCompressionInterceptorTest {
     public void testTinySummaryBudgetSkipsCompressionStrategy() throws Exception {
         CompressionStrategy strategy = mock(CompressionStrategy.class);
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor(10, strategy);
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "safeCompress", ChatModel.class, ReActTrace.class, List.class, int.class);
         method.setAccessible(true);
 
@@ -1931,9 +2122,14 @@ public class ContextCompressionInterceptorTest {
         verify(request, times(2)).call();
     }
 
+    /** 只按 Token 触发：把窗口调到当前工作记忆刚好超过阈值 */
+    private void triggerJustAbove(ContextCompressionInterceptor target) {
+        CompressionWindows.triggerJustAbove(target, workingMemory.getMessages(), null);
+    }
+
     private ChatMessage invokeSafeCompress(ContextCompressionInterceptor target,
                                            List<ChatMessage> messages, int budget) throws Exception {
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
+        Method method = ContextCompressionInterceptor.class.getDeclaredMethod(
                 "safeCompress", ChatModel.class, ReActTrace.class, List.class, int.class);
         method.setAccessible(true);
         return (ChatMessage) method.invoke(target, chatModel, trace, messages, budget);
@@ -1988,7 +2184,7 @@ public class ContextCompressionInterceptorTest {
                 "",
                 org.noear.solon.ai.chat.content.ImageBlock.ofBase64(b64.toString(), "image/png"));
 
-        java.lang.reflect.Method method = ContextCompressionInterceptor.class
+        Method method = ContextCompressionInterceptor.class
                 .getDeclaredMethod("estimateTokens", List.class, String.class);
         method.setAccessible(true);
 

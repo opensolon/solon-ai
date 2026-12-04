@@ -36,7 +36,12 @@
 * 调整 solon-ai-agent 移除 `autoRethink`（`ReActAgent.Builder` / `ReActOptionsAmend.autoRethink`、`ReActOptions.isAutoRethink` / `addMaxTurns` / `getInitialMaxTurns` / `getInitialMaxSteps`、文案 `react.reason.rethink`）；`maxTurns` 小于等于 0 表示不限，超出上限后不再直接报错，而是再给一个收尾回合：工具定义照带、`tool_choice=none`，并在请求末尾追加收尾提示（`react.reason.max_turns`，不写工作记忆），让模型用文字总结已完成与未完成的工作（参考 opencode `steps`）；收尾回合模型仍调工具时不执行：同一条消息里写了文字就用它作答，没写才按原文案结束（**不兼容变更**，有行为变化）
 * 添加 solon-ai-agent `ReActTrace.isMaxTurnsReached()`、`ReActOptionsAmend.getMaxTurns()`
 * 调整 solon-ai-harness 移除 `autoRethink`（`Builder.autoRethink`、`HarnessEngine.isAutoRethink`），`maxTurns` 缺省由 20 改为 0（不限；原缺省开着 autoRethink，实际也不受限）；子代理续跑按实际生效的上限（含扩展设的）在已用回合上再给一份预算；`failure_kind=max_turns` 改用 `isMaxTurnsReached()` 判定（**不兼容变更**）
-* 调整 solon-ai-harness 默认压缩策略由 `KeyInfoExtraction + Hierarchical` 组合改为单一 `HierarchicalCompressionStrategy`（每次压缩由 2 次模型调用降为 1 次，上下文里不再有“已确认的关键信息”一节；需要组合策略时用 `Builder.compressionInterceptor(...)` 自行装配），并设消息数触发滞后 1.2（达到上限后不再每轮都压缩）（有行为变化，gitee IKZUUD）
+* 调整 solon-ai-harness 默认压缩策略由 `KeyInfoExtraction + Hierarchical` 组合改为单一 `HierarchicalCompressionStrategy`（每次压缩由 2 次模型调用降为 1 次，上下文里不再有“已确认的关键信息”一节；需要组合策略时用 `Builder.compressionInterceptor(...)` 自行装配）（有行为变化，gitee IKZUUD）
+* 调整 solon-ai-harness 上下文压缩只按 Token 估算比例触发，不再按消息条数（参考 opencode；大窗口模型下条数先到线会反复改写摘要、缓存随之失效）：删除 `compressionMaxMessages` 与 `HarnessEngine.getCompressionMaxMessages()`，`Builder.compressionThreshold` / `setCompressionThreshold` 去掉第一个参数、只剩 `maxContextRatio`（**不兼容变更**，gitee IL057J）
+* 调整 solon-ai-agent `ContextCompressionInterceptor` 只按 Token 估算比例触发压缩，不再按消息条数：构造器的 `maxMessages` 参数与 `copyWith(int)` 的参数仅为接口兼容保留、不再生效，`setMaxMessages`、`setMessageTriggerFactor` 标为弃用且不再生效；强制压缩仍按失败次数收紧（见 docs/ContextCompression.md DR-4，取代 DR-2）；单条消息自动上限封顶 32,000 Token（1M 窗口下原先约 37.5 万，形同虚设；显式 `setPerMessageCap` 不受影响）（有行为变化，gitee IL057J）
+* 修复 solon-ai-agent `ContextCompressionInterceptor` 语义补齐后保留区可能断档：截断点前的 thought 被纳入保留区后，收敛阶段会豁免它、删掉紧跟其后的消息（如留下 thought、Step 1、Step 2，丢了 Step 0）。现在收敛一律从最旧删起，预算不够时 thought 先走，保留区始终是连续尾部
+* 添加 solon-ai-harness 代理定义支持可选 `maxTurns`（与 Claude Code 同名）：正数生效，不配沿用引擎的值（缺省不限），用来给容易空转的子代理设上限（gitee IL057J）
+* 调整 solon-ai-talent-cli `read` / `grep` 单次返回上限（`maxCharacterLimit`）由 128KB 降为 50KB（与 opencode read 一致，超出时提示分页）（有行为变化，gitee IL057J）
 
 ### v4.2.0
 

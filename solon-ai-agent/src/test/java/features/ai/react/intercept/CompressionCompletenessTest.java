@@ -28,7 +28,8 @@ import static org.mockito.Mockito.*;
 
 /**
  * 压缩完整性不变式（gitee IKZUUD）：策略成功时，每条非初心历史要么交给了策略，要么仍在工作记忆里；
- * 保留下来的普通消息是原序列连续的尾部（中间无断档），工具调用与结果不被拆开，条数不超预算。
+ * 保留下来的普通消息是原序列连续的尾部（中间无断档），工具调用与结果不被拆开，压缩后不超 Token 阈值。
+ * 没有策略时不要求完整（本就是裁剪），其余不变式不变。
  */
 public class CompressionCompletenessTest {
 
@@ -87,15 +88,20 @@ public class CompressionCompletenessTest {
         return list;
     }
 
-    private void check(String label, int maxMessages, int size, boolean nativeTool, boolean force, int forceLevel,
+    private void check(String label, int size, boolean nativeTool, boolean force, int forceLevel,
                        long contextLength, int payloadChars, long seed, int rounds) {
+        check(label, size, nativeTool, force, forceLevel, contextLength, payloadChars, seed, rounds, true);
+    }
+
+    private void check(String label, int size, boolean nativeTool, boolean force, int forceLevel,
+                       long contextLength, int payloadChars, long seed, int rounds, boolean withStrategy) {
         Random rnd = new Random(seed);
         Prompt memory = Prompt.of();
         ChatMessage goal = ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1);
         memory.addMessage(goal);
 
         RecordingStrategy strategy = new RecordingStrategy();
-        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(maxMessages, strategy);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(0, withStrategy ? strategy : null);
         if (contextLength > 0) {
             interceptor.setDefaultContextLength(contextLength);
         }
@@ -110,6 +116,7 @@ public class CompressionCompletenessTest {
             }
 
             int callsBefore = strategy.calls;
+            int sizeBefore = memory.getMessages().size();
             if (force) {
                 interceptor.onReasonRetry(trace, new RuntimeException("context_length_exceeded"), forceLevel, null);
             } else {
@@ -123,10 +130,12 @@ public class CompressionCompletenessTest {
             Set<ChatMessage> kept = Collections.newSetFromMap(new IdentityHashMap<>());
             kept.addAll(result);
 
-            // 1. 完整性：每条原始消息要么在上下文里，要么交给过策略
-            for (ChatMessage m : all) {
-                assertTrue(kept.contains(m) || strategy.seen.contains(m),
-                        ctx + ": message lost without being summarized: " + m.getContent());
+            // 1. 完整性：每条原始消息要么在上下文里，要么交给过策略（没有策略时本就是裁剪，不要求）
+            if (withStrategy) {
+                for (ChatMessage m : all) {
+                    assertTrue(kept.contains(m) || strategy.seen.contains(m),
+                            ctx + ": message lost without being summarized: " + m.getContent());
+                }
             }
 
             // 2. 初心保留
@@ -158,11 +167,12 @@ public class CompressionCompletenessTest {
                 }
             }
 
-            // 5. 压缩后的可变消息不超过条数预算（仅非强制、且确实发生压缩时检查）
-            if (!force && strategy.calls > 0) {
-                int variable = result.size() - 1;
-                assertTrue(variable <= Math.max(10, maxMessages),
-                        ctx + ": variable messages " + variable + " > " + Math.max(10, maxMessages));
+            // 5. 压缩后不超 Token 阈值（仅非强制、且确实发生压缩时检查；强制模式按失败次数另行收紧）
+            boolean compressed = strategy.calls > callsBefore || result.size() < sizeBefore;
+            if (!force && compressed) {
+                int tokens = CompressionWindows.requestTokens(interceptor, result, null);
+                assertTrue(tokens <= interceptor.getTokenThreshold(null),
+                        ctx + ": tokens " + tokens + " > threshold " + interceptor.getTokenThreshold(null));
             }
         }
     }
@@ -185,37 +195,34 @@ public class CompressionCompletenessTest {
     }
 
     @Test
-    public void countLimitedRollingNeverLosesMessages() {
-        for (int maxMessages : new int[]{10, 15, 40, 100}) {
-            for (boolean nativeTool : new boolean[]{true, false}) {
-                for (long seed = 1; seed <= 15; seed++) {
-                    check("count max=" + maxMessages + " native=" + nativeTool + " seed=" + seed,
-                            maxMessages, maxMessages + 11, nativeTool, false, 0, 0, 0, seed, 4);
-                }
-            }
-        }
-    }
-
-    @Test
     public void plainTextHistoryReproducingIssue() {
-        // 原始复现：1 条初心 + 20 条纯文本，maxMessages=10
+        // 原始复现：1 条初心 + 20 条纯文本；只按 Token 触发，窗口调到刚好超过阈值
         Prompt memory = Prompt.of();
         memory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
         List<ChatMessage> steps = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
-            ChatMessage m = ChatMessage.ofAssistant("step-" + i);
+            ChatMessage m = ChatMessage.ofAssistant("step-" + i + " " + words(10));
             steps.add(m);
             memory.addMessage(m);
         }
         RecordingStrategy strategy = new RecordingStrategy();
-        new ContextCompressionInterceptor(10, strategy).onReasonStart(newTrace(memory, false), null);
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10, strategy);
+        CompressionWindows.triggerJustAbove(interceptor, memory.getMessages(), null);
+        interceptor.onReasonStart(newTrace(memory, false), null);
 
+        assertEquals(1, strategy.calls);
         for (ChatMessage m : steps) {
             assertTrue(memory.getMessages().contains(m) || strategy.seen.contains(m), m.getContent());
         }
-        // 初心 + 摘要 + 9 条最近消息
-        assertEquals(11, memory.getMessages().size());
-        assertEquals("step-11", memory.getMessages().get(2).getContent());
+        // 初心 + 摘要 + 最近消息组成的连续尾部；尾部之前的每一条都交给了策略
+        List<ChatMessage> result = memory.getMessages();
+        assertTrue(result.get(1).hasMetadata(ContextCompressionInterceptor.META_COMPRESSED));
+        int start = steps.indexOf(result.get(2));
+        assertTrue(start > 0, "Token 超阈值应把较早的消息交给策略");
+        assertEquals(steps.subList(start, steps.size()), result.subList(2, result.size()));
+        for (int i = 0; i < start; i++) {
+            assertTrue(strategy.seen.contains(steps.get(i)), steps.get(i).getContent());
+        }
     }
 
     @Test
@@ -223,7 +230,7 @@ public class CompressionCompletenessTest {
         for (boolean nativeTool : new boolean[]{true, false}) {
             for (long seed = 1; seed <= 10; seed++) {
                 check("tokens native=" + nativeTool + " seed=" + seed,
-                        100, 30, nativeTool, false, 0, 8_000, 400, seed, 4);
+                        30, nativeTool, false, 0, 8_000, 400, seed, 4);
             }
         }
     }
@@ -234,7 +241,7 @@ public class CompressionCompletenessTest {
         for (boolean nativeTool : new boolean[]{true, false}) {
             for (long seed = 1; seed <= 10; seed++) {
                 check("large native=" + nativeTool + " seed=" + seed,
-                        100, 12, nativeTool, false, 0, 8_000, 3000, seed, 4);
+                        12, nativeTool, false, 0, 8_000, 3000, seed, 4);
             }
         }
     }
@@ -308,7 +315,23 @@ public class CompressionCompletenessTest {
             for (boolean nativeTool : new boolean[]{true, false}) {
                 for (long seed = 1; seed <= 8; seed++) {
                     check("force level=" + level + " native=" + nativeTool + " seed=" + seed,
-                            15, 20, nativeTool, true, level, 0, 0, seed, 3);
+                            20, nativeTool, true, level, 0, 0, seed, 3);
+                }
+            }
+        }
+    }
+
+    /**
+     * 没有策略、多轮滚动：保留区始终是连续尾部（含语义补齐的 thought 也不能「留旧删新」造成断档），且不超 Token 阈值。
+     * 小窗口 + 大消息让收敛阶段必须删到保留区里。
+     */
+    @Test
+    public void withoutStrategyRollingKeepsContiguousTail() {
+        for (boolean nativeTool : new boolean[]{true, false}) {
+            for (int payload : new int[]{400, 3000}) {
+                for (long seed = 1; seed <= 10; seed++) {
+                    check("no-strategy native=" + nativeTool + " payload=" + payload + " seed=" + seed,
+                            12, nativeTool, false, 0, 8_000, payload, seed, 4, false);
                 }
             }
         }
@@ -321,8 +344,22 @@ public class CompressionCompletenessTest {
         for (ChatMessage m : history(new Random(7), 30, true, 0)) {
             memory.addMessage(m);
         }
-        new ContextCompressionInterceptor(10, null).onReasonStart(newTrace(memory, true), null);
-        assertTrue(memory.getMessages().size() - 1 <= 10);
-        assertFalse(memory.getMessages().get(1) instanceof org.noear.solon.ai.chat.message.ToolMessage);
+        List<ChatMessage> all = new ArrayList<>(memory.getMessages());
+        ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(10, null);
+        CompressionWindows.triggerJustAbove(interceptor, memory.getMessages(), null);
+        interceptor.onReasonStart(newTrace(memory, true), null);
+
+        List<ChatMessage> result = memory.getMessages();
+        assertTrue(result.size() < all.size(), "Token 超阈值应触发压缩");
+        // 收敛到 Token 预算以内（不再按条数）
+        assertTrue(CompressionWindows.requestTokens(interceptor, result, null) <= interceptor.getTokenThreshold(null));
+        // 保留区是原序列连续的尾部，且不以孤立的工具结果开头
+        int start = indexOfIdentity(all, result.get(1));
+        assertTrue(start > 0);
+        assertEquals(all.size() - start, result.size() - 1, "kept window has a gap");
+        for (int i = 1; i < result.size(); i++) {
+            assertSame(all.get(start + i - 1), result.get(i));
+        }
+        assertFalse(result.get(1) instanceof org.noear.solon.ai.chat.message.ToolMessage);
     }
 }

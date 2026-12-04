@@ -929,8 +929,12 @@ public class HarnessEngine {
         return options.getHistoryPolicy();
     }
 
+    /**
+     * @deprecated 4.2.1 此方法已无用
+     */
+    @Deprecated
     public int getCompressionMaxMessages() {
-        return options.getCompressionMaxMessages();
+        return 0;
     }
 
     public double getCompressionMaxContextRatio() {
@@ -1335,12 +1339,18 @@ public class HarnessEngine {
         options.setHistoryPolicy(historyPolicy);
     }
 
+    /**
+     * @deprecated 4.2.1 此方法已无用 {@link #setCompressionThreshold(Double)}
+     */
+    @Deprecated
     public void setCompressionThreshold(Integer maxMessages, Double maxContextRatio) {
-        if (maxMessages != null) {
-            options.setCompressionMaxMessages(maxMessages);
-            options.getCompressionInterceptor().setMaxMessages(maxMessages);
-        }
+        setCompressionThreshold(maxContextRatio);
+    }
 
+    /**
+     * 设置压缩触发的上下文占比（(0, 1]，缺省 0.75；只按 Token 估算触发，不按消息条数）
+     */
+    public void setCompressionThreshold(Double maxContextRatio) {
         if (maxContextRatio != null) {
             options.setCompressionMaxContextRatio(maxContextRatio);
             options.getCompressionInterceptor().setMaxContextLengthRatio(maxContextRatio);
@@ -1852,9 +1862,6 @@ public class HarnessEngine {
         return null;
     }
 
-    /** 默认压缩拦截器的消息数触发滞后系数 */
-    static final double DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR = 1.2D;
-
     private HarnessEngine(HarnessOptions options) {
         this.options = options;
         this.sessionControl = new SessionControl(this, options, options.commandRegistry);
@@ -1867,14 +1874,11 @@ public class HarnessEngine {
             // 需要组合策略时，通过 Builder.compressionInterceptor(...) 自行装配。
             CompressionStrategy strategy = new HierarchicalCompressionStrategy();
 
-            ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(
-                    options.getCompressionMaxMessages(),
-                    options.getCompressionMaxContextRatio(),
-                    options.getModelRetries(),
-                    strategy);
-            // 消息数滞后：压缩后收敛到 maxMessages，超过 1.2 倍才再次触发。
-            // 否则达到上限后每轮推理（新增 assistant + tool）都会触发一次摘要调用，摘要被反复改写。
-            interceptor.setMessageTriggerFactor(DEFAULT_COMPRESSION_MESSAGE_TRIGGER_FACTOR);
+            // 拦截器只按 Token 估算比例触发（第一个参数 maxMessages 仅为接口兼容保留，不再生效）
+            ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
+            interceptor.setMaxContextLengthRatio(options.getCompressionMaxContextRatio());
+            interceptor.setMaxRetries(options.getModelRetries());
+
             // Builder.compressionDefaultContextLength(...) 只写入 options，构建时必须下发到拦截器；
             // 否则未配置 contextLength 的模型始终按拦截器自身默认值（128k）计算阈值
             interceptor.setDefaultContextLength(options.getCompressionDefaultContextLength());
@@ -2643,8 +2647,10 @@ public class HarnessEngine {
             return this;
         }
 
-        public Builder compressionThreshold(Integer maxMessages, Double maxContextRatio) {
-            options.setCompressionMaxMessages(maxMessages);
+        /**
+         * 压缩触发的上下文占比（(0, 1]，缺省 0.75；只按 Token 估算触发，不按消息条数）
+         */
+        public Builder compressionThreshold(Double maxContextRatio) {
             options.setCompressionMaxContextRatio(maxContextRatio);
             return this;
         }
