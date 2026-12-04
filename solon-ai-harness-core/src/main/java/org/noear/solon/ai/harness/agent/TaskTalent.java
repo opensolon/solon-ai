@@ -788,7 +788,7 @@ public class TaskTalent extends AbsTalent {
         if (wakeHandlerOf(parentSession) != null) {
             closeRound(parentSession, queue);
         } else {
-            stopAll(parentSession);
+            stopAll(parentSession, false);
         }
     }
 
@@ -797,10 +797,18 @@ public class TaskTalent extends AbsTalent {
      * 重复调用无副作用。轮次结束（没有宿主认领唤醒时）与清空会话（{@code /clear}：任务跨轮存活时会话空闲也可能还有任务在跑，
      * 不停的话结束时会把结果送进刚清空的对话、并把子会话写回来）都走这里。
      *
+     * <p>本方法（供清空会话等宿主操作用）停下后还会等子代理线程退出（合计最多 {@link #SETTLE_WAIT_MS}）：
+     * 子代理退出时会落自己的子会话，调用方随后删除子会话目录的话，不等就会被它写回来。等不到（卡在不可中断的操作上）就放弃，
+     * 残留交给过期清理。轮次结束时的收尾不等（{@link #endRound}）。</p>
+     *
      * @since 4.2
      */
     @Internal
     public void stopAll(@Nullable AgentSession parentSession) {
+        stopAll(parentSession, true);
+    }
+
+    private void stopAll(@Nullable AgentSession parentSession, boolean awaitExit) {
         final SubTaskQueue<AsyncTask> queue = SubTaskQueue.of(parentSession, false);
         if (queue == null) {
             return;
@@ -812,14 +820,14 @@ public class TaskTalent extends AbsTalent {
         }
 
         // 收尾要落盘：带着中断标志写文件会被拒，先清掉、做完还回去
-        final boolean interrupted = Thread.interrupted();
-        int stopped = 0;
+        boolean interrupted = Thread.interrupted();
+        final List<AsyncTask> stopped = new ArrayList<>();
         try {
             for (AsyncTask task : tasks) {
                 try {
                     if (task.result.isDone() == false) {
                         stopRunning(task, FAILURE_CANCELLED);
-                        stopped++;
+                        stopped.add(task);
                     }
                     SessionRuns.detach(task.parentSession, task.link);
                     // 没启动过的（排队中被摘下、执行器不可用）还没有结果
@@ -833,15 +841,44 @@ public class TaskTalent extends AbsTalent {
             parentSession.updateSnapshot();
         } catch (Throwable e) {
             LOG.warn("后台子任务收尾落盘失败: session={}, 原因: {}", parentSession.getSessionId(), e.getMessage());
+        }
+
+        try {
+            if (awaitExit && awaitExit(stopped) == false) {
+                interrupted = true;
+            }
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
         }
 
-        if (stopped > 0) {
-            LOG.info("已取消 {} 个未完成的后台子任务: session={}", stopped, parentSession.getSessionId());
+        if (stopped.isEmpty() == false) {
+            LOG.info("已取消 {} 个未完成的后台子任务: session={}", stopped.size(), parentSession.getSessionId());
         }
+    }
+
+    /**
+     * 等已停下的任务的 worker 跑完（结果在 worker 退出、子会话落盘之后才完成），合计最多 {@link #SETTLE_WAIT_MS}。
+     *
+     * @return false = 等待期间线程被中断（调用方恢复中断标志）
+     */
+    private static boolean awaitExit(List<AsyncTask> tasks) {
+        final long deadline = System.currentTimeMillis() + SETTLE_WAIT_MS;
+        for (AsyncTask task : tasks) {
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) {
+                return true;
+            }
+            try {
+                task.result.get(left, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                return false;
+            } catch (ExecutionException | TimeoutException e) {
+                // 异常结束或超时：不再等，残留交给过期清理
+            }
+        }
+        return true;
     }
 
     /**

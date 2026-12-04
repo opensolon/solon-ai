@@ -23,6 +23,7 @@ import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.command.AbsCommand;
 import org.noear.solon.ai.harness.command.CommandInput;
 import org.noear.solon.ai.harness.command.CommandOutput;
+import org.noear.solon.ai.harness.util.TraceUtil;
 import org.noear.solon.lang.Nullable;
 
 import java.util.Locale;
@@ -59,11 +60,13 @@ public class ClearCommand extends AbsCommand {
             return;
         }
 
-        // 后台子任务可能跨轮还在跑：先停掉，否则结束时会把结果送进刚清空的对话
+        // 后台子任务可能跨轮还在跑：先停掉并等它们退出，否则结束时会把结果送进刚清空的对话、把子会话写回来
         if (engine != null && engine.getTaskTalent() != null) {
             engine.getTaskTalent().stopAll(session);
         }
 
+        // 上一轮的执行轨迹在会话上下文（内存）里，clear 只删消息与快照文件：不清掉的话宿主回放时会把它挂到清空后的对话上
+        TraceUtil.removeCurrentTrace(session);
         session.clear();
     }
 }

@@ -24,6 +24,7 @@ import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
 import org.noear.solon.ai.harness.agent.TaskTalent;
+import org.noear.solon.ai.harness.util.TraceUtil;
 import org.noear.solon.ai.harness.agent.TaskWrapEvent;
 import org.noear.solon.ai.harness.command.BufferedCommandOutput;
 import org.noear.solon.ai.harness.command.CommandInput;
@@ -801,7 +802,8 @@ public class TaskTalentBackgroundTest {
     }
 
     /**
-     * 任务跨轮存活时 /clear：会话空闲但仍有后台任务在跑，清空前停掉它们，结束后不再唤醒（不把结果送进刚清空的对话）。
+     * 任务跨轮存活时 /clear：会话空闲但仍有后台任务在跑，清空前停掉它们并等子代理退出（否则退出时会把刚删掉的子会话写回来），
+     * 结束后不再唤醒（不把结果送进刚清空的对话）；上一轮的执行轨迹一并清掉（否则宿主回放会把它挂到清空后的对话上）。
      */
     @Test
     public void clearStopsBackgroundTasksWithoutWake() throws Throwable {
@@ -828,8 +830,8 @@ public class TaskTalentBackgroundTest {
             new ClearCommand().execute(engine,
                     CommandInput.of(engine, HarnessInput.of(parent, "/clear"), ParsedCommand.parse("/clear")), out);
 
-            Map<String, String> running = runningOf(talent);
-            assertTrue(waitUntil(() -> running.containsKey(slowId) == false), "子任务应已停下");
+            assertFalse(runningOf(talent).containsKey(slowId), "/clear 返回时子代理应已退出（已落完子会话）");
+            assertNull(TraceUtil.getCurrentTrace(parent), "上一轮的执行轨迹应已清掉");
             Thread.sleep(300);
             assertEquals(0, calls.get(), "/clear 后不应唤醒");
             assertTrue(talent.taskWait(null, null, "s1", null).getContent().startsWith("WARNING: "), "队列已清空");
