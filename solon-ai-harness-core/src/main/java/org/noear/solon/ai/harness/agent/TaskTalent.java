@@ -198,11 +198,29 @@ public class TaskTalent extends AbsTalent {
      * 不随之后的续跑改变；子会话 {@link #META_SUBTASK} 里的只记最近一次。旧数据没有这两项。</p>
      *
      * <p>task_start 返回时子任务还在跑，索引项没有 status；父代理这一轮结束时把本轮后台任务的结果补回各自的
-     * task_start 结果上并落快照。子过程按 task_start 的调用 id 切分（与事件的 parentCallId 一致），task_wait 不带本索引。</p>
+     * task_start 结果上并落快照。子过程按 task_start 的调用 id 切分（与事件的 parentCallId 一致），task_wait 不带本索引
+     * （它带的是 {@link #META_TASK_REPORT}）。</p>
      *
      * @since 4.2
      */
     public static final String META_SUBTASKS = "_subtasks";
+
+    /**
+     * task_wait / task_stop 工具结果（ToolMessage metadata）上的任务报告键，供宿主展示（如工具卡片里每个任务一行成败），
+     * 不必解析给模型看的结果文本。不发给模型。
+     *
+     * <p>值为 List&lt;Map&gt;：taskId / agentName / description / status / failureKind。这次取回的在前（按启动顺序），
+     * status 为 {@link #STATUS_SUCCESS} / {@link #STATUS_FAILURE}（failureKind 只在失败时有，取值同 {@link #META_SUBTASK}，
+     * 被停止的为 {@code cancelled} / {@code interrupted}，见 {@link #isStopKind}）；其余还没取回的在后，status 为
+     * {@code running} / {@code queued}，或 {@code completed}（已结束、这次放不下，下次再取）。
+     * 结果不涉及任务时（找不到任务、没有可等的、等待中被停止）不带。</p>
+     *
+     * <p>与 {@link #META_SUBTASKS} 分开：宿主按后者展开子过程，task_wait / task_stop 不应展开。
+     * 后台任务完成通知的同一份数据交给唤醒处理器（{@link TaskWakeHandler#wake} 的 report）。</p>
+     *
+     * @since 4.2.1
+     */
+    public static final String META_TASK_REPORT = "_taskReport";
 
     /**
      * 子会话消息（子 trace 工作记忆里的 ChatMessage metadata）上的调用戳：该消息产生于哪次父 task / task_start 调用，
@@ -684,6 +702,7 @@ public class TaskTalent extends AbsTalent {
 
         // 此刻已结束的按启动顺序收回：合计超过预算的留到下次（至少收一个），免得单条消息被头尾截断、丢掉中间的结果
         final StringBuilder text = new StringBuilder();
+        final List<Map<String, Object>> report = new ArrayList<>();
         int collected = 0;
         int failed = 0;
         boolean deferred = false;
@@ -701,6 +720,7 @@ public class TaskTalent extends AbsTalent {
                 text.append("\n");
             }
             text.append(one);
+            report.add(collectedItemOf(task));
             collected++;
             if (task.succeeded() == false) {
                 failed++;
@@ -708,6 +728,7 @@ public class TaskTalent extends AbsTalent {
         }
 
         final List<AsyncTask> rest = queue.uncollected();
+        addPendingItems(report, queue, rest);
         if (timedOut || deferred) {
             // 超时只是先返回（没结束的继续在后台跑）；放不下的再调一次取
             if (text.length() > 0) {
@@ -715,13 +736,15 @@ public class TaskTalent extends AbsTalent {
             }
             text.append(timedOut ? HarnessI18n.get(locale, HarnessI18nKeys.TASK_WAIT_TIMEOUT) : waitMoreHint(locale))
                     .append("\n").append(statusList(queue, rest));
-            return (timedOut == false && failed == collected) ? ToolResult.error(text.toString()) : ToolResult.success(text.toString());
+            return withReport((timedOut == false && failed == collected)
+                    ? ToolResult.error(text.toString()) : ToolResult.success(text.toString()), report);
         }
 
         if (rest.isEmpty() == false) {
             text.append("\n").append(statusList(queue, rest));
         }
-        return (collected > 0 && failed == collected) ? ToolResult.error(text.toString()) : ToolResult.success(text.toString());
+        return withReport((collected > 0 && failed == collected)
+                ? ToolResult.error(text.toString()) : ToolResult.success(text.toString()), report);
     }
 
     /**
@@ -756,20 +779,20 @@ public class TaskTalent extends AbsTalent {
                 String settled = stopRunning(task, FAILURE_CANCELLED);
                 if (settled != null) {
                     // 停之前子代理已正常结束：按它的真实结果报
-                    return task.succeeded() ? ToolResult.success(settled) : ToolResult.error(settled);
+                    return withReport(task, task.succeeded() ? ToolResult.success(settled) : ToolResult.error(settled));
                 }
             }
         } else {
             // 停之前已经结束：直接给结果
             String text = resultOf(task);
-            return task.succeeded() ? ToolResult.success(text) : ToolResult.error(text);
+            return withReport(task, task.succeeded() ? ToolResult.success(text) : ToolResult.error(text));
         }
 
         // 跑起来过才给 task_id（没跑起来的没有子会话可接；续跑的本来就有）
         final boolean started = task.plan.startedSession != null || task.plan.resumeSession != null;
-        return ToolResult.success(renderTaskResp(task.plan.op, task.plan.taskId, started, false,
+        return withReport(task, ToolResult.success(renderTaskResp(task.plan.op, task.plan.taskId, started, false,
                 HarnessI18n.get(locale, HarnessI18nKeys.TASK_STOP_DONE), task.ctx.cwd, locale,
-                started ? FAILURE_CANCELLED : null));
+                started ? FAILURE_CANCELLED : null)));
     }
 
     /**
@@ -1012,7 +1035,8 @@ public class TaskTalent extends AbsTalent {
     }
 
     /**
-     * 推理前送达：把已结束、未取回的后台任务结果合成一条通知追加到工作记忆末尾（不动已缓存的前缀）。
+     * 推理前送达：把已结束、未取回的后台任务结果合成一条通知追加到工作记忆末尾（不动已缓存的前缀），
+     * 并向父流推一个 {@link TaskNoticeEvent}（宿主据此结算上一轮留下的后台任务展示）。
      * 末尾是带工具调用、还没收到结果的助手消息时不送（等结果补齐后的下一次推理）。
      */
     private void deliverFinished(ReActTrace trace) {
@@ -1026,7 +1050,11 @@ public class TaskTalent extends AbsTalent {
             return;
         }
 
-        trace.getWorkingMemory().addMessage(noticeMessage(queue, done, HarnessI18n.localeOf(trace)));
+        final List<AsyncTask> rest = queue.uncollected();
+        final ChatMessage message = ChatMessage.ofUser(noticeText(queue, done, rest, HarnessI18n.localeOf(trace)));
+        message.addMetadata("source", SOURCE_TASK_NOTICE);
+        trace.getWorkingMemory().addMessage(message);
+        trace.pushAgentEvent(new TaskNoticeEvent(trace, noticeReport(queue, done, rest)));
     }
 
     private int sizeOf(AsyncTask task) {
@@ -1044,22 +1072,27 @@ public class TaskTalent extends AbsTalent {
     }
 
     /** 通知正文：提示语 + 各任务结果（与 task_wait 同一格式）+ 其余未取回的状态 */
-    private String noticeText(SubTaskQueue<AsyncTask> queue, List<AsyncTask> done, @Nullable Locale locale) {
+    private String noticeText(SubTaskQueue<AsyncTask> queue, List<AsyncTask> done, List<AsyncTask> rest,
+                              @Nullable Locale locale) {
         StringBuilder body = new StringBuilder(HarnessI18n.get(locale, HarnessI18nKeys.TASK_NOTICE_HEADER));
         for (AsyncTask task : done) {
             body.append("\n").append(resultOf(task));
         }
-        List<AsyncTask> rest = queue.uncollected();
         if (rest.isEmpty() == false) {
             body.append("\n").append(statusList(queue, rest));
         }
         return body.toString();
     }
 
-    private ChatMessage noticeMessage(SubTaskQueue<AsyncTask> queue, List<AsyncTask> done, @Nullable Locale locale) {
-        ChatMessage message = ChatMessage.ofUser(noticeText(queue, done, locale));
-        message.addMetadata("source", SOURCE_TASK_NOTICE);
-        return message;
+    /** 通知的任务报告（与正文对应，结构同 {@link #META_TASK_REPORT}） */
+    private static List<Map<String, Object>> noticeReport(SubTaskQueue<AsyncTask> queue, List<AsyncTask> done,
+                                                          List<AsyncTask> rest) {
+        List<Map<String, Object>> report = new ArrayList<>(done.size() + rest.size());
+        for (AsyncTask task : done) {
+            report.add(collectedItemOf(task));
+        }
+        addPendingItems(report, queue, rest);
+        return report;
     }
 
     /**
@@ -1093,9 +1126,10 @@ public class TaskTalent extends AbsTalent {
         }
 
         final Locale locale = done.get(0).ctx.locale;
+        final List<AsyncTask> rest = queue.uncollected();
         boolean accepted;
         try {
-            accepted = handler.wake(session, noticeText(queue, done, locale), locale);
+            accepted = handler.wake(session, noticeText(queue, done, rest, locale), noticeReport(queue, done, rest), locale);
         } catch (Throwable e) {
             LOG.warn("后台子任务完成通知唤醒失败: session={}, 原因: {}", session.getSessionId(), e.getMessage());
             accepted = false;
@@ -1183,13 +1217,46 @@ public class TaskTalent extends AbsTalent {
     private static String statusList(SubTaskQueue<AsyncTask> queue, List<AsyncTask> tasks) {
         StringBuilder buf = new StringBuilder("<background_tasks>\n");
         for (AsyncTask task : tasks) {
-            String status = task.result.isDone() ? STATUS_COMPLETED
-                    : (queue.isTaken(task) ? STATUS_RUNNING : STATUS_QUEUED);
+            String status = pendingStatusOf(queue, task);
             buf.append("<task><task_id>").append(escapeXml(task.taskId)).append("</task_id>")
                     .append("<description>").append(escapeXml(task.plan.op.description)).append("</description>")
                     .append("<status>").append(status).append("</status></task>\n");
         }
         return buf.append("</background_tasks>").toString();
+    }
+
+    /** 还没取回的任务到了哪一步：已结束（这次放不下）/ 运行中 / 排队中 */
+    private static String pendingStatusOf(SubTaskQueue<AsyncTask> queue, AsyncTask task) {
+        return task.result.isDone() ? STATUS_COMPLETED : (queue.isTaken(task) ? STATUS_RUNNING : STATUS_QUEUED);
+    }
+
+    /** 取回的任务的报告项（{@link #META_TASK_REPORT}）：本次调用的结果，没定下时（如没启动就放弃）按成败标记 */
+    private static Map<String, Object> collectedItemOf(AsyncTask task) {
+        String status = task.plan.endStatus;
+        if (status == null) {
+            return itemOf(task.plan, task.succeeded() ? STATUS_SUCCESS : STATUS_FAILURE, null);
+        }
+        return itemOf(task.plan, status, task.plan.endFailureKind);
+    }
+
+    /** 把还没取回的任务按启动顺序加进报告 */
+    private static void addPendingItems(List<Map<String, Object>> report, SubTaskQueue<AsyncTask> queue,
+                                        List<AsyncTask> rest) {
+        for (AsyncTask task : rest) {
+            report.add(itemOf(task.plan, pendingStatusOf(queue, task), null));
+        }
+    }
+
+    /** 结果上挂任务报告（{@link #META_TASK_REPORT}） */
+    private static ToolResult withReport(ToolResult result, List<Map<String, Object>> report) {
+        result.metas().put(META_TASK_REPORT, report);
+        return result;
+    }
+
+    private static ToolResult withReport(AsyncTask task, ToolResult result) {
+        List<Map<String, Object>> report = new ArrayList<>(1);
+        report.add(collectedItemOf(task));
+        return withReport(result, report);
     }
 
     /**
@@ -1292,17 +1359,19 @@ public class TaskTalent extends AbsTalent {
         return list;
     }
 
-    /** 子任务索引项（{@link #META_SUBTASKS} 与 {@link #EXTRA_RUNNING_SUBTASKS} 共用） */
+    /** 子任务索引项（{@link #META_SUBTASKS} 与 {@link #EXTRA_RUNNING_SUBTASKS} 共用；本次调用的结果在委派前登记时还没有） */
     private static Map<String, Object> indexItemOf(TaskPlan plan) {
+        return itemOf(plan, plan.endStatus, plan.endFailureKind);
+    }
+
+    /** 任务项（索引与报告共用一种结构）：status 为 null 时不写，failureKind 只在有 status 时写 */
+    private static Map<String, Object> itemOf(TaskPlan plan, @Nullable String status, @Nullable String failureKind) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("taskId", plan.taskId);
         item.put("agentName", plan.op.agent_name);
         item.put("description", plan.op.description);
-        // 本次调用的结果（委派前登记运行中索引时还没有）
-        String status = plan.endStatus;
         if (status != null) {
             item.put("status", status);
-            String failureKind = plan.endFailureKind;
             if (failureKind != null) {
                 item.put("failureKind", failureKind);
             }

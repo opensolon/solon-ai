@@ -4,6 +4,7 @@
  */
 package org.noear.solon.ai.harness.host;
 
+import org.noear.snack4.ONode;
 import org.noear.solon.Solon;
 import org.noear.solon.ai.agent.AgentEvent;
 import org.noear.solon.ai.agent.AgentSession;
@@ -113,6 +114,15 @@ public final class HarnessHost {
 
     /** 后台轮次在 goal / loop 执行器中登记的通道名 */
     static final String EXECUTOR_CHANNEL = "host";
+
+    /**
+     * 后台子任务完成通知那条输入的宿主属性（{@link HostInput#getAttr}）：任务报告，JSON 数组，
+     * 结构同 {@link TaskTalent#META_TASK_REPORT}。供 sink 展示（如把上一轮的子任务卡片结算为终态），
+     * 不必解析通知正文；忙时进积压时随输入保存。
+     *
+     * @since 4.2.1
+     */
+    public static final String ATTR_TASK_REPORT = "taskReport";
 
     /**
      * 缺省执行器：一轮一个虚拟线程（阻塞等 LLM 时不占载体线程，并发不受线程池大小限制）。
@@ -1040,8 +1050,8 @@ public final class HarnessHost {
             // 后台子任务跨轮存活：结束时以一条自动通知开一轮（对齐 Claude Code 的后台子代理）
             TaskTalent tasks = engine.getTaskTalent();
             if (tasks != null) {
-                tasks.addWakeHandler(EXECUTOR_CHANNEL, programFilter, (TaskWakeHandler) (session, notice, locale) ->
-                        wakeForTasks(tenant, session, notice, locale));
+                tasks.addWakeHandler(EXECUTOR_CHANNEL, programFilter, (TaskWakeHandler) (session, notice, report, locale) ->
+                        wakeForTasks(tenant, session, notice, report, locale));
             }
         } catch (Throwable e) {
             // 插件未挂接等：保留插件自带的缺省执行器
@@ -1058,12 +1068,14 @@ public final class HarnessHost {
      *
      * @return 是否已受理（开出一轮或进了积压）
      */
-    private boolean wakeForTasks(String tenant, AgentSession session, String notice, @Nullable Locale locale) {
+    private boolean wakeForTasks(String tenant, AgentSession session, String notice,
+                                 List<Map<String, Object>> report, @Nullable Locale locale) {
         final HarnessInput in = HarnessInput.of(notice)
                 .origin(InputOrigin.channel(TaskTalent.SOURCE_TASK_NOTICE))
                 .commandAware(false)
                 .agentAware(false)
-                .locale(locale);
+                .locale(locale)
+                .attr(ATTR_TASK_REPORT, ONode.serialize(report));
         final CompletableFuture<SubmitResult> f = new CompletableFuture<>();
         try {
             Schedulers.boundedElastic().schedule(() -> {

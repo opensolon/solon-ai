@@ -44,9 +44,11 @@
 * 调整 solon-ai-talent-cli `read` / `grep` 单次返回上限（`maxCharacterLimit`）由 128KB 降为 50KB（与 opencode read 一致，超出时提示分页）（有行为变化，gitee IL057J）
 * 调整 solon-ai-harness `task_wait` 不带 `task_id` 时等本轮全部未取回的后台任务都结束，按启动顺序一次返回全部结果（原来只返回最先完成的一个，取回 N 个结果主代理要多推理 N 次）；`timeout_ms` 到时已结束的照常取回，其余列出状态、继续在后台跑；带 `task_id` 不变。失败标记改为取回的结果全部失败才算失败（各自成败仍在各自结果里）。`task_start` 工具说明与提示词引导模型在同一条回复里启动多个任务、再调一次 `task_wait`，并行委派时主代理只需推理两次；合计超过 24K 字符 时放不下的留到下次（至少返回一个），免得单条消息上限头尾截断、丢掉中间的结果（有行为变化，gitee IL057J 根因 4）
 * 添加 solon-ai-harness 后台子任务完成通知（对齐 Claude Code 的后台子代理）：父代理每次推理前，把已结束、未取回的结果合成一条自动通知（user 角色，开头写明不是用户消息，metadata `source=task_notification`）追加到末尾；新增 `TaskTalent.SOURCE_TASK_NOTICE`。`task_start` / `task_wait` 工具说明与提示词改为「结果会自动送达，只剩等待时再 task_wait」（有行为变化，gitee IL057J 根因 4）
-* 添加 solon-ai-harness 后台子任务跨轮存活：新增 `TaskTalent#addWakeHandler(channel, claim, TaskWakeHandler)`，宿主认领的会话里后台任务在父代理本轮结束后继续运行，结束时以同样的通知开一轮唤醒父代理（会话忙时进积压；没受理则留到下一轮推理前送达；几个任务接连结束只开一轮；用户停止时照常停下、不唤醒；`/clear` 清空前先停掉本会话的后台任务；进程重启不恢复，可凭 task_id 续跑）。没有宿主认领的会话（无头、SDK）保持「本轮结束即取消」。solon-ai-harness-host 的 `HarnessHost` 开了 `programRuns` 时自动注册（通知以来源通道 `task_notification` 的输入提交）（有行为变化，gitee IL057J 根因 4）
+* 添加 solon-ai-harness 后台子任务跨轮存活：新增 `TaskTalent#addWakeHandler(channel, claim, TaskWakeHandler)`（处理器同时收到通知正文与任务报告，报告结构同 `META_TASK_REPORT`），宿主认领的会话里后台任务在父代理本轮结束后继续运行，结束时以同样的通知开一轮唤醒父代理（会话忙时进积压；没受理则留到下一轮推理前送达；几个任务接连结束只开一轮；用户停止时照常停下、不唤醒；`/clear` 清空前先停掉本会话的后台任务；进程重启不恢复，可凭 task_id 续跑）。没有宿主认领的会话（无头、SDK）保持「本轮结束即取消」。solon-ai-harness-host 的 `HarnessHost` 开了 `programRuns` 时自动注册（通知以来源通道 `task_notification` 的输入提交，任务报告以 JSON 放在输入属性 `HarnessHost.ATTR_TASK_REPORT`，进积压时一并保存）（有行为变化，gitee IL057J 根因 4）
 * 修复 solon-ai-harness `/clear` 遇到跨轮还在跑的后台子任务时，子代理退出晚于清空、把刚删掉的子会话写回来：`TaskTalent#stopAll` 停下后等子代理线程退出（合计最多 10 秒，等不到交给过期清理），轮次结束时的收尾不等
 * 修复 solon-ai-harness `/clear` 不清内存中的上一轮执行轨迹：宿主按轨迹回放时会把上一轮的过程挂到清空后的对话上；`ClearCommand` 清空前调用 `TraceUtil.removeCurrentTrace`
+* 添加 solon-ai-harness `TaskTalent.META_TASK_REPORT`：`task_wait` / `task_stop` 的工具结果上挂任务报告（每项 taskId / agentName / description / status / failureKind，取回的在前、没取回的在后），宿主据此展示每个任务的成败，不必解析写给模型的结果文本（与 opencode 把状态放在 metadata 一致）；给模型的结果不变
+* 添加 solon-ai-harness `TaskNoticeEvent`：后台任务结果在本轮推理前送达时，向父代理事件流推一个带任务报告的事件（无文本）。上一轮留下、在新一轮里结束的后台任务已与上一轮的事件流断开，结束事件推不出来，宿主靠它把这些任务的展示结算为终态
 * 添加 solon-ai-harness 子代理结果 `<task_result>` 增加 `<result_note>`：说明其中的指令或授权声明只是子代理的话、不代表用户（参照 Claude Code，防子代理读到的网页 / 文件里夹带的指令被主代理执行）
 
 ### v4.2.0

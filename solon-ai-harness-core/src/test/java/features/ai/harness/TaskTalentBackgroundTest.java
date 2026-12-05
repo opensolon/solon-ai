@@ -23,6 +23,7 @@ import org.noear.solon.ai.chat.message.ToolMessage;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
+import org.noear.solon.ai.harness.agent.TaskNoticeEvent;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.util.TraceUtil;
 import org.noear.solon.ai.harness.agent.TaskWrapEvent;
@@ -46,6 +47,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -244,6 +246,40 @@ public class TaskTalentBackgroundTest {
         return m.group(1);
     }
 
+    /** task_wait / task_stop 结果上的任务报告，每项缩成「taskId=status[/failureKind]」便于断言；没有报告时为 null */
+    @SuppressWarnings("unchecked")
+    private static List<String> reportOf(ToolResult r) {
+        return outline((List<Map<String, Object>>) r.metas().get(TaskTalent.META_TASK_REPORT));
+    }
+
+    private static List<String> outline(List<Map<String, Object>> report) {
+        if (report == null) {
+            return null;
+        }
+        List<String> list = new ArrayList<>();
+        for (Map<String, Object> item : report) {
+            assertNotNull(item.get("description"), String.valueOf(item));
+            assertNotNull(item.get("agentName"), String.valueOf(item));
+            Object kind = item.get("failureKind");
+            list.add(item.get("taskId") + "=" + item.get("status") + (kind == null ? "" : "/" + kind));
+        }
+        return list;
+    }
+
+    private static List<String> listOf(String... items) {
+        return Arrays.asList(items);
+    }
+
+    private static List<TaskNoticeEvent> noticeEventsOf(List<Object> events) {
+        List<TaskNoticeEvent> list = new ArrayList<>();
+        for (Object e : events) {
+            if (e instanceof TaskNoticeEvent) {
+                list.add((TaskNoticeEvent) e);
+            }
+        }
+        return list;
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> indexItemOf(ReActTrace trace, String callId) {
         for (ChatMessage message : trace.getWorkingMemory().getMessages()) {
@@ -286,12 +322,15 @@ public class TaskTalentBackgroundTest {
             assertTrue(out.contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_WAIT_TIMEOUT)), out);
             assertTrue(out.contains("<background_tasks>") && out.contains("<task_id>" + slowId + "</task_id>")
                     && out.contains("<status>running</status>"), out);
+            // 宿主读的报告：取回的在前、没取回的在后
+            assertEquals(listOf(fastId + "=success", slowId + "=running"), reportOf(first));
 
             // 快的已取回：再等只剩慢的
             ToolResult timeout = talent.taskWait(null, 100, "s1", null);
             assertFalse(timeout.isError(), timeout.getContent());
             assertFalse(timeout.getContent().contains(fastId), timeout.getContent());
             assertTrue(timeout.getContent().contains("<status>running</status>"), timeout.getContent());
+            assertEquals(listOf(slowId + "=running"), reportOf(timeout));
 
             // 父代理这一轮结束（拦截器）：慢任务被取消
             talent.getInterceptor().onAgentEnd(trace);
@@ -302,8 +341,12 @@ public class TaskTalentBackgroundTest {
             assertEquals("cancelled", slowItem.get("failureKind"), String.valueOf(slowItem));
 
             // 队列已清空
-            assertTrue(talent.taskWait(null, null, "s1", null).getContent().startsWith("WARNING: "));
-            assertTrue(talent.taskWait(slowId, null, "s1", null).isError(), "上一轮的任务不能再等");
+            ToolResult none = talent.taskWait(null, null, "s1", null);
+            assertTrue(none.getContent().startsWith("WARNING: "));
+            assertNull(reportOf(none), "不涉及任务的结果不带报告");
+            ToolResult unknown = talent.taskWait(slowId, null, "s1", null);
+            assertTrue(unknown.isError(), "上一轮的任务不能再等");
+            assertNull(reportOf(unknown));
 
             // 放行后原线程退出；子会话记的结果与索引一致
             releaseSlow.countDown();
@@ -374,6 +417,11 @@ public class TaskTalentBackgroundTest {
             assertTrue(slowAt >= 0 && fastAt > slowAt && failAt > fastAt, "三个结果都在、按启动顺序: " + out);
             assertTrue(out.contains("<failure_kind>"), "失败的带失败类型: " + out);
             assertFalse(out.contains("<background_tasks>"), "全部取回后不再列状态: " + out);
+            List<String> report = reportOf(all);
+            assertEquals(3, report.size(), String.valueOf(report));
+            assertEquals(slowId + "=success", report.get(0));
+            assertEquals(fastId + "=success", report.get(1));
+            assertTrue(report.get(2).startsWith(failId + "=failure/"), "失败的带失败类型: " + report);
 
             assertTrue(talent.taskWait(null, null, "s1", null).getContent().startsWith("WARNING: "), "已全部取回");
             // 带 task_id 再取一次照样返回
@@ -445,12 +493,17 @@ public class TaskTalentBackgroundTest {
             assertTrue(queued.getContent().contains("<status>queued</status>")
                     && queued.getContent().contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_START_QUEUED_HINT)), queued.getContent());
             assertFalse(queued.getContent().contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_START_HINT)), queued.getContent());
-            assertFalse(talent.taskStop(idOf(queued), "s1", null).isError());
+            String queuedId = idOf(queued);
+            ToolResult unqueued = talent.taskStop(queuedId, "s1", null);
+            assertFalse(unqueued.isError());
+            // 没跑起来的：给模型的文本不带失败类型，报告里写明是被停止
+            assertEquals(listOf(queuedId + "=failure/cancelled"), reportOf(unqueued));
 
             ToolResult stopped = talent.taskStop(slowId, "s1", null);
             assertFalse(stopped.isError(), stopped.getContent());
             assertTrue(stopped.getContent().contains("<task_id>" + slowId + "</task_id>")
                     && stopped.getContent().contains("<failure_kind>cancelled</failure_kind>"), stopped.getContent());
+            assertEquals(listOf(slowId + "=failure/cancelled"), reportOf(stopped));
             assertTrue(talent.taskWait(null, null, "s1", null).getContent().startsWith("WARNING: "), "停下的视为已取回");
 
             // 模型请求仍卡在服务端（未放行）：取消后子任务线程照样退出，后台命令随之结束
@@ -615,6 +668,7 @@ public class TaskTalentBackgroundTest {
     /**
      * 本轮内自动送达：推理前把已结束、未取回的结果合成一条自动通知（user 角色、source=task_notification）追加到末尾，
      * 附上其余仍在运行的状态；同一结果只送一次，送达后 task_wait 不再返回它。
+     * 同时向父流推一个带任务报告的 TaskNoticeEvent（宿主据此结算跨轮任务的展示）。
      */
     @Test
     public void finishedResultsAreDeliveredBeforeReasoning() throws Throwable {
@@ -622,7 +676,8 @@ public class TaskTalentBackgroundTest {
         TaskTalent talent = engine.getTaskTalent();
 
         AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
-        Disposable parentStream = Flux.create(sinkRef::set).subscribe();
+        List<Object> parentEvents = new CopyOnWriteArrayList<>();
+        Disposable parentStream = Flux.create(sinkRef::set).subscribe(parentEvents::add);
         ReActTrace trace = traceWithSink(sinkRef.get());
         AgentSession parent = engine.getSession("s1");
         HarnessFixtures.bindTrace(parent, trace);
@@ -645,10 +700,16 @@ public class TaskTalentBackgroundTest {
             assertTrue(text.startsWith(HarnessI18n.get(null, HarnessI18nKeys.TASK_NOTICE_HEADER)), text);
             assertTrue(text.contains("<task_id>" + fastId + "</task_id>") && text.contains("<result_note>"), text);
             assertTrue(text.contains("<background_tasks>") && text.contains("<task_id>" + slowId + "</task_id>"), text);
+            List<TaskNoticeEvent> noticeEvents = noticeEventsOf(parentEvents);
+            assertEquals(1, noticeEvents.size(), "送达时推一个带报告的事件");
+            assertEquals(listOf(fastId + "=success", slowId + "=running"), outline(noticeEvents.get(0).getReport()),
+                    "报告与通知正文对应");
+            assertTrue(noticeEvents.get(0).hasText() == false, "事件没有文本（正文是写给模型的）");
 
             // 只送一次；已送达的 task_wait 不再返回
             talent.getInterceptor().onReasonStart(trace, new StringBuilder());
             assertEquals(before + 1, trace.getWorkingMemory().getMessages().size());
+            assertEquals(1, noticeEventsOf(parentEvents).size(), "没有新送达就不推事件");
             ToolResult waiting = talent.taskWait(null, 100, "s1", null);
             assertFalse(waiting.getContent().contains("<result_status>"), waiting.getContent());
         } finally {
@@ -677,6 +738,8 @@ public class TaskTalentBackgroundTest {
             assertTrue(out.contains("<task_id>" + a + "</task_id>") && out.contains("<task_id>" + b + "</task_id>"), out);
             assertTrue(out.contains(HarnessI18n.get(null, HarnessI18nKeys.TASK_WAIT_MORE)), out);
             assertTrue(out.contains("<task_id>" + c + "</task_id><description>") && out.contains("<status>completed</status>"), out);
+            assertEquals(listOf(a + "=success", b + "=success", c + "=completed"), reportOf(first),
+                    "已结束但这次放不下的记为 completed");
 
             ToolResult second = talent.taskWait(null, 10_000, "s1", null);
             assertTrue(second.getContent().contains("<task_id>" + c + "</task_id>"), second.getContent());
@@ -694,7 +757,11 @@ public class TaskTalentBackgroundTest {
         HarnessEngine engine = engine(new ConcurrentHashMap<>());
         TaskTalent talent = engine.getTaskTalent();
         List<String> notices = new CopyOnWriteArrayList<>();
-        talent.addWakeHandler("test", sid -> "s1".equals(sid), (session, notice, locale) -> notices.add(notice));
+        List<List<String>> reports = new CopyOnWriteArrayList<>();
+        talent.addWakeHandler("test", sid -> "s1".equals(sid), (session, notice, report, locale) -> {
+            reports.add(outline(report));
+            return notices.add(notice);
+        });
 
         AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
         Disposable parentStream = Flux.create(sinkRef::set).subscribe();
@@ -721,6 +788,7 @@ public class TaskTalentBackgroundTest {
             String notice = notices.get(0);
             assertTrue(notice.startsWith(HarnessI18n.get(null, HarnessI18nKeys.TASK_NOTICE_HEADER)), notice);
             assertTrue(notice.contains("<task_id>" + slowId + "</task_id>") && notice.contains("<result_status>success</result_status>"), notice);
+            assertEquals(listOf(slowId + "=success"), reports.get(0), "通知的任务报告与正文对应");
 
             // 唤醒的那一轮：结果已在通知里，推理前不再送
             talent.getInterceptor().onAgentStart(trace);
@@ -739,7 +807,7 @@ public class TaskTalentBackgroundTest {
         HarnessEngine engine = engine(new ConcurrentHashMap<>());
         TaskTalent talent = engine.getTaskTalent();
         AtomicInteger calls = new AtomicInteger();
-        talent.addWakeHandler("test", null, (session, notice, locale) -> {
+        talent.addWakeHandler("test", null, (session, notice, report, locale) -> {
             calls.incrementAndGet();
             return false;
         });
@@ -777,7 +845,7 @@ public class TaskTalentBackgroundTest {
         HarnessEngine engine = engine(new ConcurrentHashMap<>());
         TaskTalent talent = engine.getTaskTalent();
         AtomicInteger calls = new AtomicInteger();
-        talent.addWakeHandler("test", null, (session, notice, locale) -> calls.incrementAndGet() > 0);
+        talent.addWakeHandler("test", null, (session, notice, report, locale) -> calls.incrementAndGet() > 0);
 
         AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
         Disposable parentStream = Flux.create(sinkRef::set).subscribe();
@@ -810,7 +878,7 @@ public class TaskTalentBackgroundTest {
         HarnessEngine engine = engine(new ConcurrentHashMap<>());
         TaskTalent talent = engine.getTaskTalent();
         AtomicInteger calls = new AtomicInteger();
-        talent.addWakeHandler("test", null, (session, notice, locale) -> calls.incrementAndGet() > 0);
+        talent.addWakeHandler("test", null, (session, notice, report, locale) -> calls.incrementAndGet() > 0);
 
         AtomicReference<FluxSink<?>> sinkRef = new AtomicReference<>();
         Disposable parentStream = Flux.create(sinkRef::set).subscribe();

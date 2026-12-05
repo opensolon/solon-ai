@@ -211,7 +211,8 @@ public class HarnessRenderGoldenTest {
         Object doneTask = asyncCtor.newInstance(talent, ctx, donePlan, s1);
         ((CompletableFuture<String>) HarnessFixtures.get(doneTask, "result")).complete("<task_result>...</task_result>");
         out.put("task_notice" + suffix, (String) HarnessFixtures.invoke(talent, "noticeText",
-                new Class<?>[]{queueType, List.class, Locale.class}, queue, Collections.singletonList(doneTask), locale));
+                new Class<?>[]{queueType, List.class, List.class, Locale.class}, queue, Collections.singletonList(doneTask),
+                HarnessFixtures.invoke(queue, "uncollected", new Class<?>[0]), locale));
         out.put("task_wait_more" + suffix, (String) HarnessFixtures.invoke(TaskTalent.class, "waitMoreHint",
                 new Class<?>[]{Locale.class}, locale));
 

@@ -16,10 +16,14 @@ import org.noear.solon.ai.harness.host.HostRun;
 import org.noear.solon.ai.harness.host.SubmitResult;
 import org.noear.solon.ai.harness.input.HarnessInput;
 
+import org.noear.snack4.ONode;
+
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -73,6 +77,21 @@ class HarnessHostTaskWakeTest {
         return TaskTalent.SOURCE_TASK_NOTICE.equals(run.getInput().getOrigin().getChannel());
     }
 
+    /** 一项任务报告（结构同 TaskTalent.META_TASK_REPORT） */
+    private static List<Map<String, Object>> report() {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("taskId", "task-1");
+        item.put("description", "查代码");
+        item.put("status", TaskTalent.STATUS_SUCCESS);
+        return Collections.singletonList(item);
+    }
+
+    /** 输入上带的任务报告里第一项的 taskId */
+    private static String reportedTaskId(String attr) {
+        assertNotNull(attr, "通知输入应带上任务报告");
+        return ONode.ofJson(attr).get(0).get("taskId").getString();
+    }
+
     @Test
     void idleSessionStartsRoundWithNotice() throws Exception {
         HarnessEngine engine = engine();
@@ -85,11 +104,12 @@ class HarnessHostTaskWakeTest {
             TaskWakeHandler handler = wakeHandlerOf(engine, session);
             assertNotNull(handler, "开了后台轮次的宿主应认领会话的唤醒");
 
-            assertTrue(handler.wake(session, "NOTICE", null), "空闲时应受理");
+            assertTrue(handler.wake(session, "NOTICE", report(), null), "空闲时应受理");
             await(() -> sink.started.size() == 1, "应开出一轮");
             HostRun run = sink.started.get(0);
             assertTrue(isNotice(run), "来源通道为 task_notification");
             assertEquals("NOTICE", run.getInput().getText());
+            assertEquals("task-1", reportedTaskId(run.getInput().getAttr(HarnessHost.ATTR_TASK_REPORT)));
             assertFalse(run.getInput().isCommand(), "通知不当命令");
 
             assertTrue(executor.runNext(5_000));
@@ -111,7 +131,7 @@ class HarnessHostTaskWakeTest {
             assertNotNull(first.getRun(), "用户输入开出一轮（还没执行）");
 
             TaskWakeHandler handler = wakeHandlerOf(engine, session);
-            assertTrue(handler.wake(session, "NOTICE", null), "忙时进积压也算受理");
+            assertTrue(handler.wake(session, "NOTICE", report(), null), "忙时进积压也算受理");
             assertEquals(1, sink.deferredInputs.size());
             assertEquals(TaskTalent.SOURCE_TASK_NOTICE, sink.deferredInputs.get(0).getOrigin().getChannel());
 
@@ -119,6 +139,8 @@ class HarnessHostTaskWakeTest {
             assertTrue(executor.runNext(5_000));
             await(() -> sink.started.size() == 2, "通知应在当前一轮结束后续发");
             assertTrue(isNotice(sink.started.get(1)));
+            assertEquals("task-1", reportedTaskId(sink.started.get(1).getInput().getAttr(HarnessHost.ATTR_TASK_REPORT)),
+                    "续发时任务报告仍在");
             assertTrue(executor.runNext(5_000));
             await(() -> sink.outcomes.size() == 2, "通知的一轮收尾");
         } finally {
