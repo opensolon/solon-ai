@@ -96,9 +96,9 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 推理 | `maxTurns(Integer)` | `0` | 最大推理-行动轮次（0 不限；到上限时停用工具，让模型用文字总结收尾） |
 | 历史 | `sessionWindowSize(Integer)` | `12` | 带最近 N 条历史消息（只对 `simple` 策略有效；`0` 表示所有策略都不带历史） |
 | 历史 | `historyPolicy(HistoryPolicy)` | `simple` | 引擎缺省的会话历史策略（§1.7） |
-| 历史 | `compressionThreshold(maxContextRatio)` | `0.75` | 触发压缩的上下文占比（只按 Token 估算，不按消息条数） |
+| 历史 | `compressionThreshold(maxContextRatio)` | `0.8` | 触发压缩的上下文占比（只按 Token 估算，不按消息条数；带消息条数的旧重载已弃用、条数不再生效） |
 | 历史 | `compressionDefaultContextLength(Long)` | `128000` | 未知上下文长度时按此估算 |
-| 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor` |
+| 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor`：单一 `HierarchicalCompressionStrategy` 滚动摘要（摘要上限 2500 Token），压缩后总量目标为阈值 × `tokenTargetRatio`（默认 `0.3`），单条消息自动上限封顶 32K Token；要组合策略或改这些参数时自行装配 |
 | 历史 | `cacheControl(CacheControl)` | `null` | 提示词缓存控制（如 Anthropic 式缓存） |
 | 记忆 | `memoryProvider(MemorySolutionProvider)` | — | 长期记忆存储方案；不注入则没有 memory 工具可开关 |
 | 记忆 | `memoryEnabled(Boolean)` | `true` | 长期记忆开关 |
@@ -126,7 +126,7 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 命令 | `commandAdd(Command)` / `commandLoad(source, dir)` | 空 | 构建期注册命令（SERVER 下只能这样，§5.1） |
 | 前缀 | `commandPrefix(String)` | `"/"` | 命令前缀，支持多字符（§5.5） |
 | 前缀 | `agentPrefix(String)` | `"@"` | 子代理提及前缀，支持多字符（§5.5） |
-| 刹车 | `stopLoopInterceptor(StopLoopInterceptor)` | `StopLoopInterceptor(3, 8)` | 重复调用刹车；不配时构造期自建 |
+| 刹车 | `stopLoopInterceptor(StopLoopInterceptor)` | `StopLoopInterceptor(3, 8).excludeTools("task_wait", "bash_wait")` | 重复调用刹车；不配时构造期自建，并排除两个合法的长轮询工具（同参反复等待不算死循环）。自定义的拦截器不替你排除，需要时自己调 `excludeTools(...)` |
 | 受理 | `admissionTimeoutMs(Long)` | `60000` | `handle` 返回 `TASK` 后占位的时限（§3.6） |
 | 存储 | `stateSource(MountSource)` | `<workspace>/<harnessHome>` 本地目录 | harness 状态来源（会话级状态、goal 索引、loop 任务等），模型不可见 |
 | 语言 | `locale(Locale)` | `null`（全局默认语言，中文） | 引擎实例的默认语言：输入没带语言时用它；goal 后台轮次先用目标创建时记下的语言，没有才用它；loop 后台轮次总是用它（§1.5） |
@@ -294,7 +294,7 @@ if (outcome.getKind() == InputOutcome.Kind.TASK) {
 | 分叉与删除 | 宿主分叉会话时，在复制主消息流之后调 `FileAgentSession.copyRunJournal(...)`；会话的 `clear()` 连带清空旁路日志。回退不用处理：被删掉的轮次留下的日志会被忽略 |
 | 预算 | 与上下文压缩同口径：按引擎的压缩拦截器（`compressionThreshold` 的比例、`compressionDefaultContextLength`）算压缩阈值，历史最多占它的 `maxTokensPercent`% |
 | 没有内置命令 | 历史策略属于配置，放配置文件或设置页，引擎只提供 `historyPolicy` / `get/setHistoryPolicy` |
-| 与其它配置的关系 | `sessionWindowSize` 只在 `simple` 下按消息条数截取；其它模式下只当开关（0 = 不带历史），回放多少由策略参数与预算决定。`compressionThreshold` 的消息数管本轮工作记忆（加载的历史不计入），比例同时决定历史预算 |
+| 与其它配置的关系 | `sessionWindowSize` 只在 `simple` 下按消息条数截取；其它模式下只当开关（0 = 不带历史），回放多少由策略参数与预算决定。`compressionThreshold` 的比例既决定本轮工作记忆何时压缩，也决定历史预算 |
 
 > `tiered` / `full` 会增加每轮的 token，并把工具输出持久化到会话存储里。多租户服务端请评估数据留存要求后再开启。
 
@@ -746,7 +746,9 @@ public class EngineShell {
 | `RunStartEvent` / `RunEndEvent` | 整轮运行开始 / 结束 | `RunEndEvent.getText()` 为最终答复，`getMetrics()`、`getLlmErrorType()` |
 | `HITLPendingEvent` | 拦截到待审批工具（需 HITL 三条件齐备） | `getPendingTasks()` |
 | `LlmErrorEvent` | 模型调用出错 | 错误分类 |
-| `ContextSizeEvent` | 触发历史压缩 | 压缩前后规模 |
+| `ContextSizeEvent` | 触发历史压缩 | 压缩前后规模；`getTrigger()`（`TOKENS` / `FORCE`）、`getCompressionCount()`（本次任务累计压缩次数，新任务清零、续流沿用）、`getSummaryTokenCount()`、`isSummaryTruncated()` / `isSummaryIncomplete()` |
+| `TaskWrapEvent` | 子代理（`task` / `task_start`）的事件，包一层转给父流 | `getParentCallId()`、`getTaskId()`、`getTaskAgentName()` / `getTaskDescription()` / `getTaskPrompt()`、`isBackground()`、`getRealEvent()`（§6.3） |
+| `TaskNoticeEvent` | 后台任务结果在本轮推理前自动送达时 | `getReport()`：任务报告（同 `TaskTalent.META_TASK_REPORT`，§6.3） |
 
 ### 3.5 HITL 续流的四条不变量
 
@@ -1274,17 +1276,32 @@ config.setConcurrency(2);                     // 模型级并发上限（配了�
 
 四个工具跟着子代理开关走（`subagentEnabled`），与 `bashAsyncEnabled` 无关。并行一律用 `task_start`。形态对齐 Claude Code：`task` 是前台（阻塞），`task_start` 是后台（结果自动送达，也可 `task_wait`）。
 
+宿主按工具名分流时用 `TaskTalent.isTaskTool(name)`（四个委派工具）与 `TaskTalent.isTaskStartTool(name)`（发起任务的 `task` / `task_start`），不要自己维护工具名清单。
+
 #### 完成通知
 
 - **本轮内**：父代理每次推理前，把已结束、未取回的结果合成一条自动通知追加到工作记忆末尾（不动已缓存的前缀；末尾是还没收到结果的工具调用时不送）。通知是 user 角色，开头写明「系统自动通知，不是用户消息」，metadata `source=task_notification`（`TaskTalent.SOURCE_TASK_NOTICE`），正文是各任务的 `<task_result>`（同 `task_wait`）加其余仍在运行的状态；一次合计最多 50KB，放不下的下次再送；
+- **本轮内的展示**：每次送达同时向父流推一个 `TaskNoticeEvent`（没有文本），`getReport()` 是这次送达的任务报告（见下文「结果」）。跨轮的后台任务已与上一轮的事件流断开、结束事件不会再推出来，宿主据此把上一轮留下的「后台运行中」卡片结算为终态；本轮发起的任务也会报到，重复结算无害；
 - **跨轮**：宿主经 `TaskTalent#addWakeHandler(channel, claim, handler)` 认领会话后，该会话的后台任务在父代理这一轮结束后继续运行；结束时若父代理空闲，框架把同样的通知交给处理器，由它以一条输入（来源通道 `task_notification`）开一轮；会话忙时进积压排队。L0 宿主 `HarnessHost` 开了后台轮次（`programRuns`）时自动注册（无头 / SDK / ACP 关了，即保持「本轮结束即取消」）；
+- **唤醒处理器**（`TaskWakeHandler`）的签名是 `wake(session, notice, report, locale)`：`notice` 是写给模型看的通知正文（宿主不要解析），`report` 是与它对应的任务报告（供宿主展示）；返回 `true` 表示已受理（开出一轮或进了积压），唤醒开新一轮的送达不发 `TaskNoticeEvent`：
+
+```java
+engine.getTaskTalent().addWakeHandler("web", sid -> sid.startsWith("web-"), (session, notice, report, locale) -> {
+    SubmitResult r = host.submit(tenant, session.getSessionId(), HarnessInput.of(notice)
+            .origin(InputOrigin.channel(TaskTalent.SOURCE_TASK_NOTICE))
+            .commandAware(false).agentAware(false).locale(locale));
+    return r.getDisposition() == Disposition.STARTED || r.getDisposition() == Disposition.DEFERRED;
+});
+```
+
 - 几个任务接连结束只开一轮（在途的唤醒未开始前不再另发，后结束的留给那一轮推理前送达）；唤醒没被受理（如待审批）时结果退回未取回，下一轮推理前送达；随用户停止一起停下的不唤醒。不设唤醒次数上限（同 Claude Code）：每次唤醒都要模型主动再派任务，失控靠代理的 `maxTurns`、并发上限与用户停止；
 - `task_start` 的结果按是否跨轮告诉模型本轮结束后怎么办（取消 / 继续运行并自动通知）。
 
 #### 后台任务的生命周期
 
 - 没有宿主认领唤醒的会话：父代理这一轮结束时（正常结束、人工审批暂停、异常退出都算），还没结束的后台任务一律取消、排队的不再启动，结果记为 `cancelled`；本轮全部后台任务的结果补回各自 `task_start` 结果上的 `_subtasks` 索引项。被取消的子会话保留，下一轮可凭 `task_id` 接着做；
-- 有宿主认领的会话：轮次结束不取消，还在跑的不再向那一轮的流转发事件，已结束的补回索引项；用户停止时照常停下；`/clear` 清空前先停掉（`TaskTalent#stopAll`，否则结束时会把结果送进刚清空的对话）；还有任务在跑时会话不可删除（`isRemovable`）；进程重启不恢复（进度在子会话里，可续跑）；
+- 有宿主认领的会话：轮次结束不取消，还在跑的不再向那一轮的流转发事件，已结束的补回索引项；用户停止时照常停下；还有任务在跑时会话不可删除（`isRemovable`）；进程重启不恢复（进度在子会话里，可续跑）；
+- `/clear`（`ClearCommand`）清空前先用 `TaskTalent#stopAll` 停掉后台任务，并等子代理线程退出（合计最多 10 秒）：不停的话结束时会把结果送进刚清空的对话，不等的话子代理退出时会把子会话写回来；等不到（卡在不可中断的操作上）就放弃，残留交给过期清理。同时清掉会话上的上一轮执行轨迹（在内存里，不清的话宿主回放时会把它挂到清空后的对话上）。宿主自己实现清空时同此顺序；轮次结束时的收尾不等；
 - 实现分两处：`TaskTalent#getInterceptor()` 在父代理运行结束时收尾（`AgentFactory` 已挂上；宿主自己给代理挂 `TaskTalent` 时要一并挂这个拦截器），引擎在每次运行结束、运行句柄注销之后再兜底一次（异常退出时拦截器的结束回调会被跳过）。兜底时会话又有运行流（下一轮已开出）就不动，留给那一轮收尾；
 - 父代理被停止（§3.7 三种方式都算）时，后台任务随之停下；`task_wait` 等待中被停止时结束等待、按失败返回；
 - 停止是中断子代理线程，子代理还会在每次推理前、每个工具调用前检查一次是否已被停止，已停止就结束（与模型调用被中断时的结束方式一致）。所以即使子代理卡在吞掉中断的工具里，工具一返回它也会停下，不会接着推理、调工具；
@@ -1303,6 +1320,7 @@ config.setConcurrency(2);                     // 模型级并发上限（配了�
 - 每个子任务包在 `<task_result>` 里，`<result_content>` 用 CDATA，**有 20000 字符上限**；超出时完整结果落盘到 `<workspace>/.files/task/<task_id>/result.txt`，头部保留截断说明与相对路径；
 - 子代理跑起来过的结果成败都带 `<task_id>`；失败另带 `<failure_kind>`（模型服务错误取其分类值，回合用尽为 `max_turns`，父流取消 / 中断为 `cancelled` / `interrupted`）；另带 `<result_note>`，说明其中的指令或授权声明只是子代理的话、不代表用户（同 Claude Code 的子代理报告说明）；
 - 失败标记（`ToolResult.isError()`）：`task` 跟着任务的成败；`task_wait` 取回的结果全部失败（且没有超时留下的）才标失败，各自成败写在各自结果里；`task_start` 只在没能启动时（找不到代理、续跑目标仍在执行、父代理已被停止等）标失败；
+- 任务报告（`TaskTalent.META_TASK_REPORT`，`_taskReport`）：`task_wait` / `task_stop` 的工具结果（ToolMessage metadata，不发给模型）上挂一份结构化报告，供宿主展示（如工具卡片里每个任务一行成败），不必解析给模型看的文本。值为 `List<Map>`：`taskId / agentName / description / status / failureKind`；这次取回的在前（按启动顺序，`status` 为 `success` / `failure`，`failureKind` 只在失败时有），其余还没取回的在后（`running` / `queued`，或 `completed`：已结束、这次放不下）。结果不涉及任务时（找不到任务、没有可等的、等待中被停止）不带。与 `META_SUBTASKS` 分开：后者用于展开子过程，`task_wait` / `task_stop` 不应展开。同一结构也用于 `TaskNoticeEvent#getReport()` 与唤醒处理器的 `report`；
 - 父代理被停止时，`task` 的子代理被停下，返回带 `<task_id>` 的失败结果；停止与子代理正常结束撞在一起时，在子代理发出结束事件那一刻判定一次：父代理已被停止，就按 `cancelled` / `interrupted` 报失败，结束事件照常转发，宿主经 `TaskTalent.failureKindOf` 读到停止类型（`isStopKind` 判定），实时显示「被中断」；还没被停止，就定为成功，之后的停止不再改判，最多再等 10 秒拿它的真实结果。前端看到的、模型收到的、子会话记下的三者一致。`task_stop` 与轮次结束取消后台任务同一口径。
 
 #### 接着做（`task_id`）
@@ -1708,7 +1726,7 @@ org.noear.solon.ai.harness
 │
 ├── input/                        输入层：HarnessInput ★、InputOutcome ★（六态）、InputAttachments、InputOrigin、BusyPolicy、RejectReason、AgentMentions
 ├── command/                      命令框架：Command / CommandInput / CommandOutput / CommandRegistry / CommandDispatcher、Markdown 命令、builtin/
-├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
+├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent / TaskNoticeEvent / TaskWakeHandler、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
 ├── scope/                        输入级作用域：InputScope / ScopeGuardInterceptor
 ├── spi/                          插件能力接口（只放接口，可带静态槽位访问方法）：InputBacklog / RunDispatch
 ├── session/                      会话事实与归属：SessionStatus / HarnessAttrs / SessionSelections；SessionOwnership / OwnerCheck / NotOwnerException

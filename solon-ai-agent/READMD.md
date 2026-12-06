@@ -50,15 +50,14 @@ Solon AI Agent 为企业级智能体应用设计，将 LLM 的推理逻辑转化
 // 创建智能体构建器
 ReActAgent agent = ReActAgent.of(chatModel)
     .name("weather_agent")
-    .title("天气查询助手")
-    .description("专业查询全球天气信息")
-    .addTool(weatherTool)  // 添加天气查询工具
-    .addInterceptor(new ToolRetryInterceptor())  // 添加工具重试拦截器
-    .maxSteps(10)  // 设置最大推理步数
+    .role("天气查询助手，专业查询全球天气信息")
+    .defaultToolAdd(weatherTool)  // 添加天气查询工具
+    .defaultInterceptorAdd(new ToolRetryInterceptor())  // 添加工具重试拦截器
+    .maxTurns(10)  // 最大推理回合数（缺省 0 = 不限；到上限时停用工具，让模型用文字收尾）
     .build();
 
 // 执行智能体
-AssistantMessage response = agent.prompt("今天北京的天气如何？")
+ReActResponse response = agent.prompt("今天北京的天气如何？")
     .call();
 ```
 
@@ -70,16 +69,16 @@ AssistantMessage response = agent.prompt("今天北京的天气如何？")
 // 创建多智能体团队
 TeamAgent team = TeamAgent.of(chatModel)
     .name("design_team")
-    .description("UI设计开发团队")
-    .addAgent(uiDesignerAgent)     // UI设计师
-    .addAgent(frontendDeveloperAgent)  // 前端开发
-    .addAgent(codeReviewerAgent)    // 代码审核
+    .role("UI设计开发团队")
+    .agentAdd(uiDesignerAgent)     // UI设计师
+    .agentAdd(frontendDeveloperAgent)  // 前端开发
+    .agentAdd(codeReviewerAgent)    // 代码审核
     .protocol(TeamProtocols.SEQUENTIAL)  // 顺序协作协议
     .finishMarker("[DESIGN_TEAM_FINISH]")
     .build();
 
 // 执行团队协作
-AssistantMessage result = team.prompt("设计一个用户登录页面，包含表单验证和响应式布局")
+TeamResponse result = team.prompt("设计一个用户登录页面，包含表单验证和响应式布局")
     .call();
 ```
 
@@ -130,7 +129,20 @@ Profile 是 Agent 的“身份证”，用于结构化地定义智能体的行�
 
 * ReActInterceptor - 监控思考、行动、观察各个节点。
 * TeamInterceptor - 干预团队调度逻辑，如实现 Human-in-the-loop (人工审批)。
-* 内置拦截器：循环检测、结果净化、上下文压缩等
+* 内置拦截器：循环检测、结果净化、上下文压缩等（循环检测与上下文压缩见第八章）
+
+### 回合上限 (maxTurns)
+
+`maxTurns` 限制单次任务的推理回合数，缺省 `0` 表示不限（失控靠循环检测与宿主停止）。用完上限后再给一个收尾回合：工具定义照常带上（保住提示词缓存前缀），但以 `tool_choice=none` 禁止调用，并在本次请求末尾追加一条收尾提示（不写进工作记忆），让模型用文字总结。模型仍要调用工具时不执行：同一条消息里写了总结就用它作答，没写才以 `Agent error: Maximum turns reached (N).` 结束。
+
+```java
+ReActAgent agent = ReActAgent.of(chatModel).maxTurns(30).build();   // 智能体缺省
+agent.prompt("...").options(o -> o.maxTurns(10)).call();          // 单次请求覆盖
+
+boolean exhausted = agent.getTrace(session).isMaxTurnsReached(); // 是否用尽回合（不限时恒为 false）
+```
+
+> 4.2.1 起移除了 `autoRethink`（达到 80% 回合时自动续航并插入反思提示），`Builder.autoRethink(...)` / `ReActOptionsAmend.autoRethink(...)` 保留为空操作并标记 `@Deprecated`；`maxTurns` 的缺省值由 `8` 改为不限。
 
 ## 四、使用示例
 
@@ -183,19 +195,19 @@ ReActAgent mathAgent = ReActAgent.of(chatModel)
 // 创建不同协议的团队
 TeamAgent sequentialTeam = TeamAgent.of(chatModel)
     .name("sequential_team")
-    .addAgent(researcher, designer, developer)
+    .agentAdd(researcher, designer, developer)
     .protocol(TeamProtocols.SEQUENTIAL)  // 顺序执行
     .build();
 
 TeamAgent swarmTeam = TeamAgent.of(chatModel)
     .name("swarm_team")
-    .addAgent(researcher, designer, developer)
+    .agentAdd(researcher, designer, developer)
     .protocol(TeamProtocols.SWARM)  // 动态接力
     .build();
 
 TeamAgent a2aTeam = TeamAgent.of(chatModel)
     .name("a2a_team")
-    .addAgent(researcher, designer, developer)
+    .agentAdd(researcher, designer, developer)
     .protocol(TeamProtocols.A2A)  // 对等移交
     .build();
 ```
@@ -374,6 +386,7 @@ agent.prompt("接着改刚才那个文件")
 
 - **按实际记录降级**：每一轮能回放到什么程度，以它当时实际记录的内容为上限（没有旁路日志就回放工具记录，没有工具记录就只回放结论），存量会话无需迁移即可切换策略。
 - **只认已完成的轮次**：旁路日志只有在主消息流里有该轮的最终答复时才会被回放，崩溃、中断、回退（删掉了最终答复）留下的孤立日志会被自动忽略。
+- **被用户中断的一轮**：宿主停止时补写的收尾答复（如「已停止。」）经 `HistoryRecorder#sealInterrupted` 打上中断标记（元数据 `AgentTrace.META_INTERRUPTED`，正文是中断前已流出的半截文本时另有 `META_PARTIAL`）。加载时不回放取消文案（半截文本与工具记录保留），按实际记录回放该轮已完成的工具过程后，补一条用户消息 `[Request interrupted by user]`；它在组装请求时并进紧跟的用户消息（避免连续两条用户消息被要求角色交替的服务拒绝），不存进会话。所有策略（含 `simple`）都按此处理。
 - **清洗**：历史里的助手消息去掉推理内容与方言协议状态；记录时的工具调用风格与当前不同，或用到的工具已不在当前工具集里，这一轮改为文本形式的工具记录；HITL 挂起时写下的占位答复不回放。
 - **预算**：历史总量不超过压缩阈值 × `maxTokensPercent`%。压缩阈值与上下文压缩同口径：挂了 `ContextCompressionInterceptor` 时取它的 `getTokenThreshold(model)`（模型上下文长度 × 压缩比例），没挂时按它的缺省口径。超出时从最旧的一块开始逐级降档：完整 → 截断工具结果 → 结论 + 工具记录 → 只留结论 → 丢弃。降完还有余量时（最旧的块丢弃后，又接着降了更新的块），从最近丢弃的块往更旧方向按块补回「只留结论」，放不下即停；`maxRuns` 之外的轮次不补。没超预算时什么都不截断。
 - **缓存友好**：边界按 `alignStep` 轮跳动，同一块内的历史前缀只追加不改写，便于命中模型的前缀缓存。
@@ -444,7 +457,48 @@ AgentI18n.setDefaultLocale(Locale.ENGLISH);
 
 资源包位置、扩展新语言（如加 `react_ja.yml`）、覆盖个别文案、跨语言识别的标记与测试，见 [docs/I18n.md](docs/I18n.md)。
 
-## 八、监控与调试
+## 八、循环检测与上下文压缩
+
+### 循环检测（StopLoopInterceptor）
+
+通过滑动窗口监控动作意图，发现连续重复或 A-B-A-B 往复时注入提醒。合法的重复调用（如等待后台任务的长轮询）可以排除：
+
+```java
+ReActAgent agent = ReActAgent.of(chatModel)
+    .defaultInterceptorAdd(new StopLoopInterceptor(3, 8)            // 重复 3 次即判定，窗口 8
+            .excludeTools("task_wait", "bash_wait"))                // 4.2.1：这些工具不参与循环检测
+    .build();
+```
+
+* 一次推理里的调用全部属于排除工具时，本次推理不计数；部分属于时，只按其余调用计算动作身份。代价是被排除的工具即使真的空转也发现不了，只能靠 `maxTurns` 兜底。
+* 运行已被取消或被接管时不再注入循环提醒。
+
+### 上下文压缩（ContextCompressionInterceptor）
+
+每轮推理前检测工作记忆的规模，超过阈值时把较早的消息交给压缩策略生成摘要，只保留近期原文（初心消息与工具调用—结果原子对不会被拆开）。
+
+```java
+ContextCompressionInterceptor compression = new ContextCompressionInterceptor(new HierarchicalCompressionStrategy());
+compression.setMaxContextLengthRatio(0.8);   // 触发阈值 = 模型上下文长度 × 比例（默认 0.8）
+compression.setTokenTargetRatio(0.3);        // 压缩后总量目标 = 阈值 × 比例（默认 0.3）
+
+ReActAgent agent = ReActAgent.of(chatModel)
+    .defaultInterceptorAdd(compression)
+    .build();
+```
+
+4.2.1 的变化：
+
+* **只按 Token 触发**：不再按消息条数触发。带 `maxMessages` 的构造器、`copyWith(int)`、`setMaxMessages` / `setMessageTriggerFactor` 已弃用（仅为接口兼容保留，不再生效），改用 `new ContextCompressionInterceptor(strategy)` 加 setter；触发比例缺省由 0.75 改为 0.8。
+* **压得更狠、压得更少**：非强制压缩的目标按含固定开销的总量算，`tokenTargetRatio` 缺省由 0.7 降为 0.3（约为窗口的 22%），压缩后少留原文、长时间不再压缩，摘要改写少、缓存更稳。服务端报上下文超长时的强制压缩不受影响。
+* **单条消息上限**：`perMessageCap` 缺省 `0` 自动推导，封顶 32K Token；最新一组里超大的工具结果只头尾截短、不丢弃。
+* **策略接口**：`CompressionStrategy#compress(chatModel, maxRetries, trace, messagesToCompress, context)` 统一多接收一个 `CompressionContext`（系统提示、完整工作记忆、估算 Token、上下文窗口、是否强制压缩；直接调用策略时可为 null），原可选接口 `ContextualCompressionStrategy` 已删除；一次压缩只调用一次策略。
+* **层级摘要**：`HierarchicalCompressionStrategy` 默认摘要上限 2500 Token（拦截器的摘要预留下限同为 2500），摘要采用交接式模板；`conversationMode(true)` 可沿用推理请求本身做摘要以提高缓存命中（默认关闭）。
+* **指标**：`ContextSizeEvent` 新增 `getTrigger()`（`NONE` / `TOKENS` / `FORCE`）、`getCompressionCount()`、`getSummaryTokenCount()`、`isSummaryTruncated()`、`isSummaryIncomplete()`；`ReActTrace#getCompressionCount()` 为本次任务累计压缩次数（新任务清零、续流沿用）。
+
+参数、内置策略与设计取舍见 [docs/ContextCompression.md](docs/ContextCompression.md)。
+
+## 九、监控与调试
 
 
 ### 性能监控
@@ -455,6 +509,11 @@ AgentI18n.setDefaultLocale(Locale.ENGLISH);
 TeamTrace trace = team.getTrace(session);
 System.out.println("Total Time: " + trace.getMetrics().getDurationMs() + "ms");
 System.out.println("Token Usage: " + trace.getMetrics().getTotalTokens());
+
+// ReAct 智能体：回合与压缩
+ReActTrace reActTrace = agent.getTrace(session);
+System.out.println("Turns: " + reActTrace.getTurnCount() + ", max turns reached: " + reActTrace.isMaxTurnsReached());
+System.out.println("Compressions: " + reActTrace.getCompressionCount());
 ```
 
 ### 拦截器监控

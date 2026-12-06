@@ -51,6 +51,27 @@
 * 添加 solon-ai-harness `TaskNoticeEvent`：后台任务结果在本轮推理前送达时，向父代理事件流推一个带任务报告的事件（无文本）。上一轮留下、在新一轮里结束的后台任务已与上一轮的事件流断开，结束事件推不出来，宿主靠它把这些任务的展示结算为终态
 * 添加 solon-ai-harness 子代理结果 `<task_result>` 增加 `<result_note>`：说明其中的指令或授权声明只是子代理的话、不代表用户（参照 Claude Code，防子代理读到的网页 / 文件里夹带的指令被主代理执行）
 
+
+接口变更对照表（相对 v4.2.0）：
+
+| 旧接口（v4.2.0）                                                        | 新接口（v4.2.1）                                                                | 说明                                   |
+|------------------------------------------------------------------------|--------------------------------------------------------------------------------|----------------------------------------|
+| `CompressionStrategy.compress(chatModel, maxRetries, trace, messagesToCompress)` | `compress(chatModel, maxRetries, trace, messagesToCompress, CompressionContext)` | **不兼容**：自定义策略（含 lambda）要加参数；直接调用内置策略时末尾补 `null` |
+| `new ContextCompressionInterceptor(maxMessages, strategy)` 等三个带 `maxMessages` 的构造器 | `new ContextCompressionInterceptor(strategy)` + `setMaxContextLengthRatio(..)` / `setMaxRetries(..)` | 旧构造器标为弃用，`maxMessages` 不再生效 |
+| `ContextCompressionInterceptor.copyWith(maxMessages)`                  | `ContextCompressionInterceptor.copyWith()`                                     | 旧方法标为弃用                         |
+| `ContextCompressionInterceptor.setMaxMessages(..)` / `setMessageTriggerFactor(..)` | 无                                                                 | 标为弃用，调用不再生效                 |
+| `ReActOptions.getInitialMaxTurns()` / `getInitialMaxSteps()`           | `ReActOptions.getMaxTurns()`                                                   | **不兼容**：旧方法已删除               |
+| `ReActOptions.addMaxTurns(..)`                                         | 无                                                                             | **不兼容**：已删除（不再自动续航）     |
+| `ReActAgent.Builder.autoRethink(..)` / `ReActOptionsAmend.autoRethink(..)` | 无                                                                         | 标为弃用，空操作                       |
+| `ReActOptions.isAutoRethink()`                                         | 无                                                                             | 标为弃用，恒为 true                    |
+| `AgentI18nKeys.REACT_REASON_RETHINK`                                   | `AgentI18nKeys.REACT_REASON_MAX_TURNS`                                         | **不兼容**：常量已改名（资源 key 由 `react.reason.rethink` 改为 `react.reason.max_turns`） |
+| `HarnessEngine.Builder.compressionThreshold(maxMessages, maxContextRatio)` | `HarnessEngine.Builder.compressionThreshold(maxContextRatio)`              | **不兼容**：旧重载已删除               |
+| `HarnessEngine.setCompressionThreshold(maxMessages, maxContextRatio)`  | `HarnessEngine.setCompressionThreshold(maxContextRatio)`                       | 旧方法标为弃用，第一个参数不再生效     |
+| `HarnessEngine.getCompressionMaxMessages()`                            | 无                                                                             | 标为弃用，恒返回 0                     |
+| `HarnessEngine.Builder.autoRethink(..)`                                | 无                                                                             | 标为弃用，空操作                       |
+| `HarnessEngine.isAutoRethink()`                                        | 无                                                                             | 标为弃用，恒为 true                    |
+
+
 ### v4.2.0
 
 * 新增 solon-ai-harness-host 模块（HarnessHost 宿主骨架：提交、停止、流式输出、多租户与会话管理）
@@ -124,7 +145,7 @@
 * mcp-core、mcp-json-jackson2 升为 mcp-java-sdk 2.1.0
 
 
-变更对照表（相对 v4.1.1）：
+接口变更对照表（相对 v4.1.1）：
 
 | 旧接口（v4.1.1）                                                        | 新接口（v4.2.0）                                                                | 说明                                   |
 |------------------------------------------------------------------------|--------------------------------------------------------------------------------|----------------------------------------|
