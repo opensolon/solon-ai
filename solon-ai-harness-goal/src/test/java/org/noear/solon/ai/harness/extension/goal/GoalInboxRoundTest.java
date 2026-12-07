@@ -64,6 +64,21 @@ class GoalInboxRoundTest {
         }
     }
 
+    /**
+     * goal 提示词由 GoalPromptBuilder 拼装（精简/极简模式以目标原文开头），不解析 @子代理：
+     * 否则只在预算吃紧时生效，并把提及从目标里剥掉。来源为模块常量。
+     */
+    @Test
+    void programInputUsesSourceConstantAndDoesNotParseAgentMention() throws Exception {
+        Future<Boolean> round = workers.submit(() -> runtime.runRound(session));
+        HarnessInput offered = take();
+        assertEquals(GoalExtension.SOURCE_GOAL, offered.getOrigin().getChannel());
+        assertFalse(offered.isAgentAware());
+        assertFalse(offered.isCommandAware());
+        round.cancel(true);
+        assertTrue(runtime.awaitRoundStopped(session, 3_000));
+    }
+
     @Test
     void pauseBeforeRenderPreventsDispatch() throws Exception {
         runtime.pause(session, goal);

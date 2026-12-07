@@ -85,6 +85,15 @@ import java.util.function.UnaryOperator;
 public class LoopExtension extends AbsHarnessExtension {
 
     /**
+     * loop 程序轮的来源通道：{@code HarnessInput.ofProgram(..., SOURCE_LOOP)} 的 channel，
+     * 也是引擎写进用户消息 metadata {@code source} 的取值、宿主 {@code HostRun#getProgramChannel()} 的返回值。
+     * 宿主据此识别 loop 轮次，不要写裸字符串。
+     *
+     * @since 4.2.1
+     */
+    public static final String SOURCE_LOOP = "loop";
+
+    /**
      * 会话状态事实：本会话的定时任务数（含已暂停）。
      *
      * <p>经 {@code engine.status(session).get(LoopExtension.STATUS_TASKS)} 读取；只供展示/宿主业务，内核不读。</p>

@@ -1401,6 +1401,23 @@ mvn -o -pl solon-ai-harness-host -Dtest=TaskWakeComparisonTest \
 # 对照：在 target/program-inbox-baseline（git archive 445e0c906 + 同一测试文件）里跑同一条命令
 ```
 
+### 6.12 宿主接入简化：来源常量与 @子代理 归属
+
+从 soloncode 使用角度复核后，否定了 `ProgramSource` enum / 值对象（来源是开放集合；enum 会把插件身份写进 core、违反 `inbox → input` 的包边界；值对象里的展示名属宿主文案、`agentMention` 与 `HarnessInput.agentAware` 重复），改用仓库既有的字符串常量写法：
+
+| 改动 | 位置 | 说明 |
+|---|---|---|
+| 新增 `GoalExtension.SOURCE_GOAL`、`LoopExtension.SOURCE_LOOP` | goal / loop 模块 | 与 `TaskTalent.SOURCE_TASK_NOTICE` 同形；`GoalRuntime` / `LoopScheduler` 内的裸 `"goal"` / `"loop"` 已替换 |
+| loop 程序输入 `agentAware(true)` | `LoopScheduler.execute` | 提示词是用户原文；此前只有 Web 在 `Builder.input` 里补设，桌面端 / CLI 不解析。现在由产出方决定，各入口一致 |
+| goal 保持不解析 | `GoalRuntime.execute` | 核实发现：完整模式提示词以 `\n\n` + 引导语开头，精简/极简模式才以目标原文开头（`GoalPromptBuilder`）。开启解析会只在预算吃紧时生效，并把提及从目标里剥掉。Web 以前对 goal 开着，属于这种不一致，已一并收尾 |
+| 删除 Web 的来源改写 | soloncode `WebGate` | 此前把 `goal` 改写成 `Goal` 再入引擎，导致 Web 的 `getProgramChannel()` 与其它入口不同。展示名改由 `WebEvent.toSourceLabel` 一处转换（`goal→Goal`、`loop→Loop`，已是展示名的旧历史直通），实时事件与历史接口均为 source 原始通道、sourceLabel 展示名 |
+| soloncode 裸字符串 | `DesktopRunSink`、`DesktopHostSink`、`WebRunSink` | 改为模块常量；`WebRunSink.programLabel` 委托 `WebEvent.toSourceLabel` |
+| 结构守卫 | `InjectedRoundChannelContractTest#programChannelsAreComparedByConstantsAndNotRewritten` | 读 `getProgramChannel()` / `getOrigin().getChannel()` 的行不得含 `"goal"` / `"loop"` / `"task_notification"` / `"Goal"` / `"Loop"` 字面量，入口不得 `in.origin(...programLabel(...))`；变异验证：把 `DesktopRunSink` 改回裸字符串时该测试失败 |
+
+**验证**：goal 260 项（2 跳过）、loop 118 项、host 114 项（5 跳过）全套无失败；新增 `GoalInboxRoundTest#programInputUsesSourceConstantAndDoesNotParseAgentMention`、`LoopLocaleTest#programInputUsesSourceConstantAndAllowsAgentMention`、`WebEventUserInputTest#programChannelsMapToLegacyLabelsForNewAndOldHistory`。soloncode 定向（结构守卫、Web/桌面宿主契约、来源标签）无失败；`AgentSettingsControllerTest#builtinStillReadableAfterOverrideFileExists` 失败属既有（子代理定义覆盖，与本改动无关）。
+
+**未做**：`BufferedCommandOutputFactory` 预设、`HostSinkAdapter`——仅 2 处使用 / default 方法已使不实现零成本，收益不足。
+
 | 阶段 | 交付内容 | 必须通过的测试 | 完成标准 | 估时 |
 |---|---|---|---|---|
 | M0 | 回答第 7 节问题；测出 P5 旧路径基线；pom 加 test-jar 和 tag 分组；核对第 7 节「实现时确认」各项 | 现有全量 `mvn test` | 决策与核对结果记录进本文档 | 0.5 天 |

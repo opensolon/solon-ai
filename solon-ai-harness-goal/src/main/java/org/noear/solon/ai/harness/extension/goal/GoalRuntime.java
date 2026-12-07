@@ -302,10 +302,12 @@ class GoalRuntime {
         }
         Supplier<Boolean> valid = () -> state(session) == expected && expected.getStatus().isActive()
                 && !engine.getTaskTalent().hasRunningSubtasks(session);
-        CompletableFuture<RoundResult> future = engine.submitProgram(session, ProgramRound.of("goal", () ->
-                        valid.get() ? Rendered.of(HarnessInput.ofProgram(session, prompt, "goal").locale(locale))
+        // 不解析 @子代理（ofProgram 缺省）：提示词由 GoalPromptBuilder 拼装，完整模式以引导语开头、
+        // 精简/极简模式以目标原文开头，若解析会只在预算吃紧时生效并从目标中剥掉提及
+        CompletableFuture<RoundResult> future = engine.submitProgram(session, ProgramRound.of(GoalExtension.SOURCE_GOAL, () ->
+                        valid.get() ? Rendered.of(HarnessInput.ofProgram(session, prompt, GoalExtension.SOURCE_GOAL).locale(locale))
                                 .stillValid(valid) : null)
-                .coalesce("goal")
+                .coalesce(GoalExtension.SOURCE_GOAL)
                 .whenBusy(ProgramRound.WhenBusy.DROP)
                 .whenUnclaimed(ProgramRound.WhenUnclaimed.RUN_HEADLESS));
         try {

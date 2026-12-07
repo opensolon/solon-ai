@@ -836,7 +836,8 @@ goal、loop 和后台子任务完成通知统一以 `ProgramRound` 投递到 cor
 | 方面 | 后台轮次的表现 |
 |---|---|
 | 回调 | `HostSink#open` → `prepare` → `event*` → `finished`（与用户轮次相同） |
-| 识别 | `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `goal` / `loop` / `task_notification`，输入来源也是对应的 `InputOrigin.channel(...)` |
+| 识别 | `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `GoalExtension.SOURCE_GOAL` / `LoopExtension.SOURCE_LOOP` / `TaskTalent.SOURCE_TASK_NOTICE`（按常量比较，不要写裸字符串），输入来源也是对应的 `InputOrigin.channel(...)`。不要在 `Builder.input` 里把来源改写成展示名：那会让 `getProgramChannel()` 和写进历史的 `source` 随入口变化，展示名在展示层转换 |
+| `@子代理` | 由产出方决定，宿主无需补设：loop 提示词是用户原文，允许以 `@名字` 开头指定执行者；goal 提示词由框架拼装、任务通知由框架生成，都不解析；程序轮均不按命令识别 |
 | 结果 | 宿主从 `RunOutcome.getResultText()` 取最终文本；core 以 `RoundResult` 结算，goal / loop 将已开始的失败计入各自的失败处理 |
 | 停止 | `host.interrupt` / `admin.interrupt` 同样能停 |
 | 续发 | 结束后自动续发积压 |

@@ -658,8 +658,10 @@ final class LoopScheduler {
         Locale locale = localeOf(task);
         Supplier<Boolean> valid = () -> !detached && get(sessionId, task.getId()) == task
                 && task.isEnabled() && !task.isCancelled();
-        RoundResult result = engine.submitProgram(session, ProgramRound.of("loop", () -> valid.get()
-                        ? Rendered.of(HarnessInput.ofProgram(session, task.getPrompt(), "loop").locale(locale)).stillValid(valid)
+        // 提示词是用户原文，允许以 @子代理 开头指定执行者（各入口一致；仍不按命令识别）
+        RoundResult result = engine.submitProgram(session, ProgramRound.of(LoopExtension.SOURCE_LOOP, () -> valid.get()
+                        ? Rendered.of(HarnessInput.ofProgram(session, task.getPrompt(), LoopExtension.SOURCE_LOOP)
+                                .agentAware(true).locale(locale)).stillValid(valid)
                         : null)
                 .whenBusy(ProgramRound.WhenBusy.DROP)
                 .whenUnclaimed(ProgramRound.WhenUnclaimed.RUN_HEADLESS)).join();

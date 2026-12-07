@@ -109,6 +109,28 @@ public class LoopLocaleTest {
         engine.shutdown();
     }
 
+    /** loop 提示词是用户原文：来源为模块常量，允许 @子代理（各入口一致，不再依赖宿主补设），仍不按命令识别。 */
+    @Test
+    public void programInputUsesSourceConstantAndAllowsAgentMention() {
+        LoopExtension ext = loopExt();
+        HarnessEngine engine = engine(null, ext);
+        List<HarnessInput> seen = new CopyOnWriteArrayList<>();
+        engine.addProgramDispatcher("test-host", null, in -> {
+            seen.add(in);
+            engine.handle(in).discard();
+        });
+
+        session("s1");
+        LoopTask task = ext.schedule("s1", LoopSpec.of("check the build")).getValue();
+        ext.scheduler().doTrigger("s1", task, false);
+        assertEquals(1, seen.size());
+        HarnessInput in = seen.get(0);
+        assertEquals(LoopExtension.SOURCE_LOOP, in.getOrigin().getChannel());
+        assertEquals(true, in.isAgentAware(), "loop 提示词允许以 @子代理 开头");
+        assertEquals(false, in.isCommandAware(), "程序轮不按命令识别");
+        engine.shutdown();
+    }
+
     @Test
     public void taskWithoutLocaleFollowsTheEngine() {
         LoopExtension ext = loopExt();
