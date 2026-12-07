@@ -52,6 +52,8 @@
 * 添加 solon-ai-harness `TaskTalent.META_TASK_REPORT`：`task_wait` / `task_stop` 的工具结果上挂任务报告（每项 taskId / agentName / description / status / failureKind，取回的在前、没取回的在后），宿主据此展示每个任务的成败，不必解析写给模型的结果文本（与 opencode 把状态放在 metadata 一致）；给模型的结果不变
 * 添加 solon-ai-harness `TaskNoticeEvent`：后台任务结果在本轮推理前送达时，向父代理事件流推一个带任务报告的事件（无文本）。上一轮留下、在新一轮里结束的后台任务已与上一轮的事件流断开，结束事件推不出来，宿主靠它把这些任务的展示结算为终态
 * 添加 solon-ai-harness 子代理结果 `<task_result>` 增加 `<result_note>`：说明其中的指令或授权声明只是子代理的话、不代表用户（参照 Claude Code，防子代理读到的网页 / 文件里夹带的指令被主代理执行）
+* 添加 solon-ai-talent-cli `SkillTalent.autoDiscovery(boolean)` / `isAutoDiscovery()`（缺省 `true`）：关闭后，本轮没有技能选择（输入 / 会话级选择、智能体声明的 `skills`、子代理继承的选择）时不提供任何技能，技能清单与技能工具都不出现，`skilllist` / `skillsearch` 同样为空；有选择时行为不变（仍是「视野」不是权限）。用于技能很多时节省上下文、避免模型误用无关技能
+* 添加 solon-ai-harness `HarnessEngine.Builder.skillAutoDiscovery(Boolean)`、`HarnessEngine.setSkillAutoDiscovery(Boolean)` / `isSkillAutoDiscovery()`（缺省 `true`）：下发到 `SkillTalent.autoDiscovery`；运行期切换下一轮生效，受 `runtimeMutable` 锁约束。引擎级配置，对共用引擎的所有入口生效，没有技能选择入口的宿主只能用到智能体声明的技能
 
 
 接口变更对照表（相对 v4.2.0）：

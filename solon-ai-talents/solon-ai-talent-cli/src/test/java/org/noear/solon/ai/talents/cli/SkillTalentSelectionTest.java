@@ -117,6 +117,51 @@ class SkillTalentSelectionTest {
         assertFalse(instruction.contains("<preloaded_skill"));
     }
 
+    // ---------- 自动发现开关 ----------
+
+    @Test
+    void autoDiscoveryIsOnByDefault() {
+        SkillTalent talent = talent(0);
+
+        assertTrue(talent.isAutoDiscovery());
+        assertNotNull(talent.getTools(Prompt.of("hi")));
+    }
+
+    @Test
+    void autoDiscoveryOffWithoutSelectionProvidesNoSkills() {
+        SkillTalent talent = talent(0).autoDiscovery(false);
+        Prompt prompt = Prompt.of("hi");
+
+        // 清单与技能工具一起消失
+        assertNull(talent.getInstruction(prompt));
+        assertNull(talent.getTools(prompt));
+        // 工具侧同口径（防模型凭历史继续调用）
+        assertFalse(talent.skilllist(null, null, null).contains("@m/a"));
+    }
+
+    @Test
+    void autoDiscoveryOffKeepsSelectionBehavior() {
+        SkillTalent talent = talent(12000).autoDiscovery(false);
+        Prompt prompt = selecting("@m/a");
+
+        String instruction = talent.getInstruction(prompt);
+        assertNotNull(instruction);
+        assertTrue(instruction.contains("<preloaded_skill name=\"@m/a\">"));
+        assertFalse(instruction.contains("name=\"@m/b\""));
+        assertNotNull(talent.getTools(prompt));
+        assertTrue(talent.skilllist(Arrays.asList("@m/a"), null, null).contains("@m/a"));
+    }
+
+    @Test
+    void autoDiscoveryCanBeSwitchedBackOn() {
+        SkillTalent talent = talent(0).autoDiscovery(false).autoDiscovery(true);
+
+        String instruction = talent.getInstruction(Prompt.of("hi"));
+        assertNotNull(instruction);
+        assertTrue(instruction.contains("@m/a"));
+        assertTrue(instruction.contains("@m/b"));
+    }
+
     // ---------- 测试替身 ----------
 
     private static class FakeCatalog implements SkillCatalog {

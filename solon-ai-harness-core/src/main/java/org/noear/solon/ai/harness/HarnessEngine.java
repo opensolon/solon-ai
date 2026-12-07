@@ -971,6 +971,15 @@ public class HarnessEngine {
         return options.isSubagentEnabled();
     }
 
+    /**
+     * 技能自动发现是否开启（见 {@link Builder#skillAutoDiscovery(Boolean)}）
+     *
+     * @since 4.2.1
+     */
+    public boolean isSkillAutoDiscovery() {
+        return options.isSkillAutoDiscovery();
+    }
+
     public boolean isBashAsyncEnabled() {
         return options.isBashAsyncEnabled();
     }
@@ -1294,6 +1303,18 @@ public class HarnessEngine {
         options.setSubagentEnabled(subagentEnabled);
 
         taskTalent.setEnabled(options.isSubagentEnabled());
+    }
+
+    /**
+     * 运行期切换技能自动发现（下一轮生效；传 null 不变）。引擎级全局配置，受 {@code runtimeMutable} 约束。
+     *
+     * @since 4.2.1
+     */
+    public void setSkillAutoDiscovery(Boolean skillAutoDiscovery) {
+        assertMutable("setSkillAutoDiscovery");
+        options.setSkillAutoDiscovery(skillAutoDiscovery);
+
+        skillTalent.autoDiscovery(options.isSkillAutoDiscovery());
     }
 
     /**
@@ -2009,6 +2030,7 @@ public class HarnessEngine {
         //受保护的 <hh>commands|agents 与物化缓存 ~/<hh>cache/mount 都跟随引擎配置的 harnessHome
         terminalTalent = new TerminalTalent(options.mountManager, options.getHarnessHome());
         skillTalent = new SkillTalent(this.skillCatalog);
+        skillTalent.autoDiscovery(options.isSkillAutoDiscovery());
 
         agentManager = new AgentManager(this.agentCatalog);
         agentManager.disallowAgent(options.getDisallowedAgents().toArray(new String[0]));
@@ -2882,6 +2904,20 @@ public class HarnessEngine {
 
         public Builder subagentEnabled(Boolean subagentEnabled) {
             options.setSubagentEnabled(subagentEnabled);
+            return this;
+        }
+
+        /**
+         * 技能自动发现（缺省 true；传 null 不变）。
+         *
+         * <p>关闭后，本轮没有技能选择（输入 / 会话级选择、智能体声明的 {@code skills}、子代理继承的选择）时
+         * 不提供任何技能，技能清单与技能工具都不出现；有选择时行为不变。对共用本引擎的所有入口生效，
+         * 没有技能选择入口的宿主只能用到智能体声明的技能。</p>
+         *
+         * @since 4.2.1
+         */
+        public Builder skillAutoDiscovery(Boolean skillAutoDiscovery) {
+            options.setSkillAutoDiscovery(skillAutoDiscovery);
             return this;
         }
 

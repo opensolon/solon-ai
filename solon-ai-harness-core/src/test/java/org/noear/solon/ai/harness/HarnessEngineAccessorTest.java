@@ -153,6 +153,14 @@ class HarnessEngineAccessorTest {
         assertTrue(e.isHitlEnabled());
         e.setSubagentEnabled(false);
         assertFalse(e.isSubagentEnabled());
+        assertTrue(e.isSkillAutoDiscovery());
+        e.setSkillAutoDiscovery(false);
+        assertFalse(e.isSkillAutoDiscovery());
+        assertFalse(e.getSkillTalent().isAutoDiscovery(), "运行期切换要下发到 SkillTalent");
+        e.setSkillAutoDiscovery(null);
+        assertFalse(e.isSkillAutoDiscovery(), "传 null 不变");
+        e.setSkillAutoDiscovery(true);
+        assertTrue(e.getSkillTalent().isAutoDiscovery());
         e.setBashAsyncEnabled(true);
         assertTrue(e.isBashAsyncEnabled());
 
@@ -627,7 +635,7 @@ class HarnessEngineAccessorTest {
             "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
             "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount", "setMemorySummaryLength",
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
-            "setHitlEnabled", "setSubagentEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
+            "setHitlEnabled", "setSubagentEnabled", "setSkillAutoDiscovery", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",
             "setCompressionThreshold", "setCompressionDefaultContextLength", "setSystemPrompt",
             "setCacheControl", "setHttpProxy", "setHttpCustomize", "addHttpCustomize",

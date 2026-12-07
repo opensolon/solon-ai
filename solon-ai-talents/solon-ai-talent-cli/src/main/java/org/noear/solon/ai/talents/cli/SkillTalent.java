@@ -141,6 +141,10 @@ public class SkillTalent extends AbsTalent {
      * 由模型自行 skillread。
      */
     private int preloadCharLimit = 12000;
+    /**
+     * 自动发现（默认开启）：未指定技能选择时，是否把全部可用技能提供给模型
+     */
+    private volatile boolean autoDiscovery = true;
 
     public SkillTalent(SkillCatalog skillCatalog) {
         this.skillCatalog = Objects.requireNonNull(skillCatalog, "skillCatalog");
@@ -210,6 +214,29 @@ public class SkillTalent extends AbsTalent {
     public SkillTalent preloadCharLimit(int val) {
         this.preloadCharLimit = Math.max(0, val);
         return this;
+    }
+
+    /**
+     * 自动发现（缺省 true）：未指定技能选择时，是否把全部可用技能提供给模型。
+     *
+     * <p>关闭后，只有本轮有选择（输入 / 会话级选择、智能体声明的 {@code skills}、子代理继承的选择）时才提供技能；
+     * 没有选择时技能清单与技能工具都不出现。有选择时行为不变（仍是「视野」而不是权限，
+     * {@code skillread} 可读被选技能引用的其它技能）。运行中可热切换，下一轮生效。</p>
+     *
+     * @since 4.2.1
+     */
+    public SkillTalent autoDiscovery(boolean val) {
+        this.autoDiscovery = val;
+        return this;
+    }
+
+    /**
+     * 是否开启自动发现
+     *
+     * @since 4.2.1
+     */
+    public boolean isAutoDiscovery() {
+        return autoDiscovery;
     }
 
     @Override
@@ -360,8 +387,15 @@ public class SkillTalent extends AbsTalent {
                 .collect(Collectors.toList());
     }
 
-    /** 列表/搜索口径：目录放行 + 在可用名单内 + 在视野内（视野为空表示不收窄） */
+    /**
+     * 列表/搜索口径：目录放行 + 在可用名单内 + 在视野内（视野为空表示不收窄；
+     * 关闭自动发现时视野为空表示一个都不提供）
+     */
     private boolean isAvailable(SkillDescriptor s, @Nullable List<String> selected, @Nullable List<String> allowed) {
+        if (autoDiscovery == false && (selected == null || selected.isEmpty())) {
+            return false;
+        }
+
         return skillCatalog.isAllowed(s)
                 && isAllowedBy(s, allowed)
                 && (selected == null || selected.isEmpty() || matchesSelected(s, selected));

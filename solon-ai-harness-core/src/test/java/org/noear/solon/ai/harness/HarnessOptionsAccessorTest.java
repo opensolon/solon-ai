@@ -163,6 +163,11 @@ class HarnessOptionsAccessorTest {
         o.setSubagentEnabled(null);
         assertFalse(o.isSubagentEnabled());
 
+        assertTrue(o.isSkillAutoDiscovery(), "技能自动发现缺省开启");
+        o.setSkillAutoDiscovery(false);
+        o.setSkillAutoDiscovery(null);
+        assertFalse(o.isSkillAutoDiscovery());
+
         assertTrue(o.isProjectRulesEnabled(), "项目规范缺省开启");
         o.setProjectRulesEnabled(false);
         o.setProjectRulesEnabled(null);
@@ -462,7 +467,7 @@ class HarnessOptionsAccessorTest {
                 "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount",
                 "setMemorySummaryLength", "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
-                "setSubagentEnabled", "setProjectRulesEnabled",
+                "setSubagentEnabled", "setSkillAutoDiscovery", "setProjectRulesEnabled",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
                 "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",
                 "setCommandPrefix", "setAgentPrefix", "setDefaultModel", "setLocale",

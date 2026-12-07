@@ -111,6 +111,8 @@ class HarnessOptions implements NonSerializable {
     private volatile PermissionContext permissionContext = PermissionContext.create();
     private final Object permissionLock = new Object();
     private volatile boolean subagentEnabled = true;
+    // 技能自动发现（关闭后未选择技能时不提供技能，见 SkillTalent#autoDiscovery）
+    private volatile boolean skillAutoDiscovery = true;
     // 项目规范（AGENTS.md 项目说明，与权限规则无关）
     private volatile boolean projectRulesEnabled = true;
     private volatile boolean bashAsyncEnabled = false;
@@ -495,6 +497,16 @@ class HarnessOptions implements NonSerializable {
     void setSubagentEnabled(Boolean subagentEnabled) {
         if (subagentEnabled != null) {
             this.subagentEnabled = subagentEnabled;
+        }
+    }
+
+    boolean isSkillAutoDiscovery() {
+        return skillAutoDiscovery;
+    }
+
+    void setSkillAutoDiscovery(Boolean skillAutoDiscovery) {
+        if (skillAutoDiscovery != null) {
+            this.skillAutoDiscovery = skillAutoDiscovery;
         }
     }
 
