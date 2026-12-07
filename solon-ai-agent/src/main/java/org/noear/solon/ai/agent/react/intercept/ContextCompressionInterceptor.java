@@ -147,7 +147,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     /**
      * 设置消息数量阈值。
      *
-     * @deprecated 4.2.1 只按 Token 估算比例触发压缩，本设置不再生效（仅为接口兼容保留）
+     * @deprecated 4.3.0 只按 Token 估算比例触发压缩，本设置不再生效（仅为接口兼容保留）
      */
     @Deprecated
     public void setMaxMessages(int maxMessages) {
@@ -156,7 +156,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     /**
      * 设置消息数量维度的触发滞后系数。
      *
-     * @deprecated 4.2.1 只按 Token 估算比例触发压缩，本设置不再生效（仅为接口兼容保留）
+     * @deprecated 4.3.0 只按 Token 估算比例触发压缩，本设置不再生效（仅为接口兼容保留）
      */
     @Deprecated
     public void setMessageTriggerFactor(double messageTriggerFactor) {
@@ -168,7 +168,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 值越小，压缩后保留的近期原文越少、下次压缩来得越晚；设为 1.0 表示无滞后。
      * 强制压缩（服务端报上下文超限）不受影响，按失败次数逐级收紧。
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public void setTokenTargetRatio(double tokenTargetRatio) {
         if (Double.isNaN(tokenTargetRatio) || Double.isInfinite(tokenTargetRatio)
@@ -217,7 +217,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 构造器。
      *
      * @param maxMessages 不再生效（只按 Token 触发），仅为接口兼容保留
-     * @deprecated 4.2.1
+     * @deprecated 4.3.0
      */
     @Deprecated
     public ContextCompressionInterceptor(int maxMessages, CompressionStrategy compressionStrategy) {
@@ -228,7 +228,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 构造器。
      *
      * @param maxMessages 不再生效（只按 Token 触发），仅为接口兼容保留
-     * @deprecated 4.2.1
+     * @deprecated 4.3.0
      */
     @Deprecated
     public ContextCompressionInterceptor(int maxMessages, double maxContextRatio, CompressionStrategy compressionStrategy) {
@@ -241,7 +241,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 构造器。
      *
      * @param maxMessages 不再生效（只按 Token 触发），仅为接口兼容保留
-     * @deprecated 4.2.1
+     * @deprecated 4.3.0
      */
     @Deprecated
     public ContextCompressionInterceptor(int maxMessages, double maxContextRatio,int maxRetries, CompressionStrategy compressionStrategy) {
@@ -253,7 +253,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
 
     /**
      * 构造器。
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public ContextCompressionInterceptor(CompressionStrategy compressionStrategy) {
         this.compressionStrategy = compressionStrategy;
@@ -268,7 +268,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 复制实例
      *
      * @param maxMessages 不再生效（只按 Token 触发），仅为接口兼容保留
-     * @deprecated 4.2.1
+     * @deprecated 4.3.0
      */
     @Deprecated
     public ContextCompressionInterceptor copyWith(int maxMessages) {

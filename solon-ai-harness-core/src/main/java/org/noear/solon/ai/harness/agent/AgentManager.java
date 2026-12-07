@@ -122,7 +122,6 @@ public class AgentManager {
                 && disallowedAgents.contains(definition.getName()) == false;
     }
 
-
     /**
      * @deprecated 4.3.0 {@link #getAgentOrNull(String)}
      */

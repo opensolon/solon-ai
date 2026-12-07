@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>插件内部实现类（{@code *Runtime/*Store/*Mailbox/*Scheduler}）不得 public——宿主只经 {@code XxxExtension} 门面；</li>
  *   <li>插件门面写方法统一返回 {@code HarnessResult}：不用 {@code int} 哨兵值或 {@code boolean} 表达业务失败；</li>
  *   <li>未发布前不留兼容层：主代码无 {@code @Deprecated}（白名单除外）；</li>
- *   <li>{@code @since} 不超过当前版本线（4.2.1）；</li>
+     *   <li>{@code @since} 不超过当前版本线（4.3.0）；</li>
  *   <li>嵌套的公开枚举只属于外层类型：出现在别的类型的公开签名里就应独立为顶层枚举（反射检查）。</li>
  * </ol>
  *
@@ -208,20 +208,38 @@ class HarnessStructureGuardTest {
     }
 
     /**
-     * 白名单：4.2.0 之前已发布、必须保留的旧入口（文件名 → 废弃标记之后紧跟的方法签名前缀）。
-     * 只有「以前版本就有、向下兼容需要」的方法才允许进入；4.2.0 新增的 API 未发布，直接改名或删除。
+     * 白名单：已发布版本（4.2.0 及更早）就有、必须保留的旧入口（文件名 → 废弃标记之后紧跟的方法签名前缀）。
+     * 只有「以前版本就有、向下兼容需要」的方法才允许进入；4.3.0 新增的 API 未发布，直接改名或删除。
      */
     private static final List<String> DEPRECATED_ALLOWED = Arrays.asList(
             "HarnessEngine.java#public ReActRequest prompt(",
             "HarnessEngine.java#public ReActRequest resume(",
             // 4.1.1 已发布：改用带会话参数的版本
             "HarnessEngine.java#public ReActAgent getAgentOrMain(String ",
-            // 4.2.0 已发布：autoRethink 在 4.2.1 中成为无效配置
+            // 4.2.0 已发布：autoRethink 在 4.3.0 中成为无效配置
             "HarnessEngine.java#public boolean isAutoRethink(",
-            // 4.2.0 已发布：Builder.autoRethink(Boolean) 是旧入口，4.2.1 起无效
+            // 4.2.0 已发布：Builder.autoRethink(Boolean) 是旧入口，4.3.0 起无效
             "HarnessEngine.java#public Builder autoRethink(Boolean ",
             "HarnessEngine.java#public int getCompressionMaxMessages(",
-            "HarnessEngine.java#public void setCompressionThreshold(Integer ");
+            "HarnessEngine.java#public void setCompressionThreshold(Integer ",
+            // 4.2.0 已发布：4.3.0 统一 OrNull / OrDefault 命名
+            "HarnessEngine.java#public ChatConfig getModelOrNil(",
+            "HarnessEngine.java#public ChatConfig getModelOrDef(",
+            "HarnessEngine.java#public ChatModel getModelOrNilInstance(",
+            "HarnessEngine.java#public ChatModel getModelOrDefInstance(",
+            "AgentManager.java#public AgentDefinition getAgentOrNil(",
+            // 4.2.0 已发布：4.3.0 目录名方法加 Dir 后缀；getUserDir 与工作区 / 会话目录无关
+            "HarnessEngine.java#public String getHarnessSessions(",
+            "HarnessEngine.java#public String getHarnessSkills(",
+            "HarnessEngine.java#public String getHarnessAgents(",
+            "HarnessEngine.java#public String getHarnessCommands(",
+            "HarnessEngine.java#public String getHarnessMemory(",
+            "HarnessEngine.java#public String getHarnessChannels(",
+            "HarnessEngine.java#public String getUserDir(",
+            // 4.2.0 已发布：4.3.0 单数方法改为返回客户端的名字；API 源键统一按 docUrl
+            "HarnessEngine.java#public McpClientProvider getMcpServer(",
+            "HarnessEngine.java#public ApiSourceClient getApiServer(",
+            "HarnessEngine.java#public Builder apiServerAdd(String ");
 
     @Test
     void noDeprecatedInMainCode() throws IOException {
@@ -269,13 +287,13 @@ class HarnessStructureGuardTest {
                 int major = Integer.parseInt(m.group(1));
                 int minor = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
                 int patch = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
-                boolean future = major > 4 || (major == 4 && minor > 2) || (major == 4 && minor == 2 && patch > 1);
+                boolean future = major > 4 || (major == 4 && minor > 3) || (major == 4 && minor == 3 && patch > 0);
                 if (future) {
                     violations.add(f.getFileName() + ": " + m.group());
                 }
             }
         }
-        assertTrue(violations.isEmpty(), "@since 不得超过 4.2.1：" + violations);
+        assertTrue(violations.isEmpty(), "@since 不得超过 4.3.0：" + violations);
     }
 
     /** 注释去掉后的源码（判断「字面量里有没有用户文案」时只用它） */

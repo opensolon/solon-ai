@@ -86,7 +86,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     /**
      * 压缩触发原因
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public enum Trigger {
         /** 未触发 */
@@ -107,7 +107,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     }
 
     /**
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public ContextSizeEvent(ReActTrace trace, long contextLength, int messageCount, int tokenCount,
                             boolean compressed,
@@ -192,7 +192,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     /**
      * 获取本次任务累计的压缩次数（本次若发生压缩已计入）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public int getCompressionCount() {
         return compressionCount;
@@ -201,7 +201,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     /**
      * 获取本次压缩的触发原因（未触发时为 NONE）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public Trigger getTrigger() {
         return trigger;
@@ -210,7 +210,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     /**
      * 获取本次新生成摘要的 Token 数（估算，没有新摘要时为 0）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public int getSummaryTokenCount() {
         return summaryTokenCount;
@@ -219,7 +219,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     /**
      * 本次新摘要是否被截断过（策略限长或拦截器预算）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public boolean isSummaryTruncated() {
         return summaryTruncated;
@@ -228,7 +228,7 @@ public class ContextSizeEvent extends AbsReActEvent {
     /**
      * 本次新摘要是否缺少内置模板的必写节（仅内置层级策略会标记）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public boolean isSummaryIncomplete() {
         return summaryIncomplete;

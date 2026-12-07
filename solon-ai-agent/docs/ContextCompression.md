@@ -622,7 +622,7 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 
 **若未来确需“用满上下文”**：正确的前置改造不是放开 `maxMessages`，而是在压缩策略侧把“摘要替换中段”改为“摘要追加尾部”，将前缀变化点后移以减少缓存失效范围——这是另一个量级的工程，且只对前缀严格匹配类缓存有收益，应先用真实的缓存命中率指标证明现状不足再动手。
 
-### DR-4：只按 Token 触发，去掉消息条数维度（取代 DR-2，4.2.1，gitee IL057J）
+### DR-4：只按 Token 触发，去掉消息条数维度（取代 DR-2，4.3.0，gitee IL057J）
 
 **决策**：拦截器只按 Token 估算比例触发压缩，内部不再有 `maxMessages` / `messageTriggerFactor`。构造器里的 `maxMessages` 参数、`setMaxMessages`、`setMessageTriggerFactor`、`copyWith(int)` 的参数只为接口兼容保留，不再生效。强制压缩（服务端报超长）仍按失败次数逐级收紧条数。
 
@@ -632,7 +632,7 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 2. **条数与花费、窗口压力都不对应**——100 条短消息可能只有几千 Token。opencode 与 Claude Code 都只按 Token 判断。
 3. **单条巨型输出另有处理**——自动单条上限封顶 32,000 Token，终端的 read / grep 单次返回 50KB。
 
-### DR-5：压缩后只留近期一小部分原文（tokenTargetRatio 0.7 → 0.3，4.2.1，gitee IL057J）
+### DR-5：压缩后只留近期一小部分原文（tokenTargetRatio 0.7 → 0.3，4.3.0，gitee IL057J）
 
 **决策**：`tokenTargetRatio` 默认由 0.7 改为 0.3，压缩后总量降到 Token 阈值的 30%（约为窗口的 22%，含固定开销与摘要），参照 deepseek-harness（默认触发 80%、保留约 16% 窗口的近期原文 + 摘要）。触发比例 0.75 不变。
 

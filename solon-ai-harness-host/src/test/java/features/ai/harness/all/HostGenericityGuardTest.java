@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>主代码不得出现宿主专有词；</li>
  *   <li>{@link HostSink} / {@link RunSink} 没有抽象方法（{@code new HostSink(){}} 必须能跑通）；</li>
  *   <li>规模上限：Builder 配置方法 ≤ 6、{@link HostSink} 回调 ≤ 12、{@link RunSink} 回调 ≤ 4——超出先评审。
- *       HostSink 从 11 提到 12 是为 {@code taskHeld}（连续自动唤醒达上限时提示「结果待送达」，4.2.1）。</li>
+ *       HostSink 从 11 提到 12 是为 {@code taskHeld}（连续自动唤醒达上限时提示「结果待送达」，4.3.0）。</li>
  * </ol>
  */
 class HostGenericityGuardTest {

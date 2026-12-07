@@ -124,7 +124,7 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 资源 | `extensionAdd(HarnessExtension)` | 空 | 扩展（§1.4 的四个插件也从这里装，§8） |
 | 资源 | `mountAdd(Mount)` | — | 挂载（`@harness-agents` 内置挂载不可替换，会抛 `IllegalArgumentException`） |
 | 资源 | `mcpServerAdd(name, params)` | 空 | MCP 服务器 |
-| 资源 | `apiServerAdd(name, ApiSource)` | 空 | OpenAPI 来源 |
+| 资源 | `apiServerAdd(ApiSource)` | 空 | OpenAPI 来源（键为 `getDocUrl()`） |
 | 资源 | `lspServerAdd(name, params)` | 空 | LSP 服务器 |
 | 命令 | `commandAdd(Command)` / `commandLoad(source, dir)` | 空 | 构建期注册命令（SERVER 下只能这样，§5.1） |
 | 前缀 | `commandPrefix(String)` | `"/"` | 命令前缀，支持多字符（§5.5） |
@@ -317,7 +317,7 @@ if (outcome.getKind() == InputOutcome.Kind.TASK) {
 └── channels/           # IM 通道配置
 ```
 
-派生方法（引擎上直接读取）：`getHarnessHome()` / `getHarnessSessions()` / `getHarnessSkills()` / `getHarnessAgents()` / `getHarnessCommands()` / `getHarnessMemory()` / `getHarnessChannels()`；工作区与状态来源是 `getWorkspace()` / `getWorkspaceSource()` / `getStateSource()`。
+派生方法（引擎上直接读取）：`getHarnessHome()` / `getHarnessSessionsDir()` / `getHarnessSkillsDir()` / `getHarnessAgentsDir()` / `getHarnessCommandsDir()` / `getHarnessMemoryDir()` / `getHarnessChannelsDir()`；这些返回的都是目录名，清单看 `getSkills()` / `getAgents()`。工作区与状态来源是 `getWorkspace()` / `getWorkspaceSource()` / `getStateSource()`。
 
 > 上面是缺省布局。配了 `stateSource(...)` 后，harness 自己的状态（会话级状态、`goal/active/` 索引、`loop/` 任务）落在该来源里；
 > 会话快照的存放位置由 `sessionProvider` 决定。`protectedStatePaths`（缺省 `sessions, memory, channels, tasks.json, loop, goal`，
@@ -1120,8 +1120,8 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 // 2) 运行期（仅 runtimeMutable 时）
 CommandRegistry registry = engine.getCommandRegistry();
 registry.register(new ClearCommand());
-registry.load(FileMountSource.of(Paths.get(userHome, engine.getHarnessCommands())), "");  // ~/.solon/commands/
-registry.load(engine.getWorkspaceSource(), engine.getHarnessCommands());                 // ./.solon/commands/
+registry.load(FileMountSource.of(Paths.get(userHome, engine.getHarnessCommandsDir())), "");  // ~/.solon/commands/
+registry.load(engine.getWorkspaceSource(), engine.getHarnessCommandsDir());               // ./.solon/commands/
 ```
 
 注册后**不需要**配 `commandOutputFactory`：默认 `BufferedCommandOutputFactory` 已能把回执交给 `getCommandOutput()`。

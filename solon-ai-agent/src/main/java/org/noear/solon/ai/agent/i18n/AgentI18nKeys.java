@@ -362,13 +362,13 @@ public final class AgentI18nKeys {
     /** 必写节标题：下一步（提示词与摘要完整性检查共用） */
     public static final String COMPRESS_HIERARCHICAL_HEADING_NEXT = "compress.hierarchical.heading.next";
     public static final String COMPRESS_HIERARCHICAL_NO_SUMMARY = "compress.hierarchical.no_summary";
-    /** 处理逻辑：旧摘要 + 新增历史的文本稿合并 @since 4.2.1 */
+    /** 处理逻辑：旧摘要 + 新增历史的文本稿合并 @since 4.3.0 */
     public static final String COMPRESS_HIERARCHICAL_LOGIC_MERGE = "compress.hierarchical.logic.merge";
-    /** 处理逻辑：整段对话模式。占位符：{@code {prefix}}（摘要前缀） @since 4.2.1 */
+    /** 处理逻辑：整段对话模式。占位符：{@code {prefix}}（摘要前缀） @since 4.3.0 */
     public static final String COMPRESS_HIERARCHICAL_LOGIC_CONVERSATION = "compress.hierarchical.logic.conversation";
-    /** 整段对话模式摘要指令的开头 @since 4.2.1 */
+    /** 整段对话模式摘要指令的开头 @since 4.3.0 */
     public static final String COMPRESS_HIERARCHICAL_CONVERSATION_LEAD = "compress.hierarchical.conversation_lead";
-    /** 摘要未按模板输出时的提醒。占位符：{@code {position}}, {@code {next}} @since 4.2.1 */
+    /** 摘要未按模板输出时的提醒。占位符：{@code {position}}, {@code {next}} @since 4.3.0 */
     public static final String COMPRESS_HIERARCHICAL_NUDGE = "compress.hierarchical.nudge";
     /** 占位符：{@code {summary}}, {@code {history}} */
     public static final String COMPRESS_HIERARCHICAL_USER_DATA = "compress.hierarchical.user_data";

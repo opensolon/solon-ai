@@ -874,7 +874,7 @@ final class ProgramAwareSink implements HostSink {
 
 goal 由用户输入 `/goal ...` 或管理态 `goal.create` 创建，loop 由 `/loop ...` 或模型调用工具创建；不需要宿主写任何调度代码。
 
-### 6.1 后台子任务的完成通知（4.2.1）
+### 6.1 后台子任务的完成通知（4.3.0）
 
 后台任务完成通知与 goal / loop 共用 §6 的派发器、会话受理、取消和结果结算机制。`taskCrossRound` 缺省为 `true`，父代理本轮结束后后台任务继续运行；设为 `false` 时仍按本轮结束即取消处理。`programRuns(false)` 只是不由本宿主认领程序轮，不改变子任务是否跨轮存活。用户输入优先于待派发任务通知；同会话通知按 key 合并，用户停止或清空会话会取消待派发项。
 

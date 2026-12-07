@@ -12,8 +12,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** 程序轮结局；started 表示已到达首次推理的结算点。 */
-@Preview("4.2")
+/**
+ * 程序轮结局；started 表示已到达首次推理的结算点。
+ *
+ * @author noear
+ * @since 4.3.0
+ */
+@Preview("4.3")
 public final class RoundResult {
     public enum Reason { COMPLETED, MAX_TURNS, SUSPENDED, CANCELLED, FAILED, DROPPED }
 

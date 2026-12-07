@@ -154,7 +154,7 @@ public final class HarnessInput {
      *
      * @param session 会话（可为空，由请求使用临时会话）
      * @param text    原始输入（可包含命令前缀与子代理提及前缀）
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static HarnessInput ofUser(@Nullable AgentSession session, @Nullable String text) {
         return new HarnessInput(session, text);
@@ -165,7 +165,9 @@ public final class HarnessInput {
      *
      * @param session 会话（可为空，由请求使用临时会话）
      * @param text    原始输入（可包含命令前缀与子代理提及前缀）
+     * @deprecated 4.3.0 {@link #ofUser(String)}
      */
+    @Deprecated
     public static HarnessInput of(@Nullable AgentSession session, @Nullable String text) {
         return ofUser(session, text);
     }
@@ -176,7 +178,7 @@ public final class HarnessInput {
      * <p>直接交给 {@code engine.handle} 时走临时会话。</p>
      *
      * @param text 原始输入（可包含命令前缀与子代理提及前缀；只带附件时可为 null）
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static HarnessInput ofUser(@Nullable String text) {
         return new HarnessInput(null, text);
@@ -187,7 +189,9 @@ public final class HarnessInput {
      *
      * @param text 原始输入（可包含命令前缀与子代理提及前缀；只带附件时可为 null）
      * @since 4.2.0
+     * @deprecated 4.3.0 {@link #ofUser(String)}
      */
+    @Deprecated
     public static HarnessInput of(@Nullable String text) {
         return ofUser(text);
     }

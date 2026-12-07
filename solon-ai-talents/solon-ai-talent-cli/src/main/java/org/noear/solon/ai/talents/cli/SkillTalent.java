@@ -144,7 +144,7 @@ public class SkillTalent extends AbsTalent {
     /**
      * 自动发现（默认开启）：未指定技能选择时，是否把全部可用技能提供给模型
      */
-    private volatile boolean autoDiscovery = true;
+    private volatile boolean discoveryEnabled = true;
 
     public SkillTalent(SkillCatalog skillCatalog) {
         this.skillCatalog = Objects.requireNonNull(skillCatalog, "skillCatalog");
@@ -223,20 +223,20 @@ public class SkillTalent extends AbsTalent {
      * 没有选择时技能清单与技能工具都不出现。有选择时行为不变（仍是「视野」而不是权限，
      * {@code skillread} 可读被选技能引用的其它技能）。运行中可热切换，下一轮生效。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
-    public SkillTalent autoDiscovery(boolean val) {
-        this.autoDiscovery = val;
+    public SkillTalent discoveryEnabled(boolean val) {
+        this.discoveryEnabled = val;
         return this;
     }
 
     /**
      * 是否开启自动发现
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
-    public boolean isAutoDiscovery() {
-        return autoDiscovery;
+    public boolean isDiscoveryEnabled() {
+        return discoveryEnabled;
     }
 
     @Override
@@ -392,7 +392,7 @@ public class SkillTalent extends AbsTalent {
      * 关闭自动发现时视野为空表示一个都不提供）
      */
     private boolean isAvailable(SkillDescriptor s, @Nullable List<String> selected, @Nullable List<String> allowed) {
-        if (autoDiscovery == false && (selected == null || selected.isEmpty())) {
+        if (discoveryEnabled == false && (selected == null || selected.isEmpty())) {
             return false;
         }
 

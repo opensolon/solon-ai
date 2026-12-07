@@ -334,13 +334,13 @@ class SaasContractTest {
         assertThrows(IllegalStateException.class, () -> engine.toolPermissionReset(Collections.emptyList(), Collections.emptyList()));
         assertThrows(IllegalStateException.class, () -> engine.setMemoryEnabled(true));
         assertThrows(IllegalStateException.class, () -> engine.setSubagentDefaultConcurrency(2));
-        assertThrows(IllegalStateException.class, () -> engine.setSkillAutoDiscovery(false));
-        assertTrue(engine.getSkillTalent().isAutoDiscovery(), "被锁拒绝时不得改动");
+        assertThrows(IllegalStateException.class, () -> engine.setSkillDiscoveryEnabled(false));
+        assertTrue(engine.getSkillTalent().isDiscoveryEnabled(), "被锁拒绝时不得改动");
 
         // 构建期决定：锁定的引擎也能在 Builder 上关闭，并下发到 SkillTalent
-        HarnessEngine noDiscovery = builder().runtimeMutable(false).skillAutoDiscovery(false).build();
-        assertFalse(noDiscovery.isSkillAutoDiscovery());
-        assertFalse(noDiscovery.getSkillTalent().isAutoDiscovery());
+        HarnessEngine noDiscovery = builder().runtimeMutable(false).skillDiscoveryEnabled(false).build();
+        assertFalse(noDiscovery.isSkillDiscoveryEnabled());
+        assertFalse(noDiscovery.getSkillTalent().isDiscoveryEnabled());
 
         HarnessEngine coding = builder().build();
         assertFalse(coding.getCommandRegistry().isSealed());

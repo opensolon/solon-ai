@@ -44,7 +44,7 @@ import java.util.regex.Pattern;
 public class CompressionI18nTest {
     private static final Pattern CHINESE = Pattern.compile("[\\u4e00-\\u9fa5]");
 
-    // ---- 中文文案（逐字；系统指令自 4.2.1 起改为交接写法，见 gitee IKZUUD） ----
+    // ---- 中文文案（逐字；系统指令自 4.3.0 起改为交接写法，见 gitee IKZUUD） ----
     private static final String ZH_LLM_SYSTEM = "## 角色定义\n" +
             "你是一个高效的任务进度分析员。请为 AI Agent 的一段执行历史写简要的交接总结，让 Agent 压缩后能接着做下去。\n" +
             "\n" +

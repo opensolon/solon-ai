@@ -653,7 +653,7 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         }
 
         /**
-         * @deprecated 4.2.1 此方法已无用
+         * @deprecated 4.3.0 此方法已无用
          */
         @Deprecated
         public Builder autoRethink(boolean val) {

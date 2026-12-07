@@ -55,7 +55,7 @@ public class LLMCompressionStrategy implements CompressionStrategy {
     /**
      * 是否把本轮任务作为只读锚点交给摘要模型（默认 true）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public LLMCompressionStrategy taskAnchor(boolean taskAnchor) {
         this.taskAnchor = taskAnchor;

@@ -11,8 +11,13 @@ import org.noear.solon.lang.Preview;
 import java.util.List;
 import java.util.Map;
 
-/** 宿主派发入口：把输入交给宿主执行器，由宿主调用 handle，并执行或 discard 已受理的请求。 */
-@Preview("4.2")
+/**
+ * 宿主派发入口：把输入交给宿主执行器，由宿主调用 handle，并执行或 discard 已受理的请求。
+ *
+ * @author noear
+ * @since 4.3.0
+ */
+@Preview("4.3.0")
 @FunctionalInterface
 public interface ProgramDispatcher {
     /** 不等待轮次结束；抛异常表示未派出。 */
@@ -27,7 +32,7 @@ public interface ProgramDispatcher {
      * @param session 所属会话
      * @param channel 来源通道（后台任务为 {@code task_notification}）
      * @param report  待送达内容的报告（后台任务同 {@code TaskNoticeEvent#getReport()} 的结构）
-     * @since 4.2.1
+     * @since 4.3.0
      */
     default void held(AgentSession session, String channel, List<Map<String, Object>> report) {
     }

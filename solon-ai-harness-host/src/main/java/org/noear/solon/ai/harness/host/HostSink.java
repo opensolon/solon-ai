@@ -114,7 +114,7 @@ public interface HostSink {
      * @param tenant    租户
      * @param sessionId 会话
      * @param report    任务报告（结构同 {@code TaskNoticeEvent#getReport()}）
-     * @since 4.2.1
+     * @since 4.3.0
      */
     default void taskHeld(String tenant, String sessionId, List<Map<String, Object>> report) {
         HostSinkSupport.LOG.info("[HarnessHost] task results held until next user input: tenant={}, session={}, tasks={}",

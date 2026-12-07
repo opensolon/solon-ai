@@ -10,8 +10,13 @@ import org.noear.solon.lang.Preview;
 
 import java.util.Objects;
 
-/** 一次程序轮投递。链式配置返回新值，可安全复用原对象。 */
-@Preview("4.2")
+/**
+ * 一次程序轮投递。链式配置返回新值，可安全复用原对象。
+ *
+ * @author noear
+ * @since 4.3.0
+ */
+@Preview("4.3.0")
 public final class ProgramRound {
     public enum WhenBusy { REQUEUE, DROP }
     public enum WhenUnclaimed { RUN_HEADLESS, SKIP }

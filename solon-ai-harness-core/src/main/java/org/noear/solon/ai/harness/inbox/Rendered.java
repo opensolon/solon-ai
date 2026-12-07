@@ -13,8 +13,13 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** 一次派发尝试所渲染的输入及其领取回调。 */
-@Preview("4.2")
+/**
+ * 一次派发尝试所渲染的输入及其领取回调。
+ *
+ * @author noear
+ * @since 4.3.0
+ */
+@Preview("4.3.0")
 public final class Rendered {
     private final HarnessInput input;
     private Runnable admitted;

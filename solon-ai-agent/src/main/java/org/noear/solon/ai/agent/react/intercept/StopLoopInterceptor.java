@@ -68,7 +68,7 @@ public class StopLoopInterceptor extends AbsReActInterceptor {
      * <p>一次推理里的调用全部属于排除工具时，本次推理不计数；部分属于时，只按其余调用计算动作身份。
      * 代价是被排除的工具即使真的空转（如反复立即返回）也不会被本拦截器发现，只能靠最大轮次兜底。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public StopLoopInterceptor excludeTools(String... toolNames) {
         Collections.addAll(excludedTools, toolNames);

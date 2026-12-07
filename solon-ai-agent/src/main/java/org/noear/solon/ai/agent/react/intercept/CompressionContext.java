@@ -28,9 +28,9 @@ import java.util.List;
  * 让策略可以沿用推理请求本身（系统提示、工具定义、原始消息）来生成摘要，从而复用提示词缓存。</p>
  *
  * @author noear
- * @since 4.2.1
+ * @since 4.3.0
  */
-@Preview("4.2.1")
+@Preview("4.3")
 public class CompressionContext {
     private final String systemPrompt;
     private final List<ChatMessage> messages;

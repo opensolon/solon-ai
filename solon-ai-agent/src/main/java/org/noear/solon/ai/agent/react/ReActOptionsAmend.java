@@ -140,7 +140,7 @@ public class ReActOptionsAmend extends ModelOptionsAmend<ReActOptionsAmend, ReAc
     }
 
     /**
-     * @deprecated 4.2.1 此方法已无用
+     * @deprecated 4.3.0 此方法已无用
      */
     @Deprecated
     public ReActOptionsAmend autoRethink(boolean val) {

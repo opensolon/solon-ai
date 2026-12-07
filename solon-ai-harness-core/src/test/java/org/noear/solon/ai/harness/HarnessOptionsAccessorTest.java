@@ -59,12 +59,12 @@ class HarnessOptionsAccessorTest {
     @Test
     void derivedPathsAreHarnessHomePrefixedSegments() {
         HarnessOptions o = new HarnessOptions("work", ".h/");
-        assertEquals(".h/sessions/", o.getHarnessSessions());
-        assertEquals(".h/skills/", o.getHarnessSkills());
-        assertEquals(".h/agents/", o.getHarnessAgents());
-        assertEquals(".h/commands/", o.getHarnessCommands());
-        assertEquals(".h/memory/", o.getHarnessMemory());
-        assertEquals(".h/channels/", o.getHarnessChannels());
+        assertEquals(".h/sessions/", o.getHarnessSessionsDir());
+        assertEquals(".h/skills/", o.getHarnessSkillsDir());
+        assertEquals(".h/agents/", o.getHarnessAgentsDir());
+        assertEquals(".h/commands/", o.getHarnessCommandsDir());
+        assertEquals(".h/memory/", o.getHarnessMemoryDir());
+        assertEquals(".h/channels/", o.getHarnessChannelsDir());
         assertEquals("work", o.getWorkspace());
     }
 
@@ -163,10 +163,10 @@ class HarnessOptionsAccessorTest {
         o.setSubagentEnabled(null);
         assertFalse(o.isSubagentEnabled());
 
-        assertTrue(o.isSkillAutoDiscovery(), "技能自动发现缺省开启");
-        o.setSkillAutoDiscovery(false);
-        o.setSkillAutoDiscovery(null);
-        assertFalse(o.isSkillAutoDiscovery());
+        assertTrue(o.isSkillDiscoveryEnabled(), "技能自动发现缺省开启");
+        o.setSkillDiscoveryEnabled(false);
+        o.setSkillDiscoveryEnabled(null);
+        assertFalse(o.isSkillDiscoveryEnabled());
 
         assertTrue(o.isProjectRulesEnabled(), "项目规范缺省开启");
         o.setProjectRulesEnabled(false);
@@ -321,13 +321,13 @@ class HarnessOptionsAccessorTest {
         assertTrue(o.hasModel("m1"));
         assertNotNull(o.getModelOrNull("m1"));
 
-        // 空名 → getModelOrNil 返回 null，getModelOrDef 回落到默认
+        // 空名 → getModelOrNull 返回 null，getModelOrDefault 回落到默认
         assertNull(o.getModelOrNull(""));
         assertNull(o.getModelOrNull(null));
         assertNotNull(o.getModelOrDefault(""));
         assertNotNull(o.getModelOrDefault(null));
 
-        // 未知名 → nil 为 null，def 回落默认
+        // 未知名 → OrNull 为 null，OrDefault 回落默认
         assertNull(o.getModelOrNull("nope"));
         assertNotNull(o.getModelOrDefault("nope"));
 
@@ -467,7 +467,7 @@ class HarnessOptionsAccessorTest {
                 "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount",
                 "setMemorySummaryLength", "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
-                "setSubagentEnabled", "setSkillAutoDiscovery", "setProjectRulesEnabled",
+                "setSubagentEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
                 "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",
                 "setCommandPrefix", "setAgentPrefix", "setDefaultModel", "setLocale",

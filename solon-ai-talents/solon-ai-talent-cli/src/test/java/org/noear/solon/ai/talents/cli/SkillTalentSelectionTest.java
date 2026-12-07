@@ -120,16 +120,16 @@ class SkillTalentSelectionTest {
     // ---------- 自动发现开关 ----------
 
     @Test
-    void autoDiscoveryIsOnByDefault() {
+    void discoveryEnabledIsOnByDefault() {
         SkillTalent talent = talent(0);
 
-        assertTrue(talent.isAutoDiscovery());
+        assertTrue(talent.isDiscoveryEnabled());
         assertNotNull(talent.getTools(Prompt.of("hi")));
     }
 
     @Test
-    void autoDiscoveryOffWithoutSelectionProvidesNoSkills() {
-        SkillTalent talent = talent(0).autoDiscovery(false);
+    void discoveryEnabledOffWithoutSelectionProvidesNoSkills() {
+        SkillTalent talent = talent(0).discoveryEnabled(false);
         Prompt prompt = Prompt.of("hi");
 
         // 清单与技能工具一起消失
@@ -140,8 +140,8 @@ class SkillTalentSelectionTest {
     }
 
     @Test
-    void autoDiscoveryOffKeepsSelectionBehavior() {
-        SkillTalent talent = talent(12000).autoDiscovery(false);
+    void discoveryEnabledOffKeepsSelectionBehavior() {
+        SkillTalent talent = talent(12000).discoveryEnabled(false);
         Prompt prompt = selecting("@m/a");
 
         String instruction = talent.getInstruction(prompt);
@@ -153,8 +153,8 @@ class SkillTalentSelectionTest {
     }
 
     @Test
-    void autoDiscoveryCanBeSwitchedBackOn() {
-        SkillTalent talent = talent(0).autoDiscovery(false).autoDiscovery(true);
+    void discoveryEnabledCanBeSwitchedBackOn() {
+        SkillTalent talent = talent(0).discoveryEnabled(false).discoveryEnabled(true);
 
         String instruction = talent.getInstruction(Prompt.of("hi"));
         assertNotNull(instruction);

@@ -89,7 +89,7 @@ public class LoopExtension extends AbsHarnessExtension {
      * 也是引擎写进用户消息 metadata {@code source} 的取值、宿主 {@code HostRun#getProgramChannel()} 的返回值。
      * 宿主据此识别 loop 轮次，不要写裸字符串。
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final String SOURCE_LOOP = "loop";
 

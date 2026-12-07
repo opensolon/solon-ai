@@ -65,7 +65,7 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
      * <p>拦截器另按模型上下文分配摘要预算并做最终把关，小上下文模型会自动收紧。
      * 实测内置模板写出的交接记录中位约 1800、p90 约 2300 Token，取 2500 让绝大多数不被截断。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final int DEFAULT_MAX_SUMMARY_LENGTH = 2500;
 
@@ -109,7 +109,7 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
      * 需要拦截器传入 {@link org.noear.solon.ai.agent.react.intercept.CompressionContext}；
      * 上下文为 null（直接调用策略）时一律走文本稿方式。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public HierarchicalCompressionStrategy conversationMode(boolean conversationMode) {
         this.conversationMode = conversationMode;
@@ -119,7 +119,7 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
     /**
      * 是否把本轮任务作为只读锚点交给摘要模型（默认 true）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public HierarchicalCompressionStrategy taskAnchor(boolean taskAnchor) {
         this.taskAnchor = taskAnchor;
@@ -167,7 +167,7 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
      * <p>识别所有内置语言的标题（模型可能按历史内容的语言作答），英文忽略大小写。</p>
      *
      * @param summary 摘要正文
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static boolean hasRequiredSections(String summary) {
         if (Assert.isEmpty(summary)) {

@@ -30,7 +30,7 @@ import java.util.Map;
  * <p>两条路径都在推理前推送本事件，事件只带结构化报告，不带正文。</p>
  *
  * @author noear
- * @since 4.2.1
+ * @since 4.3.0
  */
 public class TaskNoticeEvent extends AbsAgentEvent {
     private final List<Map<String, Object>> report;

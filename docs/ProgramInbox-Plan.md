@@ -752,7 +752,7 @@ return LoopOutcomes.of(r);                         // COMPLETED → done；FAILE
 
 | 接口 | 处理 | 影响 |
 |---|---|---|
-| `TaskWakeHandler`、`TaskTalent.addWakeHandler`、`HarnessHost.ATTR_TASK_REPORT` | **直接删除**（4.2.1 才加的，尚未发布） | soloncode 3 个 sink；`HarnessHostTaskWakeTest` 要重写 |
+| `TaskWakeHandler`、`TaskTalent.addWakeHandler`、`HarnessHost.ATTR_TASK_REPORT` | **直接删除**（4.3.0 才加的，尚未发布） | soloncode 3 个 sink；`HarnessHostTaskWakeTest` 要重写 |
 | `GoalExecutor`、`LoopExecutor`、两个 `addExecutor`、两个 `defaultExecutor(boolean)` | **直接删除**（DEC-2，相对 v4.2.0 不兼容） | 仓库内相关测试全部改为 ProgramInbox；soloncode `InjectedRoundChannelContractTest` 改断言 |
 | `HostRun.isProgram()` | 签名不变；任务通知那一轮从 false 变成 true | 宿主可以删掉按通道写的特判 |
 | `HarnessEngine.submitProgram`、`addProgramDispatcher` 以及 `inbox` 包 | 新增，`@Preview("4.2")` | 无 |
@@ -778,7 +778,7 @@ engine.addProgramDispatcher("web", claim, in -> pool.execute(() -> {
 }));
 ```
 
-UPDATE_LOG 的 v4.2.1 接口变更对照表要补：`TaskWakeHandler` / `addWakeHandler` / `ATTR_TASK_REPORT` 已删除（不兼容）；`GoalExecutor` / `LoopExecutor` / `addExecutor` / `defaultExecutor(boolean)` 已删除（相对 v4.2.0 不兼容），统一改用 ProgramInbox；宿主需要展示程序轮时注册一个 `addProgramDispatcher`，无宿主展示需求时交给引擎无头执行。
+UPDATE_LOG 的 v4.3.0 接口变更对照表要补：`TaskWakeHandler` / `addWakeHandler` / `ATTR_TASK_REPORT` 已删除（不兼容）；`GoalExecutor` / `LoopExecutor` / `addExecutor` / `defaultExecutor(boolean)` 已删除（相对 v4.2.0 不兼容），统一改用 ProgramInbox；宿主需要展示程序轮时注册一个 `addProgramDispatcher`，无宿主展示需求时交给引擎无头执行。
 
 ---
 
@@ -1463,7 +1463,7 @@ mvn -o -pl solon-ai-harness-host -Dtest=TaskWakeComparisonTest \
 | 宿主派发器写错把会话卡住 | A9、S5 | 派发超时退回队首 + 票据作废；WARN 日志 |
 | 无头线程失控 | S3、P6（性能） | 并发由 goal/loop 调度器约束；安全上限 64 |
 | 巡检开销 | P3（性能） | 只扫非空会话；空闲引擎为零开销；间隔可配 |
-| 删除 4.2.0 已发布的 Executor API | UPDATE_LOG 对照表、下游编译 | 已确认 DEC-2：不保留双路径；在 v4.2.1 对照表明确标「删除、不兼容」，仓库和 soloncode 同窗口改完 |
+| 删除 4.2.0 已发布的 Executor API | UPDATE_LOG 对照表、下游编译 | 已确认 DEC-2：不保留双路径；在 v4.3.0 对照表明确标「删除、不兼容」，仓库和 soloncode 同窗口改完 |
 | soloncode 跟改滞后 | F3、F4、5.5 | M7 和 M3 合在同一个版本窗口里发 |
 
 ---
@@ -1492,7 +1492,7 @@ mvn -o -pl solon-ai-harness-host -Dtest=TaskWakeComparisonTest \
 |---|---|
 | 核心复杂度上升 | 新增收件箱状态机、票据、二次校验、退回语义、future、巡检、无头执行器、队列上限；复杂度只是从宿主/API 边界收回核心，不会消失 |
 | 实现和验证成本高 | 方案列出 A1-A31、B1-B16、C1-C7、D1-D11、E1-E4、P1-P14 以及压力/性能测试；预计 15-16 个工作日 |
-| 公开 API 不兼容 | DEC-2 会删除 4.2.0 已发布的 GoalExecutor / LoopExecutor 体系；必须明确记入 v4.2.1 变更对照表 |
+| 公开 API 不兼容 | DEC-2 会删除 4.2.0 已发布的 GoalExecutor / LoopExecutor 体系；必须明确记入 v4.3.0 变更对照表 |
 | 仍不是字面上的「只有 handle」 | 自己写宿主时仍要注册一个 `addProgramDispatcher`，再把收到的输入送进 `handle`；这是请求级输出模型的结构性限制 |
 | 出现新的核心故障面 | 票据过期、巡检漏扫、future 不收口、无头线程上限、关闭竞态都需要新测试守住 |
 

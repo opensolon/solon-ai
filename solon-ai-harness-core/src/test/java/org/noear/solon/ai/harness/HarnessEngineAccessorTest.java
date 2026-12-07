@@ -7,11 +7,14 @@ import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.react.ReActAgent;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.ChatConfig;
+import org.noear.solon.ai.harness.agent.AgentDefinition;
+import org.noear.solon.ai.harness.agent.AgentManager;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
 import org.noear.solon.ai.harness.session.SessionSelections;
 import org.noear.solon.ai.harness.permission.PermissionContext;
 import org.noear.solon.ai.harness.permission.PermissionRule;
 import org.noear.solon.ai.mount.source.FileMountSource;
+import org.noear.solon.ai.talents.gateway.openapi.ApiSource;
 import org.noear.solon.ai.mount.Mount;
 import org.noear.solon.ai.mount.MountType;
 import org.noear.solon.ai.ignore.IgnoreRules;
@@ -79,12 +82,12 @@ class HarnessEngineAccessorTest {
                 .build();
 
         assertEquals(".hh/", e.getHarnessHome());
-        assertEquals(".hh/sessions/", e.getHarnessSessions());
-        assertEquals(".hh/skills/", e.getHarnessSkills());
-        assertEquals(".hh/agents/", e.getHarnessAgents());
-        assertEquals(".hh/commands/", e.getHarnessCommands());
-        assertEquals(".hh/memory/", e.getHarnessMemory());
-        assertEquals(".hh/channels/", e.getHarnessChannels());
+        assertEquals(".hh/sessions/", e.getHarnessSessionsDir());
+        assertEquals(".hh/skills/", e.getHarnessSkillsDir());
+        assertEquals(".hh/agents/", e.getHarnessAgentsDir());
+        assertEquals(".hh/commands/", e.getHarnessCommandsDir());
+        assertEquals(".hh/memory/", e.getHarnessMemoryDir());
+        assertEquals(".hh/channels/", e.getHarnessChannelsDir());
         assertEquals(workspace.toString(), e.getWorkspace());
         assertNotNull(e.getUserDir());
         assertNotNull(e.getUserHome());
@@ -116,11 +119,11 @@ class HarnessEngineAccessorTest {
         assertEquals(2, e.getSubagentDefaultConcurrency());
 
         // 后台任务连续自动唤醒上限：缺省 0（不限），运行期可改
-        assertEquals(0, e.getTaskTalent().getMaxConsecutiveWakes());
+        assertEquals(0, e.getTaskMaxConsecutiveWakes());
         e.setTaskMaxConsecutiveWakes(3);
-        assertEquals(3, e.getTaskTalent().getMaxConsecutiveWakes());
+        assertEquals(3, e.getTaskMaxConsecutiveWakes());
         e.setTaskMaxConsecutiveWakes(0);
-        assertEquals(0, e.getTaskTalent().getMaxConsecutiveWakes());
+        assertEquals(0, e.getTaskMaxConsecutiveWakes());
         assertThrows(IllegalArgumentException.class, () -> e.setTaskMaxConsecutiveWakes(-1));
         e.setTaskMaxConsecutiveWakes(3);
 
@@ -150,14 +153,14 @@ class HarnessEngineAccessorTest {
         assertTrue(e.isHitlEnabled());
         e.setSubagentEnabled(false);
         assertFalse(e.isSubagentEnabled());
-        assertTrue(e.isSkillAutoDiscovery());
-        e.setSkillAutoDiscovery(false);
-        assertFalse(e.isSkillAutoDiscovery());
-        assertFalse(e.getSkillTalent().isAutoDiscovery(), "运行期切换要下发到 SkillTalent");
-        e.setSkillAutoDiscovery(null);
-        assertFalse(e.isSkillAutoDiscovery(), "传 null 不变");
-        e.setSkillAutoDiscovery(true);
-        assertTrue(e.getSkillTalent().isAutoDiscovery());
+        assertTrue(e.isSkillDiscoveryEnabled());
+        e.setSkillDiscoveryEnabled(false);
+        assertFalse(e.isSkillDiscoveryEnabled());
+        assertFalse(e.getSkillTalent().isDiscoveryEnabled(), "运行期切换要下发到 SkillTalent");
+        e.setSkillDiscoveryEnabled(null);
+        assertFalse(e.isSkillDiscoveryEnabled(), "传 null 不变");
+        e.setSkillDiscoveryEnabled(true);
+        assertTrue(e.getSkillTalent().isDiscoveryEnabled());
         e.setBashAsyncEnabled(true);
         assertTrue(e.isBashAsyncEnabled());
 
@@ -261,7 +264,7 @@ class HarnessEngineAccessorTest {
         assertTrue(e.hasModel("a"));
 
         assertNotNull(e.getModelOrNull("a"));
-        // 未知模型：nil 变体返回 null
+        // 未知模型：OrNull 变体返回 null
         assertNull(e.getModelOrNull("zzz"));
 
         e.setDefaultModel("a");
@@ -333,8 +336,69 @@ class HarnessEngineAccessorTest {
         assertNotNull(e.getChatModelOrNull("i1"));
         assertNull(e.getChatModelOrNull("nope"));
         assertNotNull(e.getChatModelOrDefault("i1"));
-        // def 变体在未知模型时回落默认
+        // OrDefault 变体在未知模型时回落默认
         assertNotNull(e.getChatModelOrDefault("nope"));
+    }
+
+    /** 4.2.0 的旧名仍可调用，且与新名等价（桥接不改变语义） */
+    @Test
+    @SuppressWarnings("deprecation")
+    void deprecatedAccessorsDelegateToNewNames() {
+        HarnessEngine e = engine();
+        e.addModel(withEndpoint("d1"));
+
+        assertEquals(e.getModelOrNull("d1").getNameOrModel(), e.getModelOrNil("d1").getNameOrModel());
+        assertNull(e.getModelOrNil("nope"));
+        assertEquals(e.getModelOrDefault("nope").getNameOrModel(), e.getModelOrDef("nope").getNameOrModel());
+        assertNotNull(e.getModelOrNilInstance("d1"));
+        assertNull(e.getModelOrNilInstance("nope"));
+        assertNotNull(e.getModelOrDefInstance("nope"));
+
+        AgentManager am = e.getAgentManager();
+        am.addAgent(AgentDefinition.builder().name("legacy-probe").build());
+        assertNotNull(am.getAgentOrNull("legacy-probe"));
+        assertSame(am.getAgentOrNull("legacy-probe"), am.getAgentOrNil("legacy-probe"));
+        assertNull(am.getAgentOrNil("no-such-agent"));
+
+        // 目录方法与客户端方法
+        assertEquals(e.getHarnessSessionsDir(), e.getHarnessSessions());
+        assertEquals(e.getHarnessSkillsDir(), e.getHarnessSkills());
+        assertEquals(e.getHarnessAgentsDir(), e.getHarnessAgents());
+        assertEquals(e.getHarnessCommandsDir(), e.getHarnessCommands());
+        assertEquals(e.getHarnessMemoryDir(), e.getHarnessMemory());
+        assertEquals(e.getHarnessChannelsDir(), e.getHarnessChannels());
+        assertEquals(System.getProperty("user.dir"), e.getUserDir());
+        assertNull(e.getMcpClient("nope"));
+        assertNull(e.getMcpServer("nope"));
+        assertNull(e.getApiClient("nope"));
+        assertNull(e.getApiServer("nope"));
+    }
+
+    /** 构建期的 API 源按 docUrl 作键，才能用 removeApiServer(docUrl) 删掉（旧重载按 name 存，删不掉） */
+    @Test
+    @SuppressWarnings("deprecation")
+    void builderApiServerAddKeysByDocUrl() {
+        ApiSource source = new ApiSource();
+        source.setDocUrl("https://example.invalid/openapi.json");
+        source.setEnabled(false); // 停用源只登记管理表，不发网络请求
+
+        HarnessEngine e = HarnessEngine.of(workspace.toString(), null)
+                .sessionProvider((id, parentId, c) -> InMemoryAgentSession.of(id))
+                .apiServerAdd(source)
+                .build();
+
+        assertTrue(e.getApiServers().containsKey(source.getDocUrl()));
+
+        e.removeApiServer(source.getDocUrl());
+        assertTrue(e.getApiServers().isEmpty());
+
+        // 旧重载也按 docUrl 存（忽略 name）
+        HarnessEngine legacy = HarnessEngine.of(workspace.toString(), null)
+                .sessionProvider((id, parentId, c) -> InMemoryAgentSession.of(id))
+                .apiServerAdd("by-name", source)
+                .build();
+        assertTrue(legacy.getApiServers().containsKey(source.getDocUrl()));
+        assertFalse(legacy.getApiServers().containsKey("by-name"));
     }
 
     private static ChatConfig withEndpoint(String name) {
@@ -632,7 +696,7 @@ class HarnessEngineAccessorTest {
             "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
             "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount", "setMemorySummaryLength",
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
-            "setHitlEnabled", "setSubagentEnabled", "setSkillAutoDiscovery", "setBashAsyncEnabled", "setSessionWindowSize",
+            "setHitlEnabled", "setSubagentEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",
             "setCompressionThreshold", "setCompressionDefaultContextLength", "setSystemPrompt",
             "setCacheControl", "setHttpProxy", "setHttpCustomize", "addHttpCustomize",

@@ -434,7 +434,7 @@ public class ReActOptions implements NonSerializable {
     }
 
     /**
-     * @deprecated 4.2.1 此方法已无用
+     * @deprecated 4.3.0 此方法已无用
      */
     @Deprecated
     public boolean isAutoRethink() {

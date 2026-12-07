@@ -538,36 +538,90 @@ public class HarnessEngine {
         return options.getHarnessHome();
     }
 
-    public String getHarnessSessions() {
-        return options.getHarnessSessions();
-    }
-
-    public String getHarnessSkills() {
-        return options.getHarnessSkills();
-    }
-
-    public String getHarnessAgents() {
-        return options.getHarnessAgents();
-    }
-
-    public String getHarnessCommands() {
-        return options.getHarnessCommands();
-    }
-
-    public String getHarnessMemory() {
-        return options.getHarnessMemory();
-    }
-
-    public String getHarnessChannels() {
-        return options.getHarnessChannels();
-    }
-
     /**
-     * 当前目录
+     * 进程工作目录（{@code user.dir}）。与工作区、会话当前目录都无关，多工作区宿主里用错就会读错目录。
+     *
+     * 要工作区用 {@link #getWorkspace()}，要会话当前目录用 {@code getSessionCwd(session)}
      */
     public String getUserDir() {
         return System.getProperty("user.dir");
     }
+
+    public String getHarnessSessionsDir() {
+        return options.getHarnessSessionsDir();
+    }
+
+    public String getHarnessSkillsDir() {
+        return options.getHarnessSkillsDir();
+    }
+
+    public String getHarnessAgentsDir() {
+        return options.getHarnessAgentsDir();
+    }
+
+    public String getHarnessCommandsDir() {
+        return options.getHarnessCommandsDir();
+    }
+
+    public String getHarnessMemoryDir() {
+        return options.getHarnessMemoryDir();
+    }
+
+    public String getHarnessChannelsDir() {
+        return options.getHarnessChannelsDir();
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是目录名（如 {@code .hh/sessions/}），用 {@link #getHarnessSessionsDir()}；
+     * 要技能 / 代理清单用 {@link #getSkills()} / {@link #getAgents()}
+     */
+    @Deprecated
+    public String getHarnessSessions() {
+        return getHarnessSessionsDir();
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是目录名（如 {@code .hh/skills/}），用 {@link #getHarnessSkillsDir()}；
+     * 要技能清单用 {@link #getSkills()}
+     */
+    @Deprecated
+    public String getHarnessSkills() {
+        return getHarnessSkillsDir();
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是目录名（如 {@code .hh/agents/}），用 {@link #getHarnessAgentsDir()}；
+     * 要代理清单用 {@link #getAgents()}
+     */
+    @Deprecated
+    public String getHarnessAgents() {
+        return getHarnessAgentsDir();
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是目录名（如 {@code .hh/commands/}），用 {@link #getHarnessCommandsDir()}
+     */
+    @Deprecated
+    public String getHarnessCommands() {
+        return getHarnessCommandsDir();
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是目录名（如 {@code .hh/memory/}），用 {@link #getHarnessMemoryDir()}
+     */
+    @Deprecated
+    public String getHarnessMemory() {
+        return getHarnessMemoryDir();
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是目录名（如 {@code .hh/channels/}），用 {@link #getHarnessChannelsDir()}
+     */
+    @Deprecated
+    public String getHarnessChannels() {
+        return getHarnessChannelsDir();
+    }
+
 
     /**
      * 用户主目录
@@ -916,7 +970,7 @@ public class HarnessEngine {
     }
 
     /**
-     * @deprecated 4.2.1 此方法已无用
+     * @deprecated 4.3.0 此方法已无用
      */
     @Deprecated
     public boolean isAutoRethink() {
@@ -940,7 +994,7 @@ public class HarnessEngine {
     }
 
     /**
-     * @deprecated 4.2.1 此方法已无用
+     * @deprecated 4.3.0 此方法已无用
      */
     @Deprecated
     public int getCompressionMaxMessages() {
@@ -972,12 +1026,12 @@ public class HarnessEngine {
     }
 
     /**
-     * 技能自动发现是否开启（见 {@link Builder#skillAutoDiscovery(Boolean)}）
+     * 技能自动发现是否开启（见 {@link Builder#skillDiscoveryEnabled(Boolean)}）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
-    public boolean isSkillAutoDiscovery() {
-        return options.isSkillAutoDiscovery();
+    public boolean isSkillDiscoveryEnabled() {
+        return options.isSkillDiscoveryEnabled();
     }
 
     public boolean isBashAsyncEnabled() {
@@ -1340,13 +1394,13 @@ public class HarnessEngine {
     /**
      * 运行期切换技能自动发现（下一轮生效；传 null 不变）。引擎级全局配置，受 {@code runtimeMutable} 约束。
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
-    public void setSkillAutoDiscovery(Boolean skillAutoDiscovery) {
-        assertMutable("setSkillAutoDiscovery");
-        options.setSkillAutoDiscovery(skillAutoDiscovery);
+    public void setSkillDiscoveryEnabled(Boolean skillDiscoveryEnabled) {
+        assertMutable("setSkillDiscoveryEnabled");
+        options.setSkillDiscoveryEnabled(skillDiscoveryEnabled);
 
-        skillTalent.autoDiscovery(options.isSkillAutoDiscovery());
+        skillTalent.discoveryEnabled(options.isSkillDiscoveryEnabled());
     }
 
     /**
@@ -1389,13 +1443,22 @@ public class HarnessEngine {
      * 下一次用户输入推理前送达。运行期修改对下一次开轮判断生效。</p>
      *
      * @param value 0 = 不限；null = 不修改；负数报错
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public void setTaskMaxConsecutiveWakes(Integer value) {
         assertMutable("setTaskMaxConsecutiveWakes");
         if (value != null) {
             taskTalent.setMaxConsecutiveWakes(value);
         }
+    }
+
+    /**
+     * 后台任务结果连续自动开通知轮的上限（0 = 不限，见 {@link Builder#taskMaxConsecutiveWakes(int)}）
+     *
+     * @since 4.3.0
+     */
+    public int getTaskMaxConsecutiveWakes() {
+        return taskTalent.getMaxConsecutiveWakes();
     }
 
     public void setBashAsyncEnabled(Boolean bashAsyncEnabled) {
@@ -1419,7 +1482,7 @@ public class HarnessEngine {
     }
 
     /**
-     * @deprecated 4.2.1 此方法已无用 {@link #setCompressionThreshold(Double)}
+     * @deprecated 4.3.0 此方法已无用 {@link #setCompressionThreshold(Double)}
      */
     @Deprecated
     public void setCompressionThreshold(Integer maxMessages, Double maxContextRatio) {
@@ -1677,8 +1740,16 @@ public class HarnessEngine {
     /**
      * 获取指定 docUrl 的 ApiSourceClient
      */
-    public ApiSourceClient getApiServer(String docUrl) {
+    public ApiSourceClient getApiClient(String docUrl) {
         return openApiGatewayTalent.getApiSource(docUrl);
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是客户端，用 {@link #getApiClient(String)}；配置项从 {@link #getApiServers()} 读
+     */
+    @Deprecated
+    public ApiSourceClient getApiServer(String docUrl) {
+        return getApiClient(docUrl);
     }
 
     /**
@@ -1706,8 +1777,16 @@ public class HarnessEngine {
         options.getMcpServers().put(name, mcpServer);
     }
 
-    public McpClientProvider getMcpServer(String name) {
+    public McpClientProvider getMcpClient(String name) {
         return mcpGatewayTalent.getMcpServer(name);
+    }
+
+    /**
+     * @deprecated 4.3.0 返回的是客户端，用 {@link #getMcpClient(String)}；配置项从 {@link #getMcpServers()} 读
+     */
+    @Deprecated
+    public McpClientProvider getMcpServer(String name) {
+        return getMcpClient(name);
     }
 
     public void refreshMcpServer(String name) {
@@ -2062,7 +2141,7 @@ public class HarnessEngine {
         //受保护的 <hh>commands|agents 与物化缓存 ~/<hh>cache/mount 都跟随引擎配置的 harnessHome
         terminalTalent = new TerminalTalent(options.mountManager, options.getHarnessHome());
         skillTalent = new SkillTalent(this.skillCatalog);
-        skillTalent.autoDiscovery(options.isSkillAutoDiscovery());
+        skillTalent.discoveryEnabled(options.isSkillDiscoveryEnabled());
 
         agentManager = new AgentManager(this.agentCatalog);
         agentManager.disallowAgent(options.getDisallowedAgents().toArray(new String[0]));
@@ -2467,13 +2546,13 @@ public class HarnessEngine {
     }
 
     /** 投递一轮程序输入；同一会话的待派发条目按 FIFO 处理。 */
-    @Preview("4.2")
+    @Preview("4.3")
     public CompletableFuture<RoundResult> submitProgram(AgentSession session, ProgramRound round) {
         return programInbox.offer(session, round);
     }
 
     /** 按注册顺序选择首个认领 sessionId 的宿主。channel 是宿主标识，不是输入来源过滤器。 */
-    @Preview("4.2")
+    @Preview("4.3")
     public void addProgramDispatcher(String channel, @Nullable Predicate<String> claim, ProgramDispatcher dispatcher) {
         programInbox.addDispatcher(channel, claim, dispatcher);
     }
@@ -2815,7 +2894,7 @@ public class HarnessEngine {
         }
 
         /**
-         * @deprecated 4.2.1 此方法已无用
+         * @deprecated 4.3.0 此方法已无用
          */
         @Deprecated
         public Builder autoRethink(Boolean autoRethink) {
@@ -2946,10 +3025,10 @@ public class HarnessEngine {
          * 不提供任何技能，技能清单与技能工具都不出现；有选择时行为不变。对共用本引擎的所有入口生效，
          * 没有技能选择入口的宿主只能用到智能体声明的技能。</p>
          *
-         * @since 4.2.1
+         * @since 4.3.0
          */
-        public Builder skillAutoDiscovery(Boolean skillAutoDiscovery) {
-            options.setSkillAutoDiscovery(skillAutoDiscovery);
+        public Builder skillDiscoveryEnabled(Boolean skillDiscoveryEnabled) {
+            options.setSkillDiscoveryEnabled(skillDiscoveryEnabled);
             return this;
         }
 
@@ -3102,9 +3181,20 @@ public class HarnessEngine {
             return this;
         }
 
-        public Builder apiServerAdd(String name, ApiSource source) {
-            options.getApiServers().put(name, source);
+        /**
+         * 添加 OpenAPI 源（以 {@code source.getDocUrl()} 为键，与运行期 {@link #addApiServer(ApiSource)} 一致）
+         */
+        public Builder apiServerAdd(ApiSource source) {
+            options.getApiServers().put(source.getDocUrl(), source);
             return this;
+        }
+
+        /**
+         * @deprecated 4.3.0 键按 docUrl 统一（否则 {@code removeApiServer(docUrl)} 删不掉），用 {@link #apiServerAdd(ApiSource)}
+         */
+        @Deprecated
+        public Builder apiServerAdd(String name, ApiSource source) {
+            return apiServerAdd(source);
         }
 
         public Builder lspServerAdd(String name, LspServerParameters lspServer) {

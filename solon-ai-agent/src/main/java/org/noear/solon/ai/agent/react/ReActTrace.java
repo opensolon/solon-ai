@@ -394,7 +394,7 @@ public class ReActTrace implements AgentTrace {
     /**
      * 是否用尽了最大回合数（已进入停用工具的收尾回合；不限时恒为 false）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public boolean isMaxTurnsReached() {
         int maxTurns = options == null ? 0 : options.getMaxTurns();
@@ -832,7 +832,7 @@ public class ReActTrace implements AgentTrace {
     /**
      * 增加上下文压缩计数（由压缩拦截器在工作记忆确实被改写后调用）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public void incrementCompressionCount() {
         compressionCounter.incrementAndGet();
@@ -843,7 +843,7 @@ public class ReActTrace implements AgentTrace {
      *
      * <p>常规压缩、模型报上下文超长后的强制压缩、单条超大消息截断，每次改写工作记忆都计一次。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public int getCompressionCount() {
         return compressionCounter.get();

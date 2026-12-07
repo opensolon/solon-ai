@@ -141,7 +141,7 @@ public class TaskTalent extends AbsTalent {
     /**
      * 是否为任务开始工具
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static boolean isTaskStartTool(@Nullable String toolName) {
         return TOOL_TASK.equals(toolName) ||
@@ -217,7 +217,7 @@ public class TaskTalent extends AbsTalent {
      * <p>与 {@link #META_SUBTASKS} 分开：宿主按后者展开子过程，task_wait / task_stop 不应展开。
      * 后台任务完成通知的同一份数据由 {@link TaskNoticeEvent} 送出。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final String META_TASK_REPORT = "_taskReport";
 
@@ -391,7 +391,7 @@ public class TaskTalent extends AbsTalent {
      * 设置连续自动开通知轮的上限；下一次判断是否可以开轮时生效。
      *
      * @param maxConsecutiveWakes 0 = 不限；负数报错
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public void setMaxConsecutiveWakes(int maxConsecutiveWakes) {
         this.maxConsecutiveWakes = normalizeMaxConsecutiveWakes(maxConsecutiveWakes);
@@ -661,7 +661,7 @@ public class TaskTalent extends AbsTalent {
      * 等后台子任务完成并取回结果。
      *
      * <p>指定 task_id 时等这一个（已取回过的再取一次照样返回），并附上其余未取回任务的状态；不指定时等本轮全部未取回的任务都结束，
-     * 按启动顺序一次返回全部结果（4.2.1 起；此前只返回最先完成的一个，取回 N 个结果主代理要多推理 N 次）。
+     * 按启动顺序一次返回全部结果（4.3.0 起；此前只返回最先完成的一个，取回 N 个结果主代理要多推理 N 次）。
      * 超时算成功：已结束的照常取回，其余列出当前状态、继续在后台跑。没有可等的任务算成功（{@code WARNING:}）；
      * 等待中父代理被停止算失败。成败标记：取回的结果全部失败（且没有超时留下的）才算失败，各自的成败写在各自结果里（同 {@link #task}）。</p>
      *

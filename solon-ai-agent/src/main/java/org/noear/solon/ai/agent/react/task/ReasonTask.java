@@ -514,7 +514,7 @@ public class ReasonTask {
      * <p>复用推理请求前缀的请求（如上下文压缩的整段对话模式）也用它组装，保证提示词缓存前缀一致。</p>
      *
      * @param memory 工作记忆消息
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static List<ChatMessage> buildRequestMessages(ReActTrace trace, String systemPrompt, List<ChatMessage> memory) {
         List<ChatMessage> messages = new ArrayList<>();
@@ -534,7 +534,7 @@ public class ReasonTask {
      * <p>复用推理请求前缀的请求共用它，保证工具定义与顺序一致（工具定义变化会使提示词缓存失效）。
      * 不含拦截器与输出格式。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static void applyRequestOptions(ReActTrace trace, ChatOptions o) {
         o.httpCustomizeAdd(trace.getOptions().getModelOptions().httpCustomize());

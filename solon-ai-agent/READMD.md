@@ -142,7 +142,7 @@ agent.prompt("...").options(o -> o.maxTurns(10)).call();          // 单次请�
 boolean exhausted = agent.getTrace(session).isMaxTurnsReached(); // 是否用尽回合（不限时恒为 false）
 ```
 
-> 4.2.1 起移除了 `autoRethink`（达到 80% 回合时自动续航并插入反思提示），`Builder.autoRethink(...)` / `ReActOptionsAmend.autoRethink(...)` 保留为空操作并标记 `@Deprecated`；`maxTurns` 的缺省值由 `8` 改为不限。
+> 4.3.0 起移除了 `autoRethink`（达到 80% 回合时自动续航并插入反思提示），`Builder.autoRethink(...)` / `ReActOptionsAmend.autoRethink(...)` 保留为空操作并标记 `@Deprecated`；`maxTurns` 的缺省值由 `8` 改为不限。
 
 ## 四、使用示例
 
@@ -466,7 +466,7 @@ AgentI18n.setDefaultLocale(Locale.ENGLISH);
 ```java
 ReActAgent agent = ReActAgent.of(chatModel)
     .defaultInterceptorAdd(new StopLoopInterceptor(3, 8)            // 重复 3 次即判定，窗口 8
-            .excludeTools("task_wait", "bash_wait"))                // 4.2.1：这些工具不参与循环检测
+            .excludeTools("task_wait", "bash_wait"))                // 4.3.0：这些工具不参与循环检测
     .build();
 ```
 
@@ -487,7 +487,7 @@ ReActAgent agent = ReActAgent.of(chatModel)
     .build();
 ```
 
-4.2.1 的变化：
+4.3.0 的变化：
 
 * **只按 Token 触发**：不再按消息条数触发。带 `maxMessages` 的构造器、`copyWith(int)`、`setMaxMessages` / `setMessageTriggerFactor` 已弃用（仅为接口兼容保留，不再生效），改用 `new ContextCompressionInterceptor(strategy)` 加 setter；触发比例缺省由 0.75 改为 0.8。
 * **压得更狠、压得更少**：非强制压缩的目标按含固定开销的总量算，`tokenTargetRatio` 缺省由 0.7 降为 0.3（约为窗口的 22%），压缩后少留原文、长时间不再压缩，摘要改写少、缓存更稳。服务端报上下文超长时的强制压缩不受影响。

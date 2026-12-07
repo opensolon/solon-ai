@@ -570,7 +570,7 @@ public class CompressionUtil {
     /**
      * 任务锚点默认 Token 上限
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final int DEFAULT_TASK_ANCHOR_MAX_TOKENS = 1000;
 
@@ -591,7 +591,7 @@ public class CompressionUtil {
      * @param trace     执行轨迹（可为 null）
      * @param maxTokens 任务原文（含之前的请求）的 Token 上限
      * @return 锚点段落；无任务可取时返回空字符串（不抛异常）
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static String taskAnchor(ReActTrace trace, int maxTokens) {
         if (trace == null || maxTokens <= 0) {
@@ -714,21 +714,21 @@ public class CompressionUtil {
      * 拦截器分配给本次压缩结果的 Token 预算（在调用策略期间写入 trace extras，调用结束即清除）。
      * <p>策略可据此把自身摘要限长收紧到拦截器预算以内，避免再被拦截器截断；取不到时按策略自身配置。</p>
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final String SUMMARY_BUDGET_KEY = "agent:compress:summary_budget";
 
     /**
      * 摘要消息元数据：摘要在策略或拦截器处被截断过（用于压缩指标，不发送给模型）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final String META_SUMMARY_TRUNCATED = "_summaryTruncated";
 
     /**
      * 摘要消息元数据：摘要缺少内置模板要求的必写节（如“当前断点”“下一步”；用于压缩指标，不发送给模型）
      *
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static final String META_SUMMARY_INCOMPLETE = "_summaryIncomplete";
 
@@ -737,7 +737,7 @@ public class CompressionUtil {
      *
      * @param trace 执行轨迹（可为 null）
      * @return 预算；未分配（如直接调用策略）时返回 0
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static int summaryBudgetOf(ReActTrace trace) {
         if (trace == null) {
@@ -759,7 +759,7 @@ public class CompressionUtil {
      * @param tokenBudget Token 上限
      * @param locale      占位文案语言（null 时使用默认语言）
      * @return 截断后的文本；未超限时原样返回
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static String truncateHeadTail(String text, int tokenBudget, Locale locale) {
         if (text == null || ENCODING.countTokens(text) <= tokenBudget) {
@@ -847,7 +847,7 @@ public class CompressionUtil {
      * 拼接顺序：leading → 之前的摘要 → userDataPrefix + 新历史 → userDataSuffix。</p>
      *
      * @param leading 前置段落（可为 null 或空）
-     * @since 4.2.1
+     * @since 4.3.0
      */
     public static String compressWithPTLRetry(ChatModel chatModel,
                                               int maxRetries,
