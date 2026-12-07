@@ -114,6 +114,9 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 权限 | `hitlInterceptor(HITLInterceptor)` | 引擎自建 | 不配时构造期自建，默认只绑 `BashToolStrategy` 到 `bash` 与 `bash_start` |
 | 子代理 | `subagentEnabled(Boolean)` | `true` | 子代理委派功能（`task` / `task_start` / `task_wait` / `task_stop`） |
 | 子代理 | `subagentDefaultConcurrency(Integer)` | `5` | 子代理默认并发上限（`1~10`，`0`=未设置取默认 5；会话模型配了 `AiConfig#concurrency` 以模型为准，§6.3） |
+| 子代理 | `taskCrossRound(boolean)` | `true` | 后台任务（`task_start`）能否活过父代理本轮；`false` = 本轮结束即取消（§6.3「后台任务的生命周期」） |
+| 子代理 | `taskCompletionDelivery(TaskCompletionDelivery)` | `WAKEUP` | 后台任务完成后：`WAKEUP` 会话空闲时开一轮通知；`QUIET` 不开轮，留到下一次推理前送达 |
+| 子代理 | `taskMaxConsecutiveWakes(int)` | `0`（不限） | 连续由任务通知开轮的上限，用户输入后清零；运行期用 `engine.setTaskMaxConsecutiveWakes(n)` 调整（§6.3） |
 | 子代理 | `disallowedAgentsAdd(String... / Collection)` | 空 | 按名字禁用子代理（内置的、自定义的都适用；SERVER 下只能这样或在 `onAttach` 里改，§6.1） |
 | 工具 | `bashAsyncEnabled(Boolean)` | `false` | Bash 异步执行 |
 | 重试 | `apiRetries` / `mcpRetries` / `modelRetries` | 各 `3` | OpenAPI / MCP / 模型调用重试次数 |
@@ -128,6 +131,10 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 前缀 | `agentPrefix(String)` | `"@"` | 子代理提及前缀，支持多字符（§5.5） |
 | 刹车 | `stopLoopInterceptor(StopLoopInterceptor)` | `StopLoopInterceptor(3, 8).excludeTools("task_wait", "bash_wait")` | 重复调用刹车；不配时构造期自建，并排除两个合法的长轮询工具（同参反复等待不算死循环）。自定义的拦截器不替你排除，需要时自己调 `excludeTools(...)` |
 | 受理 | `admissionTimeoutMs(Long)` | `60000` | `handle` 返回 `TASK` 后占位的时限（§3.6） |
+| 程序轮 | `programDispatchTimeoutMs(long)` | `30000` | 程序收件箱交给派发器后，等待其调 `handle` 的时限；超时退回队首，旧票据作废（§4.9） |
+| 程序轮 | `programSweepIntervalMs(long)` | `2000` | 收件箱巡检周期（处理派发超时、延时重派）；`0` = 关闭巡检，仅测试用 |
+| 程序轮 | `programMaxQueuedPerSession(int)` | `32` | 每个会话最多排队的程序条目，超出的投递以 `DROPPED(overflow)` 结束并记 WARN |
+| 程序轮 | `programHeadlessMaxThreads(int)` | `64` | 程序派发与无头执行共用的工作线程上限（按需创建，空闲 30 秒回收） |
 | 存储 | `stateSource(MountSource)` | `<workspace>/<harnessHome>` 本地目录 | harness 状态来源（会话级状态、goal 索引、loop 任务等），模型不可见 |
 | 语言 | `locale(Locale)` | `null`（全局默认语言，中文） | 引擎实例的默认语言：输入没带语言时用它；goal 后台轮次先用目标创建时记下的语言，没有才用它；loop 后台轮次总是用它（§1.5） |
 | 服务端 | `deployMode(DeployMode)` | `STANDALONE` | 部署模式（本机单用户 / 多租户服务端）；`SERVER` 的缺省见本表「服务端为」各项，完整对照见 [SAAS.md](docs/SAAS.md) §2.1 |
@@ -198,7 +205,7 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/").stateSource(stateSrc) /* 
 
 ```java
 SessionStatus st = engine.status(session);        // 运行流 / HITL / 受理窗口 / 取消代数 + 各插件贡献的键
-boolean idle     = engine.isIdle(session);        // 不占用且无积压
+boolean idle     = engine.isIdle(session);        // 不占用、无积压，且程序收件箱没有待派发 / 进行中的条目
 boolean occupied = st.isOccupied();               // 不该开新回合（含 HITL 挂起、受理占位）
 ```
 
@@ -1029,10 +1036,31 @@ o.afterRun(() -> drain(session));      // drain 内部用 queue 的 claim 拿队
 
 ### 4.9 程序轮次：后台 / 定时任务
 
+后台发起的一轮（定时器、调度器、外部事件）有两种写法。
+
+**推荐：投进程序收件箱**（goal、loop、后台任务完成通知都走这条路）：
+
 ```java
-// 调度线程上跑一轮：不识别命令与提及，忙时拒绝（不进积压）
+CompletableFuture<RoundResult> f = engine.submitProgram(session,
+        ProgramRound.of("scheduler", () ->                      // 派发那一刻才渲染；返回 null = 已过期，丢弃
+                Rendered.of(HarnessInput.ofProgram(session, prompt, "scheduler")
+                        .locale(engine.getLocale())))          // 语言跟着创建这一轮的上下文走
+            .coalesce("daily-report")                           // 可选：同会话、同通道仍在排队的同键条目只保留一条
+            .whenBusy(ProgramRound.WhenBusy.DROP));             // 可选：现在派不了就丢弃（缺省 REQUEUE 排队）
+
+RoundResult r = f.get();   // COMPLETED / MAX_TURNS / SUSPENDED / CANCELLED / FAILED / DROPPED
+```
+
+- **用户优先**：会话被占用（含待审批）或有用户积压时不派发；同一会话一次只派一条，先进先出。用户输入不会被待派发的程序条目挡住。
+- **没人认领时**：缺省 `WhenUnclaimed.RUN_HEADLESS`，由引擎在后台线程跑完，事件不往外推；`WhenUnclaimed.SKIP` = 没有派发器认领就不投。
+- **要把这类轮次显示给用户**：宿主注册一个派发器 `engine.addProgramDispatcher(channel, claim, in -> pool.execute(() -> route(engine.handle(in))))`，`route` 就是处理用户输入的那个方法。派发器不得阻塞；收到的 `in` 带着派发票据，要原样交给 `handle`，不要重建；拿到 `TASK` 不执行就 `discard()`。`ProgramDispatcher#held(...)` 在后台任务达到连续唤醒上限、本次不开轮时回调，只用于展示（§6.3）。用 `HarnessHost` 时由骨架自动注册（[host README §6](../solon-ai-harness-host/README.md)）。
+- **结果**：`getFinalText()` / `getTotalTokens()` / `getSucceededTools()` / `getError()`；`isStarted()` 表示已到首次推理；`DROPPED` 时看 `getDropCause()`（`stale` / `busy` / `overflow` / `unclaimed` / `rejected:<code>` 等）。用户停止、`/clear`、删除会话、引擎关闭时，排队中的条目以 `CANCELLED` 结束。
+
+**直接调 `handle`**（调用方自己等结果、不需要排队和派发器）：
+
+```java
 InputOutcome o = engine.handle(HarnessInput.ofProgram(session, prompt, "scheduler")
-        .locale(engine.getLocale()));          // 语言跟着创建这一轮的上下文走
+        .locale(engine.getLocale()));
 
 if (o.getKind() == InputOutcome.Kind.TASK) {
     String text = o.call().getContent();
@@ -1041,7 +1069,7 @@ if (o.getKind() == InputOutcome.Kind.TASK) {
 }
 ```
 
-这是 goal / loop 缺省执行器的形态。注意几点：`isProgram()` 为 true；`whenBusy` 固定 `REJECT`；`outcome.isDispatched()` 表示「程序派发线程上的一轮」（积压续发），此时引擎不会因为「有积压」而延后。
+两种写法的共同点：`isProgram()` 为 true；不识别命令，缺省也不解析 `@子代理`（提示词就是用户原文时可在产出方 `.agentAware(true)`，loop 就是这样）；直接 `handle` 时忙则 `REJECTED(busy)`，不进积压。`outcome.isDispatched()` 只表示「积压续发线程上的一轮」，与程序收件箱无关。
 
 ### 4.10 多租户服务端（SERVER）
 
@@ -1060,7 +1088,7 @@ HarnessEngine engine = HarnessEngine.of(wsRoot, ".solon/")
 engine.handle(HarnessInput.of(session, text).principal(userId));
 ```
 
-- 引擎池 `HarnessEnginePool`（也在 core）按 key 管理多个引擎实例，回收前用 `engine.isQuiescent()` 判断是否还有后台工作（已受理未结束的请求、仍在执行的子任务、各扩展的后台工作如活跃 goal / 定时任务）：
+- 引擎池 `HarnessEnginePool`（也在 core）按 key 管理多个引擎实例，回收前用 `engine.isQuiescent()` 判断是否还有后台工作（已受理未结束的请求、程序收件箱里待派发或进行中的条目、仍在执行的子任务、各扩展的后台工作如活跃 goal / 定时任务）：
 
 ```java
 HarnessEnginePool pool = HarnessEnginePool.builder(key -> buildEngine(key))
@@ -1714,10 +1742,12 @@ org.noear.solon.ai.harness
 ├── HarnessResult                 插件写门面与管理入口的统一结果（粗码 OK / NOT_FOUND / NOT_OWNER / DISABLED / FULL / INVALID / CONFLICT / FORBIDDEN + 可空细分码 getReason + 建议 HTTP 状态码 httpStatus()）
 ├── HarnessEnginePool             引擎池（按 key 管理多引擎、空闲回收）
 ├── InputPipeline / SessionControl / AdmissionGate / AdmissionDecision / AdmittedRequest / HarnessInterrupts   受理、装配与停流实现（包内，不是 API）
+├── ProgramInbox / TaskNoticeProgram   程序收件箱与后台任务通知的投递（包内；对外入口是 HarnessEngine#submitProgram / addProgramDispatcher）
 │
 ├── input/                        输入层：HarnessInput ★、InputOutcome ★（六态）、InputAttachments、InputOrigin、BusyPolicy、RejectReason、AgentMentions
+├── inbox/                        程序轮次：ProgramRound / Rendered / RoundResult / ProgramDispatcher（只依赖 input）
 ├── command/                      命令框架：Command / CommandInput / CommandOutput / CommandRegistry / CommandDispatcher、Markdown 命令、builtin/
-├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent / TaskNoticeEvent、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
+├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent / TaskNoticeEvent / TaskCompletionDelivery、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
 ├── scope/                        输入级作用域：InputScope / ScopeGuardInterceptor
 ├── spi/                          插件能力接口（只放接口，可带静态槽位访问方法）：InputBacklog / RunDispatch
 ├── session/                      会话事实与归属：SessionStatus / HarnessAttrs / SessionSelections；SessionOwnership / OwnerCheck / NotOwnerException

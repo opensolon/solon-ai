@@ -135,7 +135,7 @@ stateDiagram-v2
 |---|---|
 | 程序轮派发 | 首次绑定引擎时，`HarnessHost` 注册一个通用 dispatcher（注册名 `host`），将匹配的程序轮输入交给正常的 `submit` 链路。`Builder.programRuns(...)` 缺省开启，可用谓词限定会话；设为 `false` 时不注册 dispatcher，也不做下述恢复；没有匹配 dispatcher 的 goal 轮由引擎无头运行 |
 | 重启恢复 | dispatcher 注册后调用 `goal.recover(...)`，按状态来源的 `goal/active/` 索引只恢复过滤命中的会话（只挂调度、不立即跑），索引读失败时后台退避重试 |
-| 输出 | 与用户轮次共用呈现链：`HostSink#open`、`RunSink` 的流式回调以及 `HostSink#runFinished`。goal 轮的 `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `goal`，输入来源为 `InputOrigin.channel("goal")` |
+| 输出 | 与用户轮次共用呈现链：`HostSink#open`、`RunSink` 的流式回调以及 `HostSink#runFinished`。goal 轮的 `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `GoalExtension.SOURCE_GOAL`（值为 `"goal"`，按常量比较），输入来源为 `InputOrigin.channel(GoalExtension.SOURCE_GOAL)`。不要在 `Builder.input` 里把来源改写成展示名，展示名在展示层转换 |
 | 语言 | goal 将目标语言写入本轮输入；未指定时用引擎语言，再到全局默认语言。通过 `host.submit` 发 `/goal` 时可用 `HarnessInput.locale(...)` 指定用户语言；已有目标可用 `GoalPatch.locale(...)` 改语言（不调或传 null = 保持） |
 | 轮次结算 | 引擎结算 `RoundResult`，goal 自行统计证据、Token、轮次及错误（见 1.3–1.5）。`HostSink` 看到的 `RunOutcome` 用于呈现，不是 goal 的结算输入 |
 | 停止 | 用户停止会话（`host.interrupt`）先暂停 goal 并摘调度，再停流；程序停流（`RunHandle.cancel()`、`admin.interrupt(sid, CANCEL_STREAM)`）不改 goal 状态。取消的轮次不计错误 |
@@ -185,7 +185,7 @@ final class GoalAwareSink implements HostSink {
 
     @Override
     public void runFinished(HostRun run, RunOutcome o) {
-        if (run.isProgram() && "goal".equals(run.getProgramChannel()) && o.getResultText() != null) {
+        if (run.isProgram() && GoalExtension.SOURCE_GOAL.equals(run.getProgramChannel()) && o.getResultText() != null) {
             push(run.getSessionId(), "[goal] " + o.getResultText());   // 后台轮次的结果
         }
     }
@@ -934,3 +934,4 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 15. **重启恢复用 `recover`，不要用 `resume`**：`recover()` / `recover(sessionFilter)` / `recover(sessionIds, statusReader)` 只挂调度，不让首轮立即到期；`resume` 用于恢复 `PAUSED` / `BLOCKED`。开启 `programRuns` 时由 `HarnessHost` 按会话过滤范围恢复。
 16. **`stopper` 只负责「怎么停」**：`update` 的停流时序由门面完成；停不稳返回 `CONFLICT`（goal 保持暂停，可重试）。
 17. **`BudgetThresholds` 为包内类型**：宿主只能通过 `Builder.budget(...)` 配置阈值。
+18. **goal 轮不解析 `@子代理`**：每轮提示词由框架拼装（目标原文不在开头），程序输入关闭命令与提及识别，各入口一致；目标里写的 `@名字` 只是普通文本。想让某个子代理参与，在目标里写明让模型委派给它。宿主按来源识别 goal 轮时用 `GoalExtension.SOURCE_GOAL`，不要写裸字符串。

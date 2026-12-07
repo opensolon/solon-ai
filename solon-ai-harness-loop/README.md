@@ -95,7 +95,7 @@ Loop 每轮把任务语言写进程序输入；解析顺序为「任务语言 > 
 |---|---|
 | 登记派发器 | 每个 `HarnessHost` 首次取到某个引擎时（`host.warmup` 或首次使用该租户），在该引擎登记一个标识为 `host` 的 `ProgramDispatcher`，不是为 Loop 单独登记。`programRuns(...)` 缺省接管全部会话；`programRuns(sid -> ...)` 只认领命中的会话；`programRuns(false)` 不登记。没有派发器认领的 Loop 轮次由引擎无头执行 |
 | 跑一轮 | Loop 先查询已有会话，成功投递后，派发器把收件箱交来的原 `HarnessInput` 异步交给 `host.submit`，走统一受理与开流路径。忙时不把 Loop 轮次加进积压 |
-| 回调 | 与用户轮次共用 `HostSink` / `RunSink` 链（打开、准备、事件、终态）；`run.isProgram()` 为 true，`run.getProgramChannel()` 为 `loop`，`run.getInput().getOrigin()` 为 `channel("loop")`。派发器标识 `host` 不会替换程序来源 `loop` |
+| 回调 | 与用户轮次共用 `HostSink` / `RunSink` 链（打开、准备、事件、终态）；`run.isProgram()` 为 true，`run.getProgramChannel()` 为 `LoopExtension.SOURCE_LOOP`（值为 `"loop"`，按常量比较），`run.getInput().getOrigin()` 为 `channel(LoopExtension.SOURCE_LOOP)`。派发器标识 `host` 不会替换程序来源 `loop` |
 | 结论 | Host 用 `RunOutcome` 展示宿主终态；Loop 调度线程等待引擎收件箱的 `RoundResult`，不依赖宿主翻译结果（见 7.5） |
 | 停止 | `host.interrupt` / `admin.interrupt` 同样能停掉到点的一轮（被停的一轮按 skip 计，不计错误） |
 | 续发 | 本轮结束后自动续发积压（本轮占用期间用户发来的消息、延后的 `/loop` 命令） |
@@ -123,7 +123,7 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 final class ProgramAwareSink implements HostSink {
     @Override
     public void runFinished(HostRun run, RunOutcome o) {
-        if (run.isProgram() && "loop".equals(run.getProgramChannel())
+        if (run.isProgram() && LoopExtension.SOURCE_LOOP.equals(run.getProgramChannel())
                 && o.isCompleted() && !o.isAbnormal()
                 && o.getResultText() != null && !o.getResultText().trim().isEmpty()) {
             notices.add(run.getSessionId(), "[定时任务] " + o.getResultText());   // 按会话 ID 找到接收人
@@ -955,5 +955,5 @@ Loop 在构造 `HarnessInput.ofProgram` 时写入本轮语言。`/loop` 从命�
 9. **删除会话**：经 `engine.removeSession(sessionId)` 触发 `onSessionRemove`，自动删除该会话全部任务；L0 下用 `host.closeSession(...)`（见 [host README §7.2](../solon-ai-harness-host/README.md#72-会话的开通与删除)）。
 10. **无 JobManager**：不自动触发；测试可显式 `jobManager(null)`，需要试跑时仍可手动 `trigger`。
 11. **`setEnabled(false)` 不停任务，也没有「只关命令」的开关**：只关闭 `loop_*` 工具，`/loop`、门面与已有任务继续运行；要停任务请 `pause` / `remove`。Builder 没有 `commandEnabled` 之类的选项，`onAttach` 里总会注册 `/loop`（幂等）；不想提供 loop 能力就不装配本插件。`engine.setExtensionEnabled(loop, false)` 对本插件的效果与 `loop.setEnabled(false)` 相同（另外会重建主代理），但它同样受 `runtimeMutable` 限制（SERVER 模式 build 之后抛 `IllegalStateException`），且未加入引擎的扩展会先被加入再直接返回；初始就停用工具时，在装配前调 `loop.setEnabled(false)`。
-12. **程序输入**：来源为 `loop`，提示词不解析命令与 @提及；无人认领时由引擎无头执行。任务记账统一依据 `RoundResult`（7.5）。
+12. **程序输入**：来源为 `LoopExtension.SOURCE_LOOP`（`"loop"`）；提示词不按命令识别，但会解析开头的 `@子代理`（提示词就是用户写的原文，`@reviewer 检查昨天的提交` 会交给 reviewer 执行，各入口一致）；无人认领时由引擎无头执行。任务记账统一依据 `RoundResult`（7.5）。
 13. **只有 builder**：`LoopExtension` 没有公开构造器，统一 `LoopExtension.builder()...build()`；job 名前缀按实例自动生成，无需传标识（1.2）。

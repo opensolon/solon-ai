@@ -1144,6 +1144,7 @@ assertEquals(404, host.submit("acme", "ghost", HarnessInput.of("x")).httpStatus(
 | `notOwner(input, owner)` | 会话 | 会话由其它节点持有 | 链到 `rejected(NOT_OWNER)` |
 | `hitl(input, cards)` | 会话 | 运行流因审批挂起时、或一次审批后本批仍有未决卡时 | 无 |
 | `hitlExpired(input)` | 会话 | 审批决策已失效，未续流 | 记 WARN |
+| `taskHeld(tenant, sessionId, report)` | 会话 | 后台任务已完成，但连续自动唤醒已达上限、本次不开轮；只用于展示「有结果待送达」，同一批可能多次回调（§6.1） | 记 INFO |
 | `open(run)` | 轮次 | 一轮开始（每轮一次，调用线程上）；返回本轮的 `RunSink`。**只建对象，不要输出** | `RunSink.forwardTo(this, run)` |
 | `event(run, event)` | 轮次 | 缺省 `RunSink` 转来的流事件 | DEBUG 日志 |
 | `runFinished(run, outcome)` | 轮次 | 缺省 `RunSink` 转来的终态（恰好一次） | 无 |

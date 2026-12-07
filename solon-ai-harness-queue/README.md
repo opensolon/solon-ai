@@ -77,7 +77,7 @@ sequenceDiagram
 | 核心契约 | 本插件的实现 |
 |---|---|
 | `spi.InputBacklog#offer(session, HarnessInput)` | 由引擎 `handle` 在忙时调用（宿主不必调）；保存正文、来源（null 时按 `InputOrigin.NONE`）、`selectedModel`、子代理（explicitAgent 优先，否则 selectedAgent）、宿主域属性 `getAttrs()` 与输入快照；受开关控制，返回位置（从 1 计）或 `-1`（满 / 超长 / 停用，引擎据此返回 `REJECTED("backlog_unavailable")`）；先登记积压索引、再入队（见 6.3） |
-| `spi.InputBacklog#hasPending` | `pendingSize(session) > 0`，事实口径，不受开关影响；引擎 `handle` 受理判定的先进先出与 `isIdle` 依赖它 |
+| `spi.InputBacklog#hasPending` | `pendingSize(session) > 0`，事实口径，不受开关影响；引擎 `handle` 受理判定的先进先出与 `isIdle` 依赖它；程序收件箱（goal / loop / 后台任务通知）也依赖它——有用户积压时不派发程序轮次，积压先续发完（用户优先，见 [core README §4.9](../solon-ai-harness-core/README.md)）。程序轮次不进本队列，不出现在 `/queue` 列表里 |
 | `HarnessExtension#contributeSessionStatus` | 贡献 `QueueExtension.STATUS_PENDING`（待执行数） |
 | `HarnessExtension#onSessionInterrupt` | 清空待执行、作废运行中那条的登记并递增代际（清理类，不判开关）；这是「作废全部」的唯一入口，门面不单独提供 |
 | `HarnessExtension#onSessionRemove` | 注销该会话的积压索引（队列本体存在会话里，随会话一起消失） |
