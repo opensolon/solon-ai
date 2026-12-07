@@ -64,7 +64,7 @@ public class AgentFactory {
             selectedModel = agentDefinition.getModel();
         }
 
-        ChatModel chatModel = engine.getModelOrDefInstance(selectedModel);
+        ChatModel chatModel = engine.getChatModelOrDefault(selectedModel);
         AgentDefinition.Metadata metadata = agentDefinition.getMetadata();
         boolean isMain = AgentDefinition.AGENT_MAIN.equals(agentDefinition.getMetadata().getName());
         ReActAgent.Builder builder = ReActAgent.of(chatModel);

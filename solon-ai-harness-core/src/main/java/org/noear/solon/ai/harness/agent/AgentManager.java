@@ -122,10 +122,19 @@ public class AgentManager {
                 && disallowedAgents.contains(definition.getName()) == false;
     }
 
+
+    /**
+     * @deprecated 4.3.0 {@link #getAgentOrNull(String)}
+     */
+    @Deprecated
+    public AgentDefinition getAgentOrNil(String agentName) {
+        return getAgentOrNull(agentName);
+    }
+
     /**
      * 获取可用的代理（不存在或不可用时为 null）
      */
-    public AgentDefinition getAgentOrNil(String agentName) {
+    public AgentDefinition getAgentOrNull(String agentName) {
         // 内置与运行时注册的代理优先；挂载代理按当前目录读取，避免刷新后返回旧定义。
         // 优先的那条不可用时不再往后找：同名定义标了 enabled: false 就是要停用它。
         AgentDefinition definition = agentMap.get(agentName);
@@ -146,7 +155,7 @@ public class AgentManager {
      * @throws IllegalArgumentException 不存在或不可用
      */
     public AgentDefinition getAgent(String agentName) {
-        AgentDefinition definition = getAgentOrNil(agentName);
+        AgentDefinition definition = getAgentOrNull(agentName);
         if (definition == null) {
             throw new IllegalArgumentException("Agent not found or disabled: " + agentName);
         }

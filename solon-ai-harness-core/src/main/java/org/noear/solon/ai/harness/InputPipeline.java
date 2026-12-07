@@ -499,7 +499,7 @@ final class InputPipeline {
 
         final String realModelName = resolveSessionModelName(session, input.getSelectedModel());
         if (realModelName != null) {
-            final ChatModel chatModel = engine.getModelOrDefInstance(realModelName);
+            final ChatModel chatModel = engine.getChatModelOrDefault(realModelName);
             if (chatModel != null) {
                 request.options(o -> o.chatModel(chatModel));
             }

@@ -1664,7 +1664,7 @@ public class TaskTalent extends AbsTalent {
 
     /** 会话模型的 concurrency（0 = 未设置）；模型不可解析时同样返回 0，走默认值 */
     private int concurrencyOf(String sessionModel) {
-        ChatConfig config = engine.getModelOrDef(sessionModel);
+        ChatConfig config = engine.getModelOrDefault(sessionModel);
         return config == null ? 0 : config.getConcurrency();
     }
 

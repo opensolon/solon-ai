@@ -7,7 +7,6 @@ import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.react.ReActAgent;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.ChatConfig;
-import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
 import org.noear.solon.ai.harness.session.SessionSelections;
 import org.noear.solon.ai.harness.permission.PermissionContext;
@@ -21,10 +20,8 @@ import java.lang.reflect.Field;
 import java.net.Proxy;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -231,7 +228,7 @@ class HarnessEngineAccessorTest {
         assertNull(e.getCacheControl());
         assertNull(e.getHttpProxy());
         assertNull(e.getHttpCustomize());
-        assertNull(e.getModelOrNil("none"));
+        assertNull(e.getModelOrNull("none"));
     }
 
     @Test
@@ -263,14 +260,14 @@ class HarnessEngineAccessorTest {
         assertEquals(2, e.getModels().size());
         assertTrue(e.hasModel("a"));
 
-        assertNotNull(e.getModelOrNil("a"));
+        assertNotNull(e.getModelOrNull("a"));
         // 未知模型：nil 变体返回 null
-        assertNull(e.getModelOrNil("zzz"));
+        assertNull(e.getModelOrNull("zzz"));
 
         e.setDefaultModel("a");
-        assertSame(e.getModelOrDef("a"), e.getModelOrNil("a"));
+        assertSame(e.getModelOrDefault("a"), e.getModelOrNull("a"));
         // def 未知模型回落默认
-        assertEquals("a", e.getModelOrDef("zzz").getNameOrModel());
+        assertEquals("a", e.getModelOrDefault("zzz").getNameOrModel());
 
         e.removeModel("b");
         assertFalse(e.hasModel("b"));
@@ -296,15 +293,15 @@ class HarnessEngineAccessorTest {
         e.addModel(disabled);
 
         // 唯一模型被禁用：显式名与"未知名回落"都取不到
-        assertNull(e.getModelOrNil("off"));
-        assertNull(e.getModelOrDef("off"));
-        assertNull(e.getModelOrDef("unknown"));
-        assertNull(e.getModelOrDefInstance("off"));
+        assertNull(e.getModelOrNull("off"));
+        assertNull(e.getModelOrDefault("off"));
+        assertNull(e.getModelOrDefault("unknown"));
+        assertNull(e.getChatModelOrDefault("off"));
 
         // 加入启用模型后，回落跳过禁用项直接命中它
         e.addModel(model("on"));
-        assertEquals("on", e.getModelOrDef("off").getNameOrModel());
-        assertEquals("on", e.getModelOrDef("unknown").getNameOrModel());
+        assertEquals("on", e.getModelOrDefault("off").getNameOrModel());
+        assertEquals("on", e.getModelOrDefault("unknown").getNameOrModel());
     }
 
     @Test
@@ -315,11 +312,11 @@ class HarnessEngineAccessorTest {
         e.addModel(model("b"));
         e.setDefaultModel("a");
         // 禁用默认模型：不应继续返回它，而应向后回落到 b
-        e.getModelOrNil("a"); // 确认已注册
+        e.getModelOrNull("a"); // 确认已注册
         e.removeModel("a");
         e.addModel(disable(model("a")));
 
-        assertEquals("b", e.getModelOrDef(null).getNameOrModel());
+        assertEquals("b", e.getModelOrDefault(null).getNameOrModel());
     }
 
     private static ChatConfig disable(ChatConfig c) {
@@ -333,11 +330,11 @@ class HarnessEngineAccessorTest {
         e.addModel(withEndpoint("i1"));
         e.setDefaultModel("i1");
 
-        assertNotNull(e.getModelOrNilInstance("i1"));
-        assertNull(e.getModelOrNilInstance("nope"));
-        assertNotNull(e.getModelOrDefInstance("i1"));
+        assertNotNull(e.getChatModelOrNull("i1"));
+        assertNull(e.getChatModelOrNull("nope"));
+        assertNotNull(e.getChatModelOrDefault("i1"));
         // def 变体在未知模型时回落默认
-        assertNotNull(e.getModelOrDefInstance("nope"));
+        assertNotNull(e.getChatModelOrDefault("nope"));
     }
 
     private static ChatConfig withEndpoint(String name) {

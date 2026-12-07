@@ -1133,32 +1133,64 @@ public class HarnessEngine {
         return Collections.unmodifiableCollection(options.getModels().values());
     }
 
+    public ChatConfig getModelOrNull(String name) {
+        return options.getModelOrNull(name);
+    }
+
+    public ChatConfig getModelOrDefault(String name) {
+        return options.getModelOrDefault(name);
+    }
+
+    public ChatModel getChatModelOrNull(String name) {
+        ChatConfig tmp = options.getModelOrNull(name);
+
+        if (tmp == null) {
+            return null;
+        } else {
+            return tmp.toChatModel();
+        }
+    }
+
+    public ChatModel getChatModelOrDefault(String name) {
+        ChatConfig tmp = options.getModelOrDefault(name);
+
+        if (tmp == null) {
+            return null;
+        } else {
+            return tmp.toChatModel();
+        }
+    }
+
+    /**
+     * @deprecated 4.3.0 {@link #getModelOrNull(String)}
+     */
+    @Deprecated
     public ChatConfig getModelOrNil(String name) {
-        return options.getModelOrNil(name);
+        return getModelOrNull(name);
     }
 
-    public ChatModel getModelOrNilInstance(String name) {
-        ChatConfig tmp = options.getModelOrNil(name);
-
-        if (tmp == null) {
-            return null;
-        } else {
-            return tmp.toChatModel();
-        }
-    }
-
+    /**
+     * @deprecated 4.3.0 {@link #getModelOrDefault(String)}
+     */
+    @Deprecated
     public ChatConfig getModelOrDef(String name) {
-        return options.getModelOrDef(name);
+        return getModelOrDefault(name);
     }
 
-    public ChatModel getModelOrDefInstance(String name) {
-        ChatConfig tmp = options.getModelOrDef(name);
+    /**
+     * @deprecated 4.3.0 {@link #getChatModelOrNull(String)}
+     */
+    @Deprecated
+    public ChatModel getModelOrNilInstance(String name) {
+        return getChatModelOrNull(name);
+    }
 
-        if (tmp == null) {
-            return null;
-        } else {
-            return tmp.toChatModel();
-        }
+    /**
+     * @deprecated 4.3.0 {@link #getChatModelOrDefault(String)}
+     */
+    @Deprecated
+    public ChatModel getModelOrDefInstance(String name) {
+        return getChatModelOrDefault(name);
     }
 
     public String getDefaultModel() {
@@ -2252,7 +2284,7 @@ public class HarnessEngine {
         if (Assert.isEmpty(agentName)) {
             return null;
         }
-        return agentManager.getAgentOrNil(agentName);
+        return agentManager.getAgentOrNull(agentName);
     }
 
     /**

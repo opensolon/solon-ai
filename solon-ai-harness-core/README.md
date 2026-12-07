@@ -1259,7 +1259,7 @@ engine.getAgentManager().addAgent(AgentDefinition.builder()
 
 可用的判定（`AgentManager#isAvailable`）：定义没有标 `enabled: false`，且名字不在禁用名单里。不可用的子代理：
 
-- `getAgents()` 不列出（模型看到的 `<available_agents>`、CLI 补全等都看不到），`getAgent` 抛异常，`getAgentOrNil` 与 `engine.resolveAgent` 返回 `null`；
+- `getAgents()` 不列出（模型看到的 `<available_agents>`、CLI 补全等都看不到），`getAgent` 抛异常，`getAgentOrNull` 与 `engine.resolveAgent` 返回 `null`；
 - 按名字也调不到：`task` / `task_start` 报找不到子代理，`@提及`、`explicitAgent`、`selectedAgent` 视为无效，**整段回落主代理**。宿主若程序化指定某个子代理（如 `selectedAgent("git-summary")`），调用前应先判 `engine.resolveAgent(session, name) != null`，否则会悄悄由主代理执行；
 - 运行时注册的同名定义不可用时，不再往挂载目录里找：同名覆盖文件写 `enabled: false` 就是停用该代理（含内置代理）；
 - `hasAgent` 仍按「名字已被占用」判断（含不可用的定义）；

@@ -310,8 +310,8 @@ class HarnessOptionsAccessorTest {
         HarnessOptions o = fresh();
 
         // 空表：任何查询都返回 null
-        assertNull(o.getModelOrNil("a"));
-        assertNull(o.getModelOrDef("a"));
+        assertNull(o.getModelOrNull("a"));
+        assertNull(o.getModelOrDefault("a"));
 
         org.noear.solon.ai.chat.ChatConfig m1 = new org.noear.solon.ai.chat.ChatConfig();
         m1.setName("m1");
@@ -319,24 +319,24 @@ class HarnessOptionsAccessorTest {
         o.addModel(m1);
 
         assertTrue(o.hasModel("m1"));
-        assertNotNull(o.getModelOrNil("m1"));
+        assertNotNull(o.getModelOrNull("m1"));
 
         // 空名 → getModelOrNil 返回 null，getModelOrDef 回落到默认
-        assertNull(o.getModelOrNil(""));
-        assertNull(o.getModelOrNil(null));
-        assertNotNull(o.getModelOrDef(""));
-        assertNotNull(o.getModelOrDef(null));
+        assertNull(o.getModelOrNull(""));
+        assertNull(o.getModelOrNull(null));
+        assertNotNull(o.getModelOrDefault(""));
+        assertNotNull(o.getModelOrDefault(null));
 
         // 未知名 → nil 为 null，def 回落默认
-        assertNull(o.getModelOrNil("nope"));
-        assertNotNull(o.getModelOrDef("nope"));
+        assertNull(o.getModelOrNull("nope"));
+        assertNotNull(o.getModelOrDefault("nope"));
 
         o.setDefaultModel("m1");
-        assertEquals("m1", o.getModelOrDef("nope").getNameOrModel());
+        assertEquals("m1", o.getModelOrDefault("nope").getNameOrModel());
 
         o.removeModel("m1");
         assertFalse(o.hasModel("m1"));
-        assertNull(o.getModelOrDef("nope"));
+        assertNull(o.getModelOrDefault("nope"));
     }
 
     @Test
@@ -349,10 +349,10 @@ class HarnessOptionsAccessorTest {
         o.addModel(m1);
 
         assertTrue(o.hasModel("m1"));
-        assertNull(o.getModelOrNil("m1"), "禁用模型不应被解析为可用模型");
+        assertNull(o.getModelOrNull("m1"), "禁用模型不应被解析为可用模型");
 
         // 回落路径同样跳过 disabled：defaultModel 指向禁用项时继续向后找
-        assertNull(o.getModelOrDef("m1"), "禁用模型不应被回落路径解析为可用模型");
+        assertNull(o.getModelOrDefault("m1"), "禁用模型不应被回落路径解析为可用模型");
     }
 
     // ---------- 服务注入 ----------

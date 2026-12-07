@@ -788,7 +788,7 @@ class HarnessOptions implements NonSerializable {
         return models.containsKey(modelName);
     }
 
-    ChatConfig getModelOrNil(String modelName) {
+    ChatConfig getModelOrNull(String modelName) {
         if (models.isEmpty()) {
             return null;
         }
@@ -805,7 +805,7 @@ class HarnessOptions implements NonSerializable {
         return null;
     }
 
-    ChatConfig getModelOrDef(String modelName) {
+    ChatConfig getModelOrDefault(String modelName) {
         if (models.isEmpty()) {
             return null;
         }
@@ -825,7 +825,7 @@ class HarnessOptions implements NonSerializable {
     /**
      * 获取默认模型配置：优先 defaultModel 指定的，否则取 Map 中第一个启用项
      * <p>
-     * 与显式名路径（{@link #getModelOrNil}）对齐，都跳过 {@code enabled=false} 的配置；
+     * 与显式名路径（{@link #getModelOrNull}）对齐，都跳过 {@code enabled=false} 的配置；
      * 全部禁用或全为 null 时返回 null，由调用方给出明确错误（勿静默构建禁用模型）。
      */
     private ChatConfig getDefaultModelConfig() {

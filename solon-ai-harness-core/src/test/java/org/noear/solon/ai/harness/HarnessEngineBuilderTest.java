@@ -242,7 +242,7 @@ class HarnessEngineBuilderTest {
 
         assertEquals(3, e.getModels().size());
         assertEquals("a", e.getDefaultModel());
-        assertNotNull(e.getModelOrNil("b"));
+        assertNotNull(e.getModelOrNull("b"));
     }
 
     @Test

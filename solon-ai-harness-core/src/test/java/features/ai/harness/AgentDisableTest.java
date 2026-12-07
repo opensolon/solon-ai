@@ -42,7 +42,7 @@ class AgentDisableTest {
     private static void assertUnavailable(HarnessEngine engine, String name) {
         AgentManager am = engine.getAgentManager();
         assertNull(engine.resolveAgent(null, name), name + " 不应可解析");
-        assertNull(am.getAgentOrNil(name));
+        assertNull(am.getAgentOrNull(name));
         assertThrows(IllegalArgumentException.class, () -> am.getAgent(name));
         assertFalse(listed(engine, name), name + " 不应列出");
         assertTrue(am.hasAgent(name), name + " 名字仍算被占用");

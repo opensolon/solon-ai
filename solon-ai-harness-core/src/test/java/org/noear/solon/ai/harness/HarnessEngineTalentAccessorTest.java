@@ -117,7 +117,7 @@ class HarnessEngineTalentAccessorTest {
     void mainModelAndSubagentBuilders() {
         HarnessEngine e = engine();
         assertNotNull(e.getMainModel());
-        assertNotNull(e.getModelOrDefInstance(e.getDefaultModel()));
+        assertNotNull(e.getChatModelOrDefault(e.getDefaultModel()));
         assertNotNull(e.getAgentBuilder(AgentDefinition.builder().name("sub").build()));
     }
 

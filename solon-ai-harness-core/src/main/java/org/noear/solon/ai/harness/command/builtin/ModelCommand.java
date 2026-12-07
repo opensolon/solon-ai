@@ -54,7 +54,7 @@ public class ModelCommand extends AbsCommand {
 
         if ("ls".equals(flag) || flag == null || flag.isEmpty()) {
             String currentModel = engine.getSessionModel(input.getSession());
-            currentModel = engine.getModelOrDef(currentModel).getNameOrModel();
+            currentModel = engine.getModelOrDefault(currentModel).getNameOrModel();
 
             for (String line : formatModels(engine.getModels(), currentModel, locale)) {
                 output.println(output.color(line));
@@ -67,7 +67,7 @@ public class ModelCommand extends AbsCommand {
             output.println(output.color(DIM + "  /model ls" + RESET + "       " + list));
             output.println(output.color(DIM + "  /model <name>" + RESET + "   " + HarnessI18n.get(locale, HarnessI18nKeys.COMMAND_MODEL_HELP_SWITCH)));
         } else {
-            if (engine.getModelOrNil(flag) == null) {
+            if (engine.getModelOrNull(flag) == null) {
                 output.println(output.color(RED + HarnessI18n.fmt(locale, HarnessI18nKeys.COMMAND_MODEL_NOT_FOUND,
                         "name", BOLD + flag + RESET) + RESET));
                 output.println(output.color(DIM + HarnessI18n.get(locale, HarnessI18nKeys.COMMAND_MODEL_SEE_LIST) + RESET));
