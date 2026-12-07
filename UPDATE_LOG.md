@@ -12,7 +12,7 @@
 *  mcp channel 概念改为 transport （并保持兼容）???
 
 
-### v4.2.1
+### v4.3.0
 
 * 添加 solon-ai-core 才能（Talent）按 index 顺序激活，
 * 修复 solon-ai-talent-text2sql Text2SqlTalent 手动 schemaMode 被覆盖问题、支持非只读写操作，补充相关单测
@@ -58,27 +58,27 @@
 
 接口变更对照表（相对 v4.2.0）：
 
-| 旧接口（v4.2.0）                                                        | 新接口（v4.2.1）                                                                | 说明                                   |
-|------------------------------------------------------------------------|--------------------------------------------------------------------------------|----------------------------------------|
-| `CompressionStrategy.compress(chatModel, maxRetries, trace, messagesToCompress)` | `compress(chatModel, maxRetries, trace, messagesToCompress, CompressionContext)` | **不兼容**：自定义策略（含 lambda）要加参数；直接调用内置策略时末尾补 `null` |
+| 旧接口（v4.2.0）                                                        | 新接口（v4.3.0）                                                                                     | 说明                                   |
+|------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|----------------------------------------|
+| `CompressionStrategy.compress(chatModel, maxRetries, trace, messagesToCompress)` | `compress(chatModel, maxRetries, trace, messagesToCompress, CompressionContext)`                     | **不兼容**：自定义策略（含 lambda）要加参数；直接调用内置策略时末尾补 `null` |
 | `new ContextCompressionInterceptor(maxMessages, strategy)` 等三个带 `maxMessages` 的构造器 | `new ContextCompressionInterceptor(strategy)` + `setMaxContextLengthRatio(..)` / `setMaxRetries(..)` | 旧构造器标为弃用，`maxMessages` 不再生效 |
-| `ContextCompressionInterceptor.copyWith(maxMessages)`                  | `ContextCompressionInterceptor.copyWith()`                                     | 旧方法标为弃用                         |
-| `ContextCompressionInterceptor.setMaxMessages(..)` / `setMessageTriggerFactor(..)` | 无                                                                 | 标为弃用，调用不再生效                 |
-| `ReActOptions.getInitialMaxTurns()` / `getInitialMaxSteps()`           | `ReActOptions.getMaxTurns()`                                                   | **不兼容**：旧方法已删除               |
-| `ReActOptions.addMaxTurns(..)`                                         | 无                                                                             | **不兼容**：已删除（不再自动续航）     |
-| `ReActAgent.Builder.autoRethink(..)` / `ReActOptionsAmend.autoRethink(..)` | 无                                                                         | 标为弃用，空操作                       |
-| `ReActOptions.isAutoRethink()`                                         | 无                                                                             | 标为弃用，恒为 true                    |
-| `AgentI18nKeys.REACT_REASON_RETHINK`                                   | `AgentI18nKeys.REACT_REASON_MAX_TURNS`                                         | **不兼容**：常量已改名（资源 key 由 `react.reason.rethink` 改为 `react.reason.max_turns`） |
-| `HarnessEngine.Builder.compressionThreshold(maxMessages, maxContextRatio)` | `HarnessEngine.Builder.compressionThreshold(maxContextRatio)`              | **不兼容**：旧重载已删除               |
-| `HarnessEngine.setCompressionThreshold(maxMessages, maxContextRatio)`  | `HarnessEngine.setCompressionThreshold(maxContextRatio)`                       | 旧方法标为弃用，第一个参数不再生效     |
-| `HarnessEngine.getCompressionMaxMessages()`                            | 无                                                                             | 标为弃用，恒返回 0                     |
-| `HarnessEngine.Builder.autoRethink(..)`                                | 无                                                                             | 标为弃用，空操作                       |
-| `HarnessEngine.isAutoRethink()`                                        | 无                                                                             | 标为弃用，恒为 true                    |
-| `GoalExecutor` / `GoalExtension.addExecutor(...)`                      | 无                                                                             | **不兼容**：goal 统一提交 `ProgramRound`，宿主由 `addProgramDispatcher(...)` 接管 |
-| `LoopExecutor` / `LoopExtension.addExecutor(...)`                      | 无                                                                             | **不兼容**：loop 统一提交 `ProgramRound`，宿主由 `addProgramDispatcher(...)` 接管 |
-| `LoopExtension.Builder.defaultExecutor(boolean)`                      | 无                                                                             | **不兼容**：旧开关已删除；loop 无人认领时由 core 无头执行。`HarnessHost.Builder.programRuns(false)` 只关闭本宿主的认领及首次恢复，不是关闭无头执行的替代开关 |
-| `LoopOutcome`（`done` / `skip` / `failed`、`isDone` / `isSkipped` / `isFailed`、`getText`） | core `RoundResult`（`HarnessEngine.submitProgram(...)` 的异步结算结果） | **不兼容**：`LoopOutcome` 改为包内结算类型，不再由宿主构造或返回；读取程序轮结局用 `getReason()`、`getFinalText()`、`getDropCause()`、`getError()` |
-| `HarnessInput.of(session, text)` / `of(text)`                          | 保留；新增 `HarnessInput.ofUser(session, text)` / `ofUser(text)`               | 向后兼容的明确命名，表示普通（非程序）输入；`ofProgram(...)` 与之对应 |
+| `ContextCompressionInterceptor.copyWith(maxMessages)`                  | `ContextCompressionInterceptor.copyWith()`                                                           | 旧方法标为弃用                         |
+| `ContextCompressionInterceptor.setMaxMessages(..)` / `setMessageTriggerFactor(..)` | 无                                                                                                   | 标为弃用，调用不再生效                 |
+| `ReActOptions.getInitialMaxTurns()` / `getInitialMaxSteps()`           | `ReActOptions.getMaxTurns()`                                                                         | **不兼容**：旧方法已删除               |
+| `ReActOptions.addMaxTurns(..)`                                         | 无                                                                                                   | **不兼容**：已删除（不再自动续航）     |
+| `ReActAgent.Builder.autoRethink(..)` / `ReActOptionsAmend.autoRethink(..)` | 无                                                                                                   | 标为弃用，空操作                       |
+| `ReActOptions.isAutoRethink()`                                         | 无                                                                                                   | 标为弃用，恒为 true                    |
+| `AgentI18nKeys.REACT_REASON_RETHINK`                                   | `AgentI18nKeys.REACT_REASON_MAX_TURNS`                                                               | **不兼容**：常量已改名（资源 key 由 `react.reason.rethink` 改为 `react.reason.max_turns`） |
+| `HarnessEngine.Builder.compressionThreshold(maxMessages, maxContextRatio)` | `HarnessEngine.Builder.compressionThreshold(maxContextRatio)`                                        | **不兼容**：旧重载已删除               |
+| `HarnessEngine.setCompressionThreshold(maxMessages, maxContextRatio)`  | `HarnessEngine.setCompressionThreshold(maxContextRatio)`                                             | 旧方法标为弃用，第一个参数不再生效     |
+| `HarnessEngine.getCompressionMaxMessages()`                            | 无                                                                                                   | 标为弃用，恒返回 0                     |
+| `HarnessEngine.Builder.autoRethink(..)`                                | 无                                                                                                   | 标为弃用，空操作                       |
+| `HarnessEngine.isAutoRethink()`                                        | 无                                                                                                   | 标为弃用，恒为 true                    |
+| `GoalExecutor` / `GoalExtension.addExecutor(...)`                      | 无                                                                                                   | **不兼容**：goal 统一提交 `ProgramRound`，宿主由 `addProgramDispatcher(...)` 接管 |
+| `LoopExecutor` / `LoopExtension.addExecutor(...)`                      | 无                                                                                                   | **不兼容**：loop 统一提交 `ProgramRound`，宿主由 `addProgramDispatcher(...)` 接管 |
+| `LoopExtension.Builder.defaultExecutor(boolean)`                      | 无                                                                                                   | **不兼容**：旧开关已删除；loop 无人认领时由 core 无头执行。`HarnessHost.Builder.programRuns(false)` 只关闭本宿主的认领及首次恢复，不是关闭无头执行的替代开关 |
+| `LoopOutcome`（`done` / `skip` / `failed`、`isDone` / `isSkipped` / `isFailed`、`getText`） | core `RoundResult`（`HarnessEngine.submitProgram(...)` 的异步结算结果）                              | **不兼容**：`LoopOutcome` 改为包内结算类型，不再由宿主构造或返回；读取程序轮结局用 `getReason()`、`getFinalText()`、`getDropCause()`、`getError()` |
+| `HarnessInput.of(session, text)` / `of(text)`                          | 保留；新增 `HarnessInput.ofUser(session, text)` / `ofUser(text)`                                     | 向后兼容的明确命名，表示普通（非程序）输入；`ofProgram(...)` 与之对应 |
 
 
 ### v4.2.0

@@ -224,7 +224,7 @@ public void addProgramDispatcher(String channel, @Nullable Predicate<String> cla
 
 **对外接口数量前后对比：**
 
-| | 现在（4.2.1-SNAPSHOT） | 改后 |
+| | 现在（4.3.0-SNAPSHOT） | 改后 |
 |---|---|---|
 | 宿主要注册的回调 | `TaskTalent.addWakeHandler`、`GoalExtension.addExecutor`、`LoopExtension.addExecutor`（3 套，返回值约定各不相同） | `addProgramDispatcher`（1 个，无返回值）；用 HarnessHost 时为 0 |
 | 宿主要识别的特殊输入 | 来源通道 + `ATTR_TASK_REPORT` | `run.isProgram()` + `TaskNoticeEvent` |
