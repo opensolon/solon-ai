@@ -20,16 +20,30 @@ import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.react.ReActAgent;
 import org.noear.solon.ai.agent.react.ReActRequest;
 import org.noear.solon.ai.agent.react.ReActResponse;
+import org.noear.solon.ai.agent.react.LlmErrorEvent;
+import org.noear.solon.ai.agent.react.ReActOptions;
+import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.chat.message.ChatMessage;
+import org.noear.solon.ai.chat.message.ToolMessage;
+import org.noear.solon.ai.harness.hitl.HitlCard;
+import org.noear.solon.ai.harness.inbox.ProgramRequestState;
+import org.noear.solon.ai.harness.inbox.RoundResult;
+import org.noear.solon.ai.harness.inbox.RoundResult.Reason;
 import org.noear.solon.ai.agent.session.SessionRuns;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.lang.Nullable;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -61,7 +75,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * @author noear
  * @since 4.2.0
  */
-final class AdmittedRequest extends ReActRequest {
+final class AdmittedRequest extends ReActRequest implements ProgramRequestState {
     private static final Logger LOG = LoggerFactory.getLogger(AdmittedRequest.class);
 
     private final AtomicReference<AdmissionGate.Hold> hold = new AtomicReference<>();
@@ -83,16 +97,24 @@ final class AdmittedRequest extends ReActRequest {
     private final TaskTalent taskTalent;
     /** 本请求的会话（父类不公开，这里记一份供收尾用） */
     private volatile AgentSession session;
+    private final ProgramInbox inbox;
+    private final AtomicBoolean programOpened = new AtomicBoolean();
+    private ProgramInbox.Attempt program;
+    private volatile boolean programAttached;
+    private volatile RoundResult programResult;
+    private volatile Throwable programError;
 
     AdmittedRequest(ReActAgent agent,
                     @Nullable Prompt prompt,
                     AtomicInteger activeRuns,
                     Set<AdmissionGate.Hold> admissions,
-                    @Nullable TaskTalent taskTalent) {
+                    @Nullable TaskTalent taskTalent,
+                    ProgramInbox inbox) {
         super(agent, prompt);
         this.activeRuns = activeRuns;
         this.admissions = admissions;
         this.taskTalent = taskTalent;
+        this.inbox = inbox;
     }
 
     @Override
@@ -114,11 +136,133 @@ final class AdmittedRequest extends ReActRequest {
         }
     }
 
+    boolean hasAdmission() {
+        AdmissionGate.Hold current = hold.get();
+        return current != null && current.getAsBoolean();
+    }
+
     /** 登记运行句柄注销后的回调（须在开流 / 调用前登记）。 */
     void addAfterRun(Runnable hook) {
         if (hook != null) {
             afterRunHooks.add(hook);
         }
+    }
+
+    void bindProgram(ProgramInbox.Attempt attempt) {
+        program = attempt;
+    }
+
+    @Override
+    public boolean isProgramCancelled() {
+        return program != null && program.isCancelledBeforeOpen();
+    }
+
+    @Override
+    public Attachment programAttachment() {
+        if (program == null) {
+            return Attachment.NOT_PROGRAM;
+        }
+        return programAttached ? Attachment.ATTACHED : Attachment.NOT_ATTACHED;
+    }
+
+    @Override
+    protected boolean waitForExecutionExit() {
+        return program != null;
+    }
+
+    @Override
+    protected void beforeFirstReason() {
+        // 延迟写入的通知还持有结果领取；普通程序轮仍以受理通过为执行边界。
+        if (deferPromptMessages() && !program.rendered.isStillValid()) {
+            throw new IllegalStateException("Task notice is no longer current");
+        }
+    }
+
+    @Override
+    protected Consumer<ReActTrace> reasonStartObserver() {
+        if (program == null) {
+            return null;
+        }
+        Consumer<ReActTrace> callback = program.rendered.reasonStartCallback();
+        return trace -> {
+            if (callback != null) {
+                callback.accept(trace);
+            }
+            program.markStarted();
+        };
+    }
+
+    @Override
+    protected boolean deferPromptMessages() {
+        return program != null && program.rendered.reasonStartCallback() != null;
+    }
+
+    @Override
+    protected boolean attachRun(AgentSession session, Disposable run, int generation) {
+        if (program == null) {
+            return super.attachRun(session, run, generation);
+        }
+        if (!program.attach(session, run)) {
+            return false;
+        }
+        programAttached = true;
+        return true;
+    }
+
+    @Override
+    protected void onExecutionResult(ReActTrace trace, ReActOptions runOptions) {
+        if (program == null || !program.isStarted() || trace == null || trace.getOptions() != runOptions
+                || isExecutionCancelled()) {
+            return;
+        }
+        Reason reason;
+        Throwable error = null;
+        if (HitlCard.pendingCount(session) > 0) {
+            reason = Reason.SUSPENDED;
+        } else if (trace.getExtra(LlmErrorEvent.TRACE_ERROR_TYPE_KEY) != null || trace.isAbnormal()) {
+            reason = trace.getExtra(LlmErrorEvent.TRACE_ERROR_TYPE_KEY) == null && trace.isMaxTurnsReached()
+                    ? Reason.MAX_TURNS : Reason.FAILED;
+            if (reason == Reason.FAILED) {
+                error = new IllegalStateException(trace.getFinalAnswer());
+            }
+        } else {
+            reason = Reason.COMPLETED;
+        }
+        List<String> tools = new ArrayList<>();
+        for (ChatMessage message : trace.getWorkingMemory().getMessages()) {
+            if (message instanceof ToolMessage && !((ToolMessage) message).isError()) {
+                tools.add(((ToolMessage) message).getName());
+            }
+        }
+        programResult = new RoundResult(reason, null, true, trace.getFinalAnswer(),
+                trace.getMetrics().getTotalTokens(), tools, error);
+    }
+
+    @Override
+    protected void onExecutionError(Throwable error) {
+        if (program != null) {
+            programError = error;
+        }
+    }
+
+    private RoundResult programResult() {
+        boolean started = program.isStarted();
+        if (isExecutionCancelled()) {
+            return new RoundResult(Reason.CANCELLED, started ? "stopped" : "not_started", started, null,
+                    0, Collections.emptyList(), null);
+        }
+        if (programError != null) {
+            return new RoundResult(Reason.FAILED, started ? null : "not_started", started, null,
+                    0, Collections.emptyList(), programError);
+        }
+        if (!started) {
+            return ProgramInbox.result(Reason.CANCELLED, "not_started");
+        }
+        if (programResult != null) {
+            return programResult;
+        }
+        return new RoundResult(Reason.FAILED, null, true, null, 0, Collections.emptyList(),
+                new IllegalStateException("Program run ended without its own result"));
     }
 
     @Override
@@ -135,10 +279,22 @@ final class AdmittedRequest extends ReActRequest {
                 }
             }
         } finally {
-            // 流式运行的计数到这里才减（同步调用由 call() 自己减）：回调里续发出的下一轮已经计上，
-            // 引擎不会在「本轮已结束、下一轮还没开出」的空档里被判为静默
-            if (decrementIfPositive(countedStreams)) {
-                activeRuns.decrementAndGet();
+            try {
+                if (program != null) {
+                    program.ended(programResult());
+                    // 未登记运行句柄：初始化失败或订阅时凭据失效，仍可能在 READY。
+                    if (programError != null) {
+                        program.failedBeforeOpen(programError);
+                    } else {
+                        program.discard();
+                    }
+                }
+                inbox.pump(session);
+            } finally {
+                // 宿主续发回调也计入运行期间，避免中途被引擎池回收。
+                if (decrementIfPositive(countedStreams)) {
+                    activeRuns.decrementAndGet();
+                }
             }
         }
     }
@@ -160,6 +316,20 @@ final class AdmittedRequest extends ReActRequest {
         }
     }
 
+    void discard() {
+        if (program == null) {
+            release();
+            inbox.pump(session);
+        } else {
+            program.discard();
+            // 已开流的请求由执行终态释放（discard 不停流）。
+            AdmissionGate.Hold current = hold.get();
+            if (current != null && !current.getAsBoolean()) {
+                release();
+            }
+        }
+    }
+
     /** 释放受理占位（幂等）。 */
     void release() {
         AdmissionGate.Hold t = hold.getAndSet(null);
@@ -177,6 +347,39 @@ final class AdmittedRequest extends ReActRequest {
      */
     @Override
     public Flux<AgentEvent> stream() {
+        if (program == null) {
+            return countedStream();
+        }
+        return Flux.defer(() -> {
+            if (!openProgram()) {
+                return Flux.empty();
+            }
+            try {
+                return countedStream();
+            } catch (Throwable error) {
+                // init 抛错时父类尚未创建流。与正常流一样，先通知宿主终态，再续发积压。
+                onExecutionError(error);
+                countedStreams.incrementAndGet();
+                activeRuns.incrementAndGet();
+                release();
+                return Flux.<AgentEvent>error(error).doFinally(signal -> afterRun());
+            }
+        });
+    }
+
+    private boolean openProgram() {
+        if (!programOpened.compareAndSet(false, true)) {
+            return false;
+        }
+        if (!program.canOpen()) {
+            program.discard();
+            release();
+            return false;
+        }
+        return true;
+    }
+
+    private Flux<AgentEvent> countedStream() {
         return super.stream()
                 .doOnSubscribe(s -> {
                     countedStreams.incrementAndGet();
@@ -188,13 +391,23 @@ final class AdmittedRequest extends ReActRequest {
 
     @Override
     public ReActResponse call() throws Throwable {
+        if (program != null && !openProgram()) {
+            throw new IllegalStateException("Program request is no longer admitted");
+        }
         activeRuns.incrementAndGet();
         try {
             return super.call();
+        } catch (Throwable error) {
+            if (program != null) {
+                release();
+                program.failedBeforeOpen(error);
+            }
+            throw error;
         } finally {
             // 父类在返回前已执行 afterRun（回调在计数之内）；init 抛异常时走不到 afterRun，由这里减
             activeRuns.decrementAndGet();
             release();
+            inbox.pump(session);
         }
     }
 

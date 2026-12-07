@@ -141,10 +141,21 @@ public class ReasonTask {
             }
         }
 
-        if (Agent.ID_END.equals(trace.getRoute())) {
+        if (Agent.ID_END.equals(trace.getRoute()) || trace.isTakenOver()) {
             return;
         }
 
+        if (trace.isCancelled()) {
+            trace.setRoute(Agent.ID_END);
+            return;
+        }
+
+        trace.getOptions().notifyReasonStart(trace);
+        // 延迟正文写入可能阻塞；期间收到停止时不再发起模型请求。
+        if (trace.isCancelled()) {
+            trace.setRoute(Agent.ID_END);
+            return;
+        }
         String systemPromptStr = systemPromptBuf.toString();
 
         if (trace.hasStreamSink()) {

@@ -16,10 +16,14 @@
 package org.noear.solon.ai.agent.session;
 
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.lang.Internal;
 import org.noear.solon.lang.Preview;
 import reactor.core.Disposable;
 import reactor.core.Disposables;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -79,6 +83,12 @@ public final class SessionRuns {
      * @return true = 已登记；false = 该次运行已被取消（句柄已 dispose）
      */
     public static boolean attach(AgentSession session, Disposable run, int gen) {
+        return attach(session, run, gen, false);
+    }
+
+    /** 保留独占轮次的忙态，直到执行线程实际退出；显式抢占仍沿用原有语义。 */
+    @Internal
+    public static boolean attach(AgentSession session, Disposable run, int gen, boolean retainUntilExit) {
         if (session == null || run == null) {
             return false;
         }
@@ -89,23 +99,22 @@ public final class SessionRuns {
         // 否则取消可能恰好插在 running.add 与 actives.add 之间 —— 句柄已被换槽 dispose，
         // 却仍被记进 actives，activeCount 永久 > 0，会话从此误判为忙碌（Stop 再也取消不掉）。
         synchronized (runs) {
-            if (gen != NO_GEN && runs.cancels.get() > gen) {
-                // 调度窗口内发生过取消：本流不该再跑
-                disposeQuietly(run);
-                return false;
+            if (gen == NO_GEN || runs.cancels.get() <= gen) {
+                // cancel 先换槽、再释放旧槽；锁内的当前槽不会触发 dispose。
+                if (run.isDisposed()) {
+                    return false;
+                }
+                runs.running.add(run);
+                runs.actives.add(run);
+                if (retainUntilExit) {
+                    runs.retainUntilExit.add(run);
+                }
+                return true;
             }
-
-            // 若当前 composite 已被取消，add 会立即 dispose 该句柄（Reactor 内置语义）
-            runs.running.add(run);
-
-            if (run.isDisposed()) {
-                // 落到已取消的槽位：句柄已就地释放，不得计入活跃
-                return false;
-            }
-
-            runs.actives.add(run);
-            return true;
         }
+        // 拒绝路径的句柄也可能回调会话，不能持 Runs 锁调用。
+        disposeQuietly(run);
+        return false;
     }
 
     /**
@@ -127,15 +136,17 @@ public final class SessionRuns {
         Runs runs = runsOf(session, true);
 
         synchronized (runs) {
-            if (gen != NO_GEN && runs.cancels.get() > gen) {
-                disposeQuietly(link);
-                return false;
+            if (gen == NO_GEN || runs.cancels.get() <= gen) {
+                if (link.isDisposed()) {
+                    return false;
+                }
+                // 只进取消槽，不进 actives：随取消联动，不算运行流
+                runs.running.add(link);
+                return true;
             }
-
-            // 只进取消槽，不进 actives：随取消联动，不算运行流
-            runs.running.add(link);
-            return link.isDisposed() == false;
         }
+        disposeQuietly(link);
+        return false;
     }
 
     /**
@@ -149,6 +160,8 @@ public final class SessionRuns {
 
         synchronized (runs) {
             runs.actives.remove(run);
+            runs.retainUntilExit.remove(run);
+            runs.stopping.remove(run);
             runs.running.remove(run);
         }
     }
@@ -161,7 +174,12 @@ public final class SessionRuns {
      */
     public static int activeCount(AgentSession session) {
         Runs runs = runsOf(session, false);
-        return runs == null ? 0 : runs.actives.size();
+        if (runs == null) {
+            return 0;
+        }
+        synchronized (runs) {
+            return runs.actives.size() + runs.stopping.size();
+        }
     }
 
     /**
@@ -318,7 +336,11 @@ public final class SessionRuns {
                 runs.running = Disposables.composite();
             }
 
-            // 与 attach 共用同一把锁，此处清空不会漏掉并发登记进来的句柄
+            // 停止只认领一次；仍在退出的独占轮次继续计入忙态，但不再被后续停止认领。
+            if (advanceGen) {
+                runs.stopping.addAll(runs.retainUntilExit);
+            }
+            runs.retainUntilExit.clear();
             runs.actives.clear();
         }
 
@@ -371,6 +393,8 @@ public final class SessionRuns {
         volatile Disposable.Composite running = Disposables.composite();
         /** 同集合的镜像，用于「排除已自行结束的句柄」的精确计数（Composite 不提供遍历） */
         final CopyOnWriteArrayList<Disposable> actives = new CopyOnWriteArrayList<>();
+        final Set<Disposable> retainUntilExit = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Set<Disposable> stopping = Collections.newSetFromMap(new IdentityHashMap<>());
         /** 取消代数：每次 cancelAll 自增 */
         final AtomicInteger cancels = new AtomicInteger();
         /** 最近一次认领停止（claim）时的取消代数 */

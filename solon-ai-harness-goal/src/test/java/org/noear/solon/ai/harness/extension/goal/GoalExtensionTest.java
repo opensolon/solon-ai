@@ -71,7 +71,6 @@ class GoalExtensionTest {
         assertNull(ext.getGoalScheduler(), "jobManager(null) 应关闭调度");
         assertNotNull(engine.getCommandRegistry().find("goal"), "/goal 命令应已注册");
         assertNotNull(ext.getGoalTalent(), "Talent 应已装配");
-        assertTrue(ext.getGoalRuntime().hasExecutor(), "宿主未注册执行器时必须装入内置缺省");
     }
 
     @Test
@@ -265,34 +264,6 @@ class GoalExtensionTest {
     // ==================== 停等（update 的内部依赖） ====================
 
     /** 轮次运行中停等会阻塞；轮次结束后被唤醒并返回 true（靠 attrs 上的 notify，不是轮询）。 */
-    @Test
-    void awaitRoundStoppedIsWokenByRoundEnd() throws Exception {
-        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
-
-        GoalRuntime engine = new GoalRuntime((HarnessEngine) null, BudgetThresholds.defaults(), 3, 3, false);
-        engine.addExecutor("test", null, (sid, prompt, locale) -> {
-            entered.countDown();
-            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
-            return TestOutcomes.ofText("done");
-        });
-
-        AgentSession session = InMemoryAgentSession.of("s-running");
-        engine.attach(session, "目标", 0, 0, 0);
-        assertTrue(engine.awaitRoundStopped(session, 5000L), "空闲时应即时返回");
-
-        Thread worker = new Thread(() -> engine.runRound(session));
-        worker.start();
-        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS), "轮次应已开始");
-        assertTrue(engine.isRunning(session));
-        assertFalse(engine.awaitRoundStopped(session, 100L), "轮次未结束时应超时返回 false");
-
-        release.countDown();
-        assertTrue(engine.awaitRoundStopped(session, 5000L), "轮次结束后应被唤醒");
-        worker.join(5000L);
-        assertFalse(engine.isRunning(session), "轮次结束后标记应已清除");
-    }
-
     // ==================== 恢复 / 调度 ====================
 
     @Test

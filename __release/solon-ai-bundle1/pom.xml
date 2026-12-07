@@ -23,6 +23,10 @@
         <module>../../solon-ai-core</module>
         <module>../../solon-ai-agent</module>
         <module>../../solon-ai-harness-core</module>
+        <module>../../solon-ai-harness-goal</module>
+        <module>../../solon-ai-harness-host</module>
+        <module>../../solon-ai-harness-loop</module>
+
         <module>../../solon-ai-talents/solon-ai-talent-cli</module>
         <module>../../solon-ai-talents/solon-ai-talent-gateway</module>
         <module>../../solon-ai-talents/solon-ai-talent-text2sql</module>
@@ -41,11 +45,8 @@
         <module>../../solon-ai-acp</module>
         <module>../../solon-ai-flow</module>
         <module>../../solon-ai-harness</module>
-        <module>../../solon-ai-harness-goal</module>
         <module>../../solon-ai-harness-queue</module>
         <module>../../solon-ai-harness-steer</module>
-        <module>../../solon-ai-harness-loop</module>
-        <module>../../solon-ai-harness-host</module>
         <module>../../solon-ai-harness-testkit</module>
         <module>../../solon-ai-mcp</module>
         <module>../../solon-ai-mount</module>

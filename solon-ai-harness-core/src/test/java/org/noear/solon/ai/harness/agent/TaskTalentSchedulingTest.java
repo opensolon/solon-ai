@@ -175,8 +175,7 @@ public class TaskTalentSchedulingTest {
     }
 
     /**
-     * 跨轮存活：收回按预算（至少一个）；轮次结束不停任务、只摘掉已收回的；收回可退回；
-     * 新的一轮开始时清掉在途唤醒。
+     * 跨轮存活：收回按预算（至少一个）；轮次结束不停任务、只摘掉已结算的；通知暂领可退回。
      */
     @Test
     public void collectByBudgetAndCloseRoundKeepsRunning() throws Exception {
@@ -193,12 +192,13 @@ public class TaskTalentSchedulingTest {
 
         // 预算 5：第一个总收，第二个放不下留到下次
         assertEquals(1, queue.collectDone(j -> 4, 5).size());
-        List<SubTaskQueue.Job> next = queue.collectDone(j -> 4, 5);
+        List<SubTaskQueue.Job> next = queue.collectDone(j -> 4, 5, j -> true, true);
         assertEquals(1, next.size());
         assertEquals("b", next.get(0).taskId);
-        queue.uncollect(next);
-        assertEquals("b", queue.collectDone(j -> 4, 5).get(0).taskId, "退回后可再收回");
-        queue.uncollect(next);
+        assertTrue(queue.collectDone(j -> 4, 5).isEmpty(), "暂领期间不能重复领取");
+        queue.settleNotice(next, false);
+        assertEquals(next, queue.collectDone(j -> 4, 5, j -> true, true), "退回后可再收回");
+        queue.settleNotice(next, false);
 
         List<SubTaskQueue.Job> all = queue.closeRound();
         assertEquals(3, all.size(), "轮次结束交出全部任务供收尾");
@@ -206,9 +206,10 @@ public class TaskTalentSchedulingTest {
         assertTrue(queue.get("b") != null && queue.isActive("c"), "未收回的、还在跑的留着");
         assertFalse(c.result.isDone(), "不停任务");
 
-        queue.wakePending = true;
-        queue.openRound();
-        assertFalse(queue.wakePending);
+        assertEquals(next, queue.collectDone(j -> 4, 5, j -> true, true));
+        queue.collect(b);
+        queue.settleNotice(next, false);
+        assertTrue(queue.collectDone(j -> 4, 5).isEmpty(), "退回不撤销显式领取");
     }
 
     // ---------- task_wait / task_start ----------
@@ -260,7 +261,8 @@ public class TaskTalentSchedulingTest {
             });
 
             assertTrue(out.contains("已中断"), "应说明是中断导致放弃等待: " + out);
-            engine.getTaskTalent().endRound(engine.getSession("s1"));
+            engine.getTaskTalent().stopAll(engine.getSession("s1"));
+            engine.shutdown();
         } finally {
             hold.countDown();
             executor.shutdownNow();

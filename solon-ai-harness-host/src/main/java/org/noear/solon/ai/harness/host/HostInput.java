@@ -55,6 +55,7 @@ public final class HostInput {
     private final Map<String, String> attrs;
     private final boolean resume;
     private final boolean hitlDecision;
+    private final boolean program;
 
     private HostInput(String tenant, String sessionId, InputOrigin origin, AgentSession session, String text,
                       Disposition disposition, String commandName, ParsedCommand command, boolean besideRunning,
@@ -76,6 +77,7 @@ public final class HostInput {
                 : Collections.unmodifiableMap(new LinkedHashMap<>(in.getAttrs()));
         this.resume = in != null && in.isResume();
         this.hitlDecision = in != null && in.isHitlDecision();
+        this.program = in != null && in.isProgram();
     }
 
     /** 交给引擎之前就有了结果的输入（会话不存在、非持有节点 → REJECTED；忙时插话 → STEERED） */
@@ -177,6 +179,11 @@ public final class HostInput {
     /** 是否是审批决策（与 {@link HarnessInput#isHitlDecision()} 同义） */
     public boolean isHitlDecision() {
         return hitlDecision;
+    }
+
+    /** 是否为引擎提交的程序输入（goal、loop、任务通知等）。 */
+    public boolean isProgram() {
+        return program;
     }
 
     /** 是否由队列续发而来 */

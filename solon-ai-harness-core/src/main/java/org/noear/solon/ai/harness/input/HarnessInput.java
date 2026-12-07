@@ -135,6 +135,7 @@ public final class HarnessInput {
     private boolean resume;
     /** 程序代替用户发起的一轮（{@link #ofProgram}）：忙时直接拒绝、不进积压 */
     private boolean program;
+    private transient Object programTicket;
     /** 会话忙时的处理方式（缺省 QUEUE；程序轮次与续流总是拒绝） */
     private BusyPolicy whenBusy = BusyPolicy.QUEUE;
     /** 提交者主体（登录身份）：非空时必须与会话主体一致，否则拒绝（SCOPE_UNAVAILABLE） */
@@ -149,25 +150,46 @@ public final class HarnessInput {
     }
 
     /**
-     * 创建输入上下文
+     * 创建普通输入上下文（用户或宿主提交的非程序轮次）。
+     *
+     * @param session 会话（可为空，由请求使用临时会话）
+     * @param text    原始输入（可包含命令前缀与子代理提及前缀）
+     * @since 4.2.1
+     */
+    public static HarnessInput ofUser(@Nullable AgentSession session, @Nullable String text) {
+        return new HarnessInput(session, text);
+    }
+
+    /**
+     * 创建输入上下文（{@link #ofUser(AgentSession, String)} 的兼容写法）。
      *
      * @param session 会话（可为空，由请求使用临时会话）
      * @param text    原始输入（可包含命令前缀与子代理提及前缀）
      */
     public static HarnessInput of(@Nullable AgentSession session, @Nullable String text) {
-        return new HarnessInput(session, text);
+        return ofUser(session, text);
     }
 
     /**
-     * 创建不带会话的输入（交给 {@code HarnessHost.submit} 的写法：骨架查归属、加载会话后经 {@link #copyFor} 绑定）。
+     * 创建不带会话的普通输入（交给 {@code HarnessHost.submit} 的写法：骨架查归属、加载会话后经 {@link #copyFor} 绑定）。
      *
-     * <p>直接交给 {@code engine.handle} 时等同 {@code of(null, text)}：走临时会话。</p>
+     * <p>直接交给 {@code engine.handle} 时走临时会话。</p>
+     *
+     * @param text 原始输入（可包含命令前缀与子代理提及前缀；只带附件时可为 null）
+     * @since 4.2.1
+     */
+    public static HarnessInput ofUser(@Nullable String text) {
+        return new HarnessInput(null, text);
+    }
+
+    /**
+     * 创建输入上下文（{@link #ofUser(String)} 的兼容写法）。
      *
      * @param text 原始输入（可包含命令前缀与子代理提及前缀；只带附件时可为 null）
      * @since 4.2.0
      */
     public static HarnessInput of(@Nullable String text) {
-        return new HarnessInput(null, text);
+        return ofUser(text);
     }
 
     /**
@@ -204,6 +226,8 @@ public final class HarnessInput {
         c.terminal = terminal;
         c.resume = resume;
         c.program = program;
+        // 跨会话也保留标记，由引擎拒绝绑定不符的票据，不能降级成未跟踪的程序输入。
+        c.programTicket = programTicket;
         c.whenBusy = whenBusy;
         c.principal = principal;
         c.attrs = attrs == null ? null : new LinkedHashMap<>(attrs);
@@ -245,7 +269,7 @@ public final class HarnessInput {
     /**
      * 创建「程序代替用户发起一轮」的输入（goal / loop 等调度插件与宿主自动化使用）。
      *
-     * <p>等价于 {@code of(session, text).commandAware(false).agentAware(false).origin(InputOrigin.channel(channel))}：
+     * <p>等价于 {@code ofUser(session, text).commandAware(false).agentAware(false).origin(InputOrigin.channel(channel))}：
      * 正文不按命令或 {@code @子代理} 解析（程序生成的 prompt 不应被意外解释），并以 {@code channel} 标注来源。</p>
      *
      * @param session 会话
@@ -274,6 +298,20 @@ public final class HarnessInput {
         return program;
     }
 
+    @Internal
+    public Object getProgramTicket() {
+        return programTicket;
+    }
+
+    @Internal
+    public HarnessInput programTicket(Object ticket) {
+        if (program == false || programTicket != null || ticket == null) {
+            throw new IllegalStateException("Invalid program ticket assignment");
+        }
+        programTicket = ticket;
+        return this;
+    }
+
     /**
      * 会话忙时怎么处理这条输入（缺省 {@link BusyPolicy#QUEUE}；null 视为缺省）。
      *
@@ -293,7 +331,8 @@ public final class HarnessInput {
      * @since 4.2.0
      */
     public BusyPolicy getWhenBusy() {
-        return whenBusy;
+        // 收件箱票据必须走 handle 验证，不能被宿主在受理前当作插话消费。
+        return programTicket == null ? whenBusy : BusyPolicy.REJECT;
     }
 
     /**

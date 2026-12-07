@@ -129,7 +129,7 @@ HarnessHost host = HarnessHost.builder()
 |---|---|---|---|---|
 | **使用态** | 用户在对话框里输入（含斜杠命令、审批、停止） | `submit` / `stream` / `decide` / `interrupt` | `SubmitResult`、`HostSignal` 流，或 `HostSink` / `RunSink` 回调 | 聊天、IM、SSE 接口 |
 | **管理态** | 用户在界面上点按钮（队列、插话、目标、定时任务） | `host.admin(tenant).call(sid, 扩展, 操作)` / `admin.interrupt` | `HarnessResult`（同步）；引起的续发照常走 sink | 控制台、侧边栏面板、后台 API |
-| **后台态** | goal / loop 插件按调度自己跑 | 无（框架首次取到引擎时自动接管） | 同使用态：`HostSink#open` → `RunSink` → `runFinished`，`run.isProgram()` 为 true | 长目标、定时提醒 |
+| **后台态** | goal / loop 调度、后台子任务完成 | 无（按 `programRuns` 认领，见 §6） | 经本宿主开出的程序轮同使用态：`HostSink#open` → `RunSink` → `runFinished`，`run.isProgram()` 为 true | 长目标、定时提醒 |
 | **运维态** | 系统启动、建 / 删会话、引擎回收、多节点 | `warmup` / `openSession` / `closeSession`，`notOwner` 回调 | 返回值、异常 | 重启恢复、删除对话、网关转发 |
 
 ```mermaid
@@ -143,7 +143,7 @@ flowchart LR
     H --> R[SubmitResult / RunHandle / HostSignal<br/>按请求拿结果]
 ```
 
-四种时态共用同一条运行链：无论一轮是谁开出的（用户、队列续发、管理态入队、goal / loop），都恰好经过一次 `open → … → finished`，结束后框架自动续发积压。
+四种时态共用同一条运行链：凡经本宿主开出的轮次（用户、队列续发、管理态入队或被认领的程序轮），都恰好经过一次 `open → … → finished`，结束后框架自动续发积压。
 
 ---
 
@@ -829,13 +829,15 @@ public class AdminController {
 
 ## 6. 后台态：goal / loop 自己跑
 
-`HarnessHost` 首次取到某个引擎时自动做三件事：为 goal / loop 登记执行器（通道名 `host`）→ 按 goal 活跃索引恢复调度 → 按 queue 积压索引续发（`QueueExtension#recover`，顺带清掉会话已不存在的死标记）。积压续发一律整段套在 `wrap` 里（会话存储依赖租户上下文时，上下文缺失会把活会话当成已删除）：请求路径上转到后台（boundedElastic），不阻塞触发它的那个请求；`warmup` 在调用线程上做完。索引读失败时转后台退避重试（2、8 秒，之后每 32 秒一次），直到读成功或引擎关闭——不设次数上限：goal 只在创建、resume、trigger 与按索引恢复时挂调度，放弃重试它就一直停着。这套重试属于 L0 宿主，不接 `HarnessHost` 的宿主自己定。续发出来的轮次仍经 `executor` 开流，并发上限由它决定。之后 goal / loop 的每一轮都与用户轮次**走同一条链**：
+goal、loop 和后台子任务完成通知统一以 `ProgramRound` 投递到 core 的 `ProgramInbox`。开启 `programRuns` 时，`HarnessHost` 首次取到某个引擎会通过 `engine.addProgramDispatcher("host", filter, dispatcher)` 注册一个通用派发器，再按 goal 活跃索引恢复调度、按 queue 积压索引续发（`QueueExtension#recover`，顺带清掉会话已不存在的死标记）。
+
+积压续发一律整段套在 `wrap` 里（会话存储依赖租户上下文时，上下文缺失会把活会话当成已删除）：请求路径上转到后台（boundedElastic），不阻塞触发它的那个请求；`warmup` 在调用线程上做完。索引读失败时转后台退避重试（2、8 秒，之后每 32 秒一次），直到读成功或引擎关闭——不设次数上限：goal 只在创建、resume、trigger 与按索引恢复时挂调度，放弃重试它就一直停着。这套重试属于 L0 宿主，不接 `HarnessHost` 的宿主自己定。续发出来的轮次仍经 `executor` 开流，并发上限由它决定。被本宿主认领的程序轮经 `executor`、`wrap` 交给常规 `submit`，与用户轮次**走同一条链**：
 
 | 方面 | 后台轮次的表现 |
 |---|---|
 | 回调 | `HostSink#open` → `prepare` → `event*` → `finished`（与用户轮次相同） |
-| 识别 | `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `goal` / `loop`，`run.getInput().getOrigin()` 为 `channel("goal")` / `channel("loop")` |
-| 结果 | `RunOutcome.getResultText()`；出错抛给插件参与熔断，被中断或没有最终回答时本轮跳过 |
+| 识别 | `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `goal` / `loop` / `task_notification`，输入来源也是对应的 `InputOrigin.channel(...)` |
+| 结果 | 宿主从 `RunOutcome.getResultText()` 取最终文本；core 以 `RoundResult` 结算，goal / loop 将已开始的失败计入各自的失败处理 |
 | 停止 | `host.interrupt` / `admin.interrupt` 同样能停 |
 | 续发 | 结束后自动续发积压 |
 | goal 完成证据 | 只数成功、且不是内部工具（goal / task / task_start / task_wait / task_stop / memory）的调用（`GoalOutcome.isEvidenceTool`） |
@@ -858,23 +860,30 @@ final class ProgramAwareSink implements HostSink {
 
 | 配置 | 行为 | 适用 |
 |---|---|---|
-| `programRuns(true)`（缺省） | 接管全部会话的后台工作，首次绑定引擎时恢复全部 | 一个引擎只挂一个宿主 |
-| `programRuns(sid -> ...)` | 只接管命中的会话，只恢复命中会话的 goal 与积压；不命中的交给后注册的执行器或插件缺省执行器 | 同一引擎挂了多个入口（如 Web + IM） |
-| `programRuns(false)` | 不接管、不恢复，沿用插件缺省执行器 | 无头脚本、与别的入口共用引擎的临时入口（否则会跑掉别人会话的积压） |
+| `programRuns(true)`（缺省） | 注册 host dispatcher，缺省认领全部会话的程序轮；首次绑定时恢复全部 goal 与积压 | 一个引擎只挂一个宿主 |
+| `programRuns(sid -> ...)` | 只认领谓词命中的会话，并用同一谓词筛选要恢复的 goal 与积压 | 同一引擎挂了多个入口（如 Web + IM） |
+| `programRuns(false)` | 本宿主不注册 dispatcher，首次绑定不恢复 goal 或积压；不影响其他 dispatcher，也不关闭引擎的后台调度 | 无头脚本、与别的入口共用引擎的临时入口（否则会跑掉别人会话的积压） |
+
+`ProgramInbox` 按注册顺序用会话 ID 匹配认领谓词（`null` 匹配全部），首个命中者负责派发。注册名 `host` 不参与匹配，也不会改写轮次来源。没有任何 dispatcher 命中时，按该轮的策略处理：
+
+| 程序轮 | 无人认领 | 会话忙 |
+|---|---|---|
+| `goal` / `loop` | `RUN_HEADLESS`：由 core 直接走 `engine.handle(input)`，受理为任务时执行 `InputOutcome.call()`；不经 HostSink，也不触发宿主的积压续发 | `DROP`：跳过本轮，不进积压，不计执行失败 |
+| `task_notification` | `SKIP`：不开通知轮，任务结果仍可在后续推理前送达 | `REQUEUE`：在 `ProgramInbox` 等待派发，不进用户输入积压 |
 
 goal 由用户输入 `/goal ...` 或管理态 `goal.create` 创建，loop 由 `/loop ...` 或模型调用工具创建；不需要宿主写任何调度代码。
 
 ### 6.1 后台子任务的完成通知（4.2.1）
 
-接管了后台轮次的会话（`programRuns` 开着且谓词命中），`HarnessHost` 还会用同一个谓词在引擎的 `TaskTalent` 上登记唤醒处理器（通道名 `host`）。于是这些会话里模型用 `task_start` 启动的后台子任务**跨轮存活**：父代理这一轮结束时不取消，任务结束时若父代理空闲，宿主把完成通知当作一条输入提交，开一轮让模型处理结果（对齐 Claude Code 的后台子代理）。`programRuns(false)` 的宿主不登记，保持「本轮结束即取消」。
+后台任务完成通知与 goal / loop 共用 §6 的派发器、会话受理、取消和结果结算机制。`taskCrossRound` 缺省为 `true`，父代理本轮结束后后台任务继续运行；设为 `false` 时仍按本轮结束即取消处理。`programRuns(false)` 只是不由本宿主认领程序轮，不改变子任务是否跨轮存活。用户输入优先于待派发任务通知；同会话通知按 key 合并，用户停止或清空会话会取消待派发项。
 
 | 方面 | 表现 |
 |---|---|
-| 输入 | `HarnessInput.of(notice)`，来源 `InputOrigin.channel(TaskTalent.SOURCE_TASK_NOTICE)`（`task_notification`），不当命令、不识别子代理提及，语言取发起任务那一轮的语言；正文是写给模型看的，宿主不要解析 |
-| 任务报告 | 宿主属性 `HarnessHost.ATTR_TASK_REPORT`（`taskReport`）：JSON 数组，结构同 `TaskTalent.META_TASK_REPORT`（`taskId / agentName / description / status / failureKind`），进积压时随输入保存 |
-| 链路 | 普通 `submit`：经 `Builder.input` 补充、套 `wrap`（在 boundedElastic 上执行，不嵌套）、经 `executor` 开流；会话忙时进积压（`DEFERRED`），当前轮结束后续发 |
-| 识别 | `run.isProgram()` 为 **false**（它不是 goal / loop 轮次），用 `TaskTalent.SOURCE_TASK_NOTICE.equals(run.getInput().getOrigin().getChannel())` 判断 |
-| 受理 | `STARTED` / `DEFERRED` 算已受理；其余（如待审批、会话已删除）或等受理超过 30 秒，结果退回未取回，下一轮推理前送达 |
+| 输入 | `HarnessInput.ofProgram(session, notice, TaskTalent.SOURCE_TASK_NOTICE)`；不识别命令与子代理提及，语言沿用发起任务那一轮；通知正文写给模型，宿主无需解析 |
+| 任务报告 | 通过 `TaskNoticeEvent#getReport()` 提供结构化报告（同 `TaskTalent.META_TASK_REPORT`：`taskId / agentName / description / status / failureKind`）；唤醒轮与本轮内送达统一走事件 |
+| 链路 | `ProgramInbox` 持有程序轮并按会话锁安全派发；Host dispatcher 将输入经普通 `submit`、`Builder.input`、`wrap` 与 `executor` 处理；忙时在 `ProgramInbox` 排队，结果经 `RoundResult` 结算 |
+| 识别 | `run.isProgram()` 为 **true**；`run.getProgramChannel()` 为 `task_notification`，本轮事件仍可通过 `TaskNoticeEvent` 取得报告 |
+| 受理与预算 | 派发票据默认 30 秒超时，逾时或可重试拒绝最多尝试 3 次；每会话程序轮排队缺省上限 32，同键待派发通知合并；线程上限缺省 64。任务通知正文单条最多 24K 字符，超出部分留待后续推理 |
 
 宿主要做的只有展示：把这一轮的输入显示成「子任务已完成」而不是用户消息，并把上一轮留下的「后台运行中」子任务卡片结算为终态（跨轮的任务已与上一轮的事件流断开，结束事件不会再推出来）。任务结果如果在某一轮进行中送达（不开新轮），则经事件 `TaskNoticeEvent` 推给 `event(...)`，`getReport()` 是同一结构的列表：
 
@@ -884,7 +893,7 @@ final class TaskAwareSink implements HostSink {
     public void admitted(HostInput in) {                                    // 开轮时（含积压续发）调用
         if (TaskTalent.SOURCE_TASK_NOTICE.equals(in.getOrigin().getChannel())) {
             ui.showTaskNotice(in.getSessionId());                           // 不当用户消息显示
-            settleCards(in.getSessionId(), ONode.ofJson(in.getAttr(HarnessHost.ATTR_TASK_REPORT)));
+            // 由 TaskNoticeEvent#getReport() 事件回调结算；通知轮也是程序轮，按 channel 识别
         }
     }
 
@@ -899,7 +908,7 @@ final class TaskAwareSink implements HostSink {
 
 要点：
 - 跨轮存活的任务在用户停止时照常停下；`/clear` 会先停掉并等子代理退出再清空；还有任务在跑时 `closeSession` 返回 false（§7.2）。进程重启不恢复运行中的任务（进度在子会话里，模型可凭 `task_id` 接着做）。
-- 几个任务接连结束只开一轮；不设唤醒次数上限，失控靠代理的 `maxTurns`、并发上限与用户停止。
+- 同一会话同键通知在待派发阶段合并；连续通知轮默认不设上限，可在引擎配置 `taskMaxConsecutiveWakes(n)` 限制（`0` 表示不限，运行期用 `engine.setTaskMaxConsecutiveWakes(n)`）。达到上限时不开轮，`HarnessHost` 在自己的执行器上（套 `wrap`）回调 `HostSink#taskHeld(tenant, sessionId, report)`：宿主据此把任务卡标为完成并提示「结果将在用户下次发消息时交给模型」。只对本宿主认领的会话回调；同一批结果可能随新完成的任务多次回调；缺省实现只记 info 日志。任务并发上限仍由模型 `concurrency` 或 `subagentDefaultConcurrency` 控制。
 - 引擎侧的完整规则（通知内容、`META_TASK_REPORT`、生命周期）见 harness-core README §6.3。
 
 ---
@@ -936,7 +945,7 @@ final class HostBootstrap {
 ```
 
 - `warmup` 逐个取引擎，单个失败只记日志，返回成功数；积压续发在 `warmup` 里同步做完。不预热时由首个用到该租户的请求触发，积压续发转后台，那个请求不等。**不要绕过 host 自己取引擎**：那样这些引擎上的后台轮次不经过 sink，结束后也不续发。
-- 引擎被池回收后再次用到时会重建，框架对新实例重新做一遍「登记执行器 → 恢复 goal → 续发积压」。回收瞬间撞上的请求（`engine_closed`）框架自动换新引擎重试一次。
+- 引擎被池回收后再次用到时会重建；开启 `programRuns` 时，框架对新实例重新做一遍「注册 dispatcher → 恢复 goal → 续发积压」。回收瞬间撞上的请求（`engine_closed`）框架自动换新引擎重试一次。
 
 ### 7.2 会话的开通与删除
 
@@ -1030,8 +1039,8 @@ assertEquals(404, host.submit("acme", "ghost", HarnessInput.of("x")).httpStatus(
 | `executor(executor)` | `Executor` | Reactor `Schedulers.boundedElastic()`（null 抛 NPE） | 开流动作的执行器；`RunSink.reply` / `prepare` 在这里执行 |
 | `wrap(fn)` | `BiFunction<String, Runnable, Runnable>` | 原样执行（null 同缺省） | (租户, 动作) → 包装后的动作。作用于开流、续发、后台轮次 |
 | `input(fn)` | `BiConsumer<String, HarnessInput>` | 无 | (租户, 输入) → 就地补充。用户提交、审批决策、队列续发、后台轮次四处都经过它；单次提交的参数直接写在交给 `submit` 的 `HarnessInput` 上 |
-| `programRuns(boolean)` | `boolean` | `true` | goal / loop 后台轮次与后台子任务完成通知（§6.1）是否接入本骨架。`false` 时不登记执行器与唤醒处理器（后台子任务随轮次结束取消）、首次绑定引擎时也不恢复 goal、不续发积压 |
-| `programRuns(filter)` | `Predicate<String>` | null = 全部会话 | 只接管命中的会话（同时把开关置为 true）；唤醒处理器用同一个谓词认领会话 |
+| `programRuns(boolean)` | `boolean` | `true` | 是否注册 host dispatcher 接管程序轮（§6）；`false` 时也不做首次绑定的 goal / 积压恢复 |
+| `programRuns(filter)` | `Predicate<String>` | null = 全部会话 | dispatcher 认领和首次恢复共用此会话过滤谓词（同时把开关置为 true） |
 | `build()` | | | 构建实例（线程安全，整个应用共用一个） |
 
 ### 8.2 `HarnessInput`（一次提交）
@@ -1179,7 +1188,7 @@ assertEquals(404, host.submit("acme", "ghost", HarnessInput.of("x")).httpStatus(
 | `getTenant()` / `getSessionId()` / `getSession()` | 定位信息 |
 | `getAgentName()` | 生效的子代理名（主代理为 null） |
 | `getModelName()` | 本轮使用的模型名（未显式选择、走引擎缺省模型时为 null） |
-| `isProgram()` / `getProgramChannel()` | 是否 goal / loop 后台轮次 / 渠道名 `goal` 或 `loop`（用户输入为 null） |
+| `isProgram()` / `getProgramChannel()` | 是否程序轮 / 程序轮的来源通道（如 `goal`、`loop`、`task_notification`；普通用户轮次为 null） |
 | `getCreatedAt()` | 本轮创建时刻（毫秒） |
 
 | `RunPrep` 方法 | 说明 |
@@ -1263,7 +1272,7 @@ submit ─┬─ 会话不存在 / 非持有 / 主体不符 ── rejected / no
 5. 用户停止内部走两段式（先立屏障、落取消消息、再停流）；受理中的停止请求不丢；
 6. 审批决策与续流一次完成，卡已失效时回调 `hitlExpired`，未齐备时推送剩余未决卡；
 7. `engine_closed` 自动换新引擎重试一次；
-8. goal / loop 后台轮次与用户轮次走同一条链；首次取到引擎时登记执行器与后台子任务唤醒处理器、恢复 goal、按积压索引续发；后台子任务的完成通知以一条输入提交（忙时进积压）；
+8. 开启 `programRuns` 时首次绑定引擎注册通用 dispatcher、恢复匹配的 goal、按积压索引续发；认领的 goal、loop 和后台子任务通知与用户轮次走同一条 host 执行链（§6）；
 9. 关闭会话的顺序固定为「判忙 → 通知扩展 → 删存储」。
 
 ---
@@ -1276,7 +1285,7 @@ submit ─┬─ 会话不存在 / 非持有 / 主体不符 ── rejected / no
 | 一问一答接口用缺省 `QUEUE` | 忙时排队的那一轮没人接，结果丢失 | `whenBusy(REJECT)` |
 | 在 `open` 里输出（如复位前端流） | 窗口内被取消的那一轮前端多收一次复位 | 第一次输出（`reply` / `prepare`）时再复位 |
 | 只看 `isCompleted()` 就发结果 | 模型报错、回合用尽没收住时发出半成品或空文本 | 同时判断 `isAbnormal()` |
-| 把 `task_notification` 来源的输入显示成用户消息、或用 `isProgram()` 识别它 | 界面出现一大段「用户说的」任务结果；`isProgram()` 对它恒为 false | 按 `getOrigin().getChannel()` 识别，展示用 `ATTR_TASK_REPORT`（§6.1） |
+| 把 `task_notification` 程序轮显示成用户消息，或误认为它不是程序轮 | 界面把后台任务结果显示成用户输入，程序轮统计也漏计 | 用 `run.isProgram()` / `run.getProgramChannel()` 识别程序轮；按 `TaskNoticeEvent#getReport()` 展示任务状态（§6.1） |
 | 绕过 host 直接从池里取引擎跑 | 后台轮次不经 sink、结束后不续发 | 预热用 `host.warmup`，一切操作经 host |
 | 后台轮次按 `getOrigin()` 回复 | goal / loop 的来源是 `channel("goal")`，没有回复目标 | 从会话 ID 推出回复目标 |
 | 管理态里修改 goal 时用 `INTERRUPT_ALL` 停流 | 清空了用户的排队 | `goal.update(..., () -> admin.interrupt(sid, CANCEL_STREAM))` |
@@ -1287,9 +1296,7 @@ submit ─┬─ 会话不存在 / 非持有 / 主体不符 ── rejected / no
 
 ### 12.1 已知限制
 
-1. **执行器重叠只在 goal 里有告警**。`goal` 发现同一会话被多个通道执行器认领时会 `WARN`（日志含 `host claim predicates are NOT mutually exclusive`，测试口 `overlapWarnCount`）；`loop` **不检测重叠**，只会在无人认领时记一条 `[Loop] no executor claimed session`。两个插件的 `addExecutor(channel, claim, handler)` 签名相同，宿主登记 `loop` 执行器时要自己保证谓词互斥。
-2. **goal 的重叠告警按“命中通道组合”去重、键集上限 64**：同一组合只警一次（防批量路径刷屏），超过 64 种组合后新组合不再告警也不计数（防病态注册撑爆内存）。极端谓词爆炸场景会漏报。
-3. **同一个引擎上只应该挂一个 host**。多个 host 共享同一引擎不会报错，但 `programRuns` 的归属由先登记者决定，另一个会静默拿不到后台轮次。多入口请用同一个 host + 谓词划分范围。
+**dispatcher 的认领谓词重叠时不会告警**。同一个引擎挂多个 host 时，首个匹配的 dispatcher 会拿到该会话的程序轮；后续匹配者不会收到。请用互斥的会话谓词划分范围，不接管程序轮的入口用 `programRuns(false)`（§6）。
 
 
 ---

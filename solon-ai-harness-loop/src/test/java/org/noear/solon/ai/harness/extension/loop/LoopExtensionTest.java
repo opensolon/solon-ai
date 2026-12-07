@@ -1,6 +1,8 @@
 package org.noear.solon.ai.harness.extension.loop;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
@@ -8,14 +10,15 @@ import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.command.ParsedCommand;
 import org.noear.solon.ai.harness.HarnessExtension;
-import org.noear.solon.ai.harness.command.AgentTaskIntent;
+
 import org.noear.solon.ai.harness.command.CommandInput;
 import org.noear.solon.ai.harness.command.CommandOutput;
-import org.noear.solon.ai.harness.input.InputOrigin;
+import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.mount.source.FileMountSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -24,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -38,6 +42,23 @@ class LoopExtensionTest {
     Path workspace;
 
     private final Map<String, AgentSession> sessions = new ConcurrentHashMap<>();
+    private LoopTestModel model;
+    private HarnessEngine programEngine;
+
+    @AfterEach
+    void closeProgramEngine() {
+        if (programEngine != null) programEngine.shutdown();
+        if (model != null) model.close();
+    }
+
+    private HarnessEngine programEngine(LoopExtension loop, String answer) throws Exception {
+        model = new LoopTestModel(answer);
+        programEngine = HarnessEngine.of(workspace.toString(), workspace.resolve("home").toString())
+                .sessionProvider((id, parentId, c) -> c ? sessions.computeIfAbsent(id, InMemoryAgentSession::of) : sessions.get(id))
+                .modelAdd(model.config()).extensionAdd(loop).build();
+        programEngine.getSession("s1");
+        return programEngine;
+    }
 
     /** 记录用户级中断（/loop stop 是否打断会话）。 */
     static final class InterruptProbe implements HarnessExtension {
@@ -74,7 +95,7 @@ class LoopExtensionTest {
     }
 
     private static LoopExtension.Builder builder(FakeJobManager jm) {
-        return LoopExtension.builder().jobManager(jm == null ? null : jm.proxy).defaultExecutor(false);
+        return LoopExtension.builder().jobManager(jm == null ? null : jm.proxy);
     }
 
     // ==================== 装配 ====================
@@ -214,7 +235,7 @@ class LoopExtensionTest {
     // ==================== D2：任务级连续错误 ====================
 
     @Test
-    void errorStreakIsPerTaskAndResetsOnSuccess() {
+    void errorStreakIsPerTaskAndResetsOnSuccess() throws Exception {
         FakeJobManager jm = new FakeJobManager();
         LoopExtension loop = builder(jm).maxErrors(() -> 2).build();
         LoopTask a = loop.schedule("s1", LoopSpec.of("a").everyMinutes(5)).getValue();
@@ -228,7 +249,7 @@ class LoopExtensionTest {
         assertTrue(a.isEnabled() && b.isEnabled(), "两个任务各失败一次都不应被停用（旧实现共用计数会停掉 B）");
 
         // A 成功一轮 → 清零
-        loop.addExecutor("any", null, (sid, p, locale) -> LoopOutcome.done("ok"));
+        programEngine(loop, "ok");
         loop.scheduler().doTrigger("s1", a, false);
         assertEquals(0, a.getErrorStreak(), "成功一轮必须清零");
 
@@ -239,19 +260,181 @@ class LoopExtensionTest {
         assertTrue(a.isEnabled());
     }
 
+    // ==================== 程序轮合同 ====================
+
+    @Test
+    void missingSessionIsSkippedWithoutCreatingIt() throws Exception {
+        LoopExtension loop = builder(null).build();
+        HarnessEngine engine = programEngine(loop, "ok");
+        AtomicInteger dispatches = new AtomicInteger();
+        engine.addProgramDispatcher("test-host", null, in -> dispatches.incrementAndGet());
+        LoopTask task = loop.schedule("missing", LoopSpec.of("p")).getValue();
+
+        loop.scheduler().doTrigger("missing", task, true);
+
+        assertFalse(sessions.containsKey("missing"));
+        assertEquals(0, dispatches.get());
+        assertSkipped(task);
+    }
+
+    @Test
+    void repeatedTicksWhileBusyDoNotQueueAndNextIdleTickRunsOnce() throws Exception {
+        LoopExtension loop = builder(null).build();
+        HarnessEngine engine = programEngine(loop, "ok");
+        AtomicInteger dispatches = new AtomicInteger();
+        engine.addProgramDispatcher("test-host", null, in -> {
+            dispatches.incrementAndGet();
+            call(engine.handle(in));
+        });
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p")).getValue();
+        InputOutcome user = engine.handle(HarnessInput.of(sessions.get("s1"), "user input"));
+        assertEquals(InputOutcome.Kind.TASK, user.getKind());
+        try {
+            for (int i = 0; i < 5; i++) {
+                loop.scheduler().doTrigger("s1", task, true);
+            }
+            assertSkipped(task);
+            assertEquals(0, dispatches.get());
+        } finally {
+            user.discard();
+        }
+        assertTrue(engine.isIdle(sessions.get("s1")), "忙时触发不得留下待派发项");
+        loop.scheduler().doTrigger("s1", task, true);
+        assertEquals(1, dispatches.get());
+        assertEquals(1, task.getCurrentIteration());
+    }
+
+    @Test
+    void userTakingAdmissionAfterDispatchDropsTheTick() throws Exception {
+        LoopExtension loop = builder(null).build();
+        HarnessEngine engine = programEngine(loop, "ok");
+        AtomicReference<InputOutcome.Kind> userKind = new AtomicReference<>();
+        AtomicReference<InputOutcome.Kind> programKind = new AtomicReference<>();
+        CountDownLatch handled = new CountDownLatch(1);
+        engine.addProgramDispatcher("test-host", null, in -> {
+            InputOutcome user = engine.handle(HarnessInput.of(in.getSession(), "user first"));
+            userKind.set(user.getKind());
+            try {
+                InputOutcome program = engine.handle(in);
+                programKind.set(program.getKind());
+                program.discard();
+            } finally {
+                user.discard();
+                handled.countDown();
+            }
+        });
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p")).getValue();
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> loop.scheduler().doTrigger("s1", task, false));
+        assertTrue(handled.await(5, TimeUnit.SECONDS));
+        assertEquals(InputOutcome.Kind.TASK, userKind.get());
+        assertEquals(InputOutcome.Kind.REJECTED, programKind.get());
+        assertSkipped(task);
+        assertEquals(0, model.calls.get());
+    }
+
+    @Test
+    void pausedBeforeRenderingIsNotDispatched() throws Exception {
+        LoopExtension loop = builder(null).build();
+        HarnessEngine engine = programEngine(loop, "ok");
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p")).getValue();
+        AtomicInteger dispatches = new AtomicInteger();
+        engine.addProgramDispatcher("test-host", sid -> {
+            loop.pause(sid, task.getId());
+            return true;
+        }, in -> dispatches.incrementAndGet());
+
+        loop.scheduler().doTrigger("s1", task, false);
+
+        assertFalse(task.isEnabled());
+        assertEquals(0, dispatches.get());
+        assertSkipped(task);
+    }
+
+    @Test
+    void pausedAfterRenderingIsRejectedBeforeAssembly() throws Exception {
+        LoopExtension loop = builder(null).build();
+        HarnessEngine engine = programEngine(loop, "ok");
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p")).getValue();
+        engine.addProgramDispatcher("test-host", null, in -> {
+            loop.pause("s1", task.getId());
+            InputOutcome rejected = engine.handle(in);
+            if (rejected.getKind() == InputOutcome.Kind.TASK) call(rejected);
+        });
+
+        loop.scheduler().doTrigger("s1", task, false);
+
+        assertFalse(task.isEnabled());
+        assertEquals(0, model.calls.get());
+        assertSkipped(task);
+    }
+
+    @Test
+    void failedModelRoundAccumulatesErrorsAndDisablesAtThreshold() throws Exception {
+        LoopExtension loop = builder(new FakeJobManager()).maxErrors(() -> 2).build();
+        programEngine(loop, "ok");
+        model.fail = true;
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p")).getValue();
+
+        loop.scheduler().doTrigger("s1", task, true);
+        assertEquals(1, task.getErrorStreak());
+        assertTrue(task.getLastResult().startsWith("error ["), task.getLastResult());
+        assertEquals(0, task.getCurrentIteration());
+        assertTrue(task.isEnabled());
+
+        loop.scheduler().doTrigger("s1", task, true);
+        assertFalse(task.isEnabled());
+        assertFalse(loop.scheduler().isJobRegistered("s1", task));
+    }
+
+    @Test
+    void oneShotIsConsumedOnlyByTheScheduledRound() throws Exception {
+        LoopExtension loop = builder(new FakeJobManager()).build();
+        programEngine(loop, "ok");
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p").cron("0 0 18 * * ?").oneShot(true)).getValue();
+
+        loop.scheduler().doTrigger("s1", task, false);
+        assertSame(task, loop.get("s1", task.getId()));
+        loop.scheduler().doTrigger("s1", task, true);
+        assertEquals(2, task.getCurrentIteration());
+        assertNull(loop.get("s1", task.getId()));
+        assertFalse(loop.scheduler().isJobRegistered("s1", task));
+    }
+
+    @Test
+    void manualTriggerStillUsesTheWrapper() throws Exception {
+        CountDownLatch settled = new CountDownLatch(1);
+        LoopExtension loop = builder(null).triggerWrapper(r -> () -> {
+            r.run();
+            settled.countDown();
+        }).build();
+        programEngine(loop, "ok");
+        LoopTask task = loop.schedule("s1", LoopSpec.of("p")).getValue();
+        assertTrue(loop.trigger("s1", task.getId()).isOk());
+        assertTrue(settled.await(5, TimeUnit.SECONDS));
+        assertEquals("ok", task.getLastResult());
+        assertEquals(1, task.getCurrentIteration());
+    }
+
+    private static void assertSkipped(LoopTask task) {
+        assertEquals(0, task.getCurrentIteration());
+        assertEquals(0, task.getErrorStreak());
+        assertNull(task.getLastResult());
+    }
+
     // ==================== P1：摘除后不得清空 tasks.json ====================
 
     @Test
     void inFlightRoundAfterDetachDoesNotWipeStore() throws Exception {
         Path store = workspace.resolve("tasks.json");
         LoopExtension loop = builder(null).store(FileMountSource.of(workspace), "loop", store.getFileName().toString()).build();
-        HarnessEngine engine = engine(loop);
+        HarnessEngine engine = programEngine(loop, "done");
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        loop.addExecutor("any", null, (sid, p, locale) -> {
+        engine.addProgramDispatcher("test-host", null, in -> {
+            InputOutcome outcome = engine.handle(in);
             entered.countDown();
             await(release);
-            return LoopOutcome.done("done");
+            call(outcome);
         });
         LoopTask t = loop.schedule("s1", LoopSpec.of("keep-me").everyMinutes(5)).getValue();
         loop.schedule("s2", LoopSpec.of("keep-me-too").everyMinutes(5));
@@ -260,9 +443,11 @@ class LoopExtensionTest {
         round.start();
         assertTrue(entered.await(3, TimeUnit.SECONDS));
 
-        engine.shutdown();           // onDetach：清空内存表
-        release.countDown();         // 在途一轮此刻结束（成功路径会写盘）
+        engine.removeExtension(loop); // onDetach：清空内存表，不关闭收件箱
+        release.countDown();          // 在途一轮此刻结束（成功路径会写盘）
         round.join(3000);
+        assertFalse(round.isAlive());
+        assertEquals("done", t.getLastResult());
         loop.removeAll("s2");          // 宿主删会话等调用，同样不得写盘
 
         String json = storeText();
@@ -293,11 +478,13 @@ class LoopExtensionTest {
         AtomicInteger executions = new AtomicInteger();
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        loop.addExecutor("any", null, (sid, p, locale) -> {
+        HarnessEngine engine = programEngine(loop, "result of v1");
+        engine.addProgramDispatcher("test-host", null, in -> {
+            InputOutcome outcome = engine.handle(in);
             executions.incrementAndGet();
             entered.countDown();
             await(release);
-            return LoopOutcome.done("result of " + p);
+            call(outcome);
         });
         LoopTask old = loop.schedule("s1", LoopSpec.of("v1").everyMinutes(5)).getValue();
 
@@ -309,7 +496,9 @@ class LoopExtensionTest {
         assertSame(updated, loop.get("s1", old.getId()));
         assertTrue(updated.isRunning(), "新版本必须继承在途一轮的运行标记");
 
-        loop.scheduler().doTrigger("s1", updated, false);
+        for (int i = 0; i < 5; i++) {
+            loop.scheduler().doTrigger("s1", updated, false);
+        }
         assertEquals(1, executions.get(), "在途一轮未结束时，新版本不得并发执行");
 
         release.countDown();
@@ -325,10 +514,12 @@ class LoopExtensionTest {
         LoopExtension loop = builder(new FakeJobManager()).build();
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        loop.addExecutor("any", null, (sid, p, locale) -> {
+        HarnessEngine engine = programEngine(loop, "ok");
+        engine.addProgramDispatcher("test-host", null, in -> {
+            InputOutcome outcome = engine.handle(in);
             entered.countDown();
             await(release);
-            return LoopOutcome.done("ok");
+            call(outcome);
         });
         LoopTask old = loop.schedule("s1", LoopSpec.of("once").cron("0 0 18 * * ?").oneShot(true)).getValue();
 
@@ -346,19 +537,19 @@ class LoopExtensionTest {
     }
 
     @Test
-    void supersededVersionNeverRunsAgain() {
+    void supersededVersionNeverRunsAgain() throws Exception {
         LoopExtension loop = builder(new FakeJobManager()).build();
-        AtomicInteger executions = new AtomicInteger();
-        loop.addExecutor("any", null, (sid, p, locale) -> {
-            executions.incrementAndGet();
-            return LoopOutcome.done("ok");
-        });
+        programEngine(loop, "ok");
         LoopTask old = loop.schedule("s1", LoopSpec.of("v1").everyMinutes(5)).getValue();
         loop.update("s1", old.getId(), LoopPatch.create().prompt("v2"));
 
         loop.scheduler().doTrigger("s1", old, false); // 旧版本的错误重试 / 迟到回调
-        assertEquals(0, executions.get(), "已被替换的旧版本不得再执行旧提示词");
+        assertEquals(0, model.calls.get(), "已被替换的旧版本不得再执行旧提示词");
         assertTrue(loop.scheduler().isJobRegistered("s1", loop.get("s1", old.getId())), "也不得摘掉新版本的 job");
+    }
+
+    private static void call(InputOutcome outcome) {
+        assertDoesNotThrow(() -> { outcome.call(); });
     }
 
     private static void await(CountDownLatch latch) {

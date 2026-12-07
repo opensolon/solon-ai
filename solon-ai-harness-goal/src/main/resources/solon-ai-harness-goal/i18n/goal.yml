@@ -135,8 +135,6 @@ goal.prompt.truncated: |-
   ...(omitted)...
 
 # ---- Round records (written to the goal's lastResult) ----
-goal.round.unclaimed: |-
-  No executor claimed this round, so the goal cannot make progress.
 goal.round.completion_rejected: |-
   Completion rejected: this round has no real tool execution evidence. Keep working and verify the goal.
 

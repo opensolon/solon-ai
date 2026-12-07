@@ -11,6 +11,7 @@ import org.noear.solon.lang.Nullable;
 import org.noear.solon.lang.Preview;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 宿主输出通道：{@link HarnessHost} 把「发生了什么」全部经这里交给宿主，由宿主决定「怎么呈现」。
@@ -102,6 +103,22 @@ public interface HostSink {
     /** 审批决策已失效（任务已结束、或决策未命中挂起项），本轮未续流 */
     default void hitlExpired(HostInput input) {
         HostSinkSupport.LOG.warn("[HarnessHost] hitl decision expired (no pending card): input={}", input);
+    }
+
+    /**
+     * 后台任务已完成，但连续自动唤醒已达上限，没有自动开通知轮；结果留到用户下次输入时送达。
+     *
+     * <p>只用于展示：把任务卡标为完成、提示用户「有结果待送达」。只对本宿主认领（{@code programRuns}）的会话调用；
+     * 同一批结果可能多次通知（报告随新完成的任务增长）。缺省记 info 日志。</p>
+     *
+     * @param tenant    租户
+     * @param sessionId 会话
+     * @param report    任务报告（结构同 {@code TaskNoticeEvent#getReport()}）
+     * @since 4.2.1
+     */
+    default void taskHeld(String tenant, String sessionId, List<Map<String, Object>> report) {
+        HostSinkSupport.LOG.info("[HarnessHost] task results held until next user input: tenant={}, session={}, tasks={}",
+                tenant, sessionId, report == null ? 0 : report.size());
     }
 
     // ==================== 轮次级 ====================

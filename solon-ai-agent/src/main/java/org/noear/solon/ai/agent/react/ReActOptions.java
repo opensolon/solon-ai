@@ -34,6 +34,7 @@ import reactor.core.publisher.FluxSink;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -78,6 +79,32 @@ public class ReActOptions implements NonSerializable {
     //------------
 
     private transient FluxSink<AgentEvent> streamSink;
+    private transient Consumer<ReActTrace> reasonStartObserver;
+    private transient boolean deferredPromptMessages;
+
+    void setReasonStartObserver(Consumer<ReActTrace> observer, boolean deferredPromptMessages) {
+        this.reasonStartObserver = observer;
+        this.deferredPromptMessages = deferredPromptMessages;
+    }
+
+    /** 本请求的正文由推理开始钩子写入，不会继承到下一轮。 */
+    public boolean hasDeferredPromptMessages() {
+        return deferredPromptMessages;
+    }
+
+    /** 首次推理尚未结算程序正文，不抢先追加另一批通知。 */
+    public boolean isDeferredPromptPending() {
+        return deferredPromptMessages && reasonStartObserver != null;
+    }
+
+    /** 请求级结算点：预处理通过后、模型调用前。 */
+    public void notifyReasonStart(ReActTrace trace) {
+        if (reasonStartObserver != null) {
+            Consumer<ReActTrace> observer = reasonStartObserver;
+            reasonStartObserver = null;
+            observer.accept(trace);
+        }
+    }
 
     /**
      * 执行推理的基础模型

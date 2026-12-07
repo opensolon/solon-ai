@@ -20,7 +20,7 @@ class LoopPerSessionStoreTest {
     Path dir;
 
     private LoopExtension ext(MountSource source) {
-        return LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        return LoopExtension.builder().jobManager(null)
                 .store(source, "loop", "tasks.json")
                 .build();
     }
@@ -115,14 +115,14 @@ class LoopPerSessionStoreTest {
 
     @Test
     void perSessionQuotaAndTenantQuota() {
-        LoopScheduler s = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        LoopScheduler s = LoopExtension.builder().jobManager(null)
                 .quota(id -> 2).build().scheduler();
         s.schedule("a", LoopSpec.of("1").everyMinutes(5));
         s.schedule("a", LoopSpec.of("2").everyMinutes(5));
         assertThrows(IllegalStateException.class, () -> s.schedule("a", LoopSpec.of("3").everyMinutes(5)));
         s.schedule("b", LoopSpec.of("1").everyMinutes(5)); // 另一个会话不受影响
 
-        LoopScheduler q = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        LoopScheduler q = LoopExtension.builder().jobManager(null)
                 .quota(sid -> sid.startsWith("vip:") ? 3 : 1)
                 .build().scheduler();
         q.schedule("vip:x", LoopSpec.of("1").everyMinutes(5));

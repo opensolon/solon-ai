@@ -29,6 +29,10 @@ import org.noear.solon.ai.harness.extension.goal.validate.ValidatorPolicy;
 import org.noear.solon.ai.harness.extension.goal.validate.ValidationResult;
 import org.noear.solon.ai.talents.cli.CommandResult;
 import org.noear.solon.ai.harness.HarnessEngine;
+import org.noear.solon.ai.harness.inbox.ProgramRound;
+import org.noear.solon.ai.harness.inbox.Rendered;
+import org.noear.solon.ai.harness.inbox.RoundResult;
+import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.util.ErrorClassifier;
 import org.noear.solon.flow.FlowContext;
 import org.noear.solon.lang.Nullable;
@@ -38,14 +42,12 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Goal 引擎 —— 会话级「有终止判据的持续执行」能力。
@@ -57,10 +59,7 @@ import java.util.function.Predicate;
  * 这与排队（QueueStore）的既有分层完全一致：<b>存储介质是会话实现的细节</b>
  * （文件 / 内存 / Redis / JDBC），本类只依赖 {@link AgentSession} 接口。</p>
  *
- * <p><b>执行通道自持</b>：本类不依赖任何调度体系的具体类型，也不与 loop 共享任何执行通道。
- * 「一轮怎么执行」由宿主通过 {@link #addExecutor(String, Predicate, GoalExecutor)} 按通道注册，
- * 缺省走引擎自身的同步回合。「能不能执行」由引擎空闲判定单向派生（{@code HarnessEngine#isIdle}），
- * 宿主不得提供忙判定谓词——那会让引擎职责外推且必然与真实状态漂移。</p>
+ * <p>轮次统一投递到引擎的程序收件箱：会话忙时跳过，空闲时由宿主派发或由引擎无头执行。</p>
  *
  * @author noear
  * @since 3.9.4
@@ -78,16 +77,6 @@ class GoalRuntime {
     private static final String ATTR_ROUND_GUARD = GoalAttrs.GOAL_ROUND_GUARD;
 
     private final HarnessEngine engine;
-    /** 宿主注册的执行者（按注册顺序取首个认领者；通道化注册携带通道名与认领谓词）。 */
-    private final List<TaskClaim> executors = new CopyOnWriteArrayList<>();
-    /**
-     * 内置兜底执行者（程序生成的 prompt 同步回合）。
-     *
-     * <p>单独存放而不入 {@link #executors} 列表，是因为列表是「按顺序取首个认领者」——
-     * 兜底恒认领，若排在首位则宿主注册的执行者永远轮不到（装配顺序上扩展先于入口构造，
-     * 靠「宿主后注册」是不成立的外部不变量）。现在兜底只能是最后一个被考虑的。</p>
-     */
-    private volatile GoalExecutor defaultExecutor;
     private final List<GoalListener> listeners = new CopyOnWriteArrayList<>();
     private final BudgetThresholds budgetThresholds;
     private final GoalPromptBuilder promptBuilder;
@@ -248,57 +237,6 @@ class GoalRuntime {
     }
 
     /**
-     * 注册通道化执行器（按注册顺序取首个认领者，先于内置兜底）。
-     *
-     * <p>归属只由认领谓词决定：命中的首个执行器即本轮执行者，其结论就是最终结论（不穿透）。
-     * 引擎可在不执行 handler 的前提下评估各通道认领边界是否互斥，重叠时告警（每个组合一次）。</p>
-     *
-     * @param channel 通道名（CLI/Web/桌面等；用于日志与互斥告警，不参与路由）
-     * @param claim   认领谓词（sessionId → 是否本通道的会话）；null = 认领全部（不参与互斥评估）。谓词抛异常按不命中计
-     * @param handler 执行者
-     */
-    public void addExecutor(String channel, Predicate<String> claim, GoalExecutor handler) {
-        if (handler == null) {
-            return;
-        }
-        if (channel == null || channel.trim().isEmpty()) {
-            throw new IllegalArgumentException("channel must not be empty");
-        }
-        executors.add(new TaskClaim(channel.trim(), claim, handler));
-    }
-
-    /** 执行者注册项（谓词可空 = 认领全部）。 */
-    private static final class TaskClaim {
-        final String channel;
-        final Predicate<String> claim;
-        final GoalExecutor handler;
-
-        TaskClaim(String channel, Predicate<String> claim, GoalExecutor handler) {
-            this.channel = channel;
-            this.claim = claim;
-            this.handler = handler;
-        }
-    }
-
-    /** 互斥告警的防重放键（按「命中通道组合」去重：配置错误是静态的，同组合只警一次）。 */
-    private final Set<String> overlapWarnKeys = ConcurrentHashMap.newKeySet();
-    private final AtomicInteger overlapWarnCount = new AtomicInteger();
-
-    /**
-     * 设置内置兜底执行者（只在前面的执行者全不认领时考虑）。
-     *
-     * <p>与 {@link #addExecutor} 分开，才能保证「宿主注册的总是优先」不依赖装配顺序。</p>
-     */
-    public void setDefaultExecutor(GoalExecutor handler) {
-        this.defaultExecutor = handler;
-    }
-
-    /** 是否已有可用执行者（宿主注册或内置兜底任一）。 */
-    public boolean hasExecutor() {
-        return !executors.isEmpty() || defaultExecutor != null;
-    }
-
-    /**
      * 按 sessionId 解析<b>已存在</b>的会话（不存在、引擎未就绪或解析失败时返回 null；不新建会话）。
      *
      * <p>门面拿到的是外部传入的 ID：按「不存在则新建」解析会把已删除 / 不存在的会话建出来。</p>
@@ -343,7 +281,7 @@ class GoalRuntime {
     /**
      * 某个目标的文案语言：目标创建时记下的语言优先，没有时用引擎实例的语言（都没有为 null，即默认语言）。
      *
-     * <p>goal 轮次由后台调度发起、不带输入语言：每轮提示词、写入「上一轮结果」的系统说明、交给执行器的语言
+     * <p>goal 轮次由后台调度发起、不带输入语言：每轮提示词、写入「上一轮结果」的系统说明、写入程序轮输入的语言
      * 都取自这里，保证提示词与这一轮智能体（协议指令、工具文案）是同一种语言。</p>
      */
     @Nullable
@@ -357,129 +295,35 @@ class GoalRuntime {
         return engine.getSessionOrNull(sessionId);
     }
 
-    /**
-     * 执行一轮：按注册顺序取首个认领者（无人认领时用内置兜底）；仍无执行者时返回 null。
-     *
-     * <p>不含任何业务判定（预算、熔断、完成条件都在调用方），只做「投递 + 取回结论」。
-     * 执行者返回 null 视为编程错误，按失败处理；异常原样抛给调用方（参与错误分级熔断）。</p>
-     */
-    GoalOutcome execute(String sessionId, String prompt, @Nullable Locale locale) throws Exception {
-        // 谓词只评估一次，结果供「互斥检测」与「认领路由」复用：宿主谓词常是正则匹配
-        // （如 isDesktop = matches("\\d{1,18}")），两次遍历等于双倍编译开销。
-        TaskClaim[] claims = executors.toArray(new TaskClaim[0]);
-        boolean[] claimed = new boolean[claims.length];
-        java.util.List<String> matchedChannels = new java.util.ArrayList<>(2);
-
-        for (int i = 0; i < claims.length; i++) {
-            TaskClaim taskClaim = claims[i];
-            if (taskClaim.claim == null) {
-                claimed[i] = true;          // 无谓词：认领全部
-                continue;
-            }
-            try {
-                if (taskClaim.claim.test(sessionId)) {
-                    claimed[i] = true;
-                    if (taskClaim.channel != null) {
-                        matchedChannels.add(taskClaim.channel);
-                    }
-                }
-            } catch (Throwable e) {
-                LOG.debug("Goal claim predicate failed for channel '{}': {}", taskClaim.channel, e.getMessage());
-            }
+    /** 投递一轮，并等待真实轮次结局。不创建已经不存在的会话。 */
+    GoalOutcome execute(AgentSession session, Goal expected, String prompt, @Nullable Locale locale) throws Exception {
+        if (sessionOrNull(session.getSessionId()) == null) {
+            return GoalOutcome.skip("session not found");
         }
-
-        // 静态评估互斥性（仅通道化注册可评估）：多个谓词命中同一会话意味着宿主的
-        // 认领边界重叠，先注册者会静默抢跑——此前只有一条无上下文的 debug 行。
-        warnIfClaimsOverlap(sessionId, matchedChannels);
-
-        GoalExecutor chosen = null;
-        for (int i = 0; i < claims.length; i++) {
-            if (claimed[i]) {
-                LOG.debug("Goal round for session '{}' claimed by channel '{}'", sessionId, claims[i].channel);
-                chosen = claims[i].handler;
-                break;
-            }
-        }
-        if (chosen == null) {
-            chosen = defaultExecutor;
-        }
-        if (chosen != null) {
-            GoalOutcome outcome = chosen.handle(sessionId, prompt, locale);
-            return outcome != null ? outcome : GoalOutcome.failed("goal executor returned null");
-        }
-
-        // 落到这里意味着配置错误：既无任何宿主执行器认领，也无内置兜底。
-        // 不得静默——否则表现为「目标一直在跑却什么都不做」。
-        LOG.debug("Goal round not claimed by any executor (session={}); no default executor configured", sessionId);
-        return null;
-    }
-
-    /**
-     * 谓词重叠告警：同一「命中通道组合」只警一次。
-     *
-     * <p>键集上限 64：超过后**新组合不再告警**（也不计数），只保留已记录组合的防重放效力——
-     * 这是为了在病态注册（谓词组合爆炸）时不撑爆内存，代价是极端场景下会漏报。</p>
-     */
-    private void warnIfClaimsOverlap(String sessionId, java.util.List<String> matched) {
-        if (matched.size() < 2) {
-            return;
-        }
-        String key = String.join("+", matched);
-        if (overlapWarnKeys.add(key) == false) {
-            return;
-        }
-        if (overlapWarnKeys.size() > 64) {
-            overlapWarnKeys.remove(key);
-            return;
-        }
-        LOG.warn("Goal round for session '{}' matched {} channel executors [{}]; "
-                + "taking first by registration order - host claim predicates are NOT mutually exclusive",
-                sessionId, matched.size(), String.join(",", matched));
-        overlapWarnCount.incrementAndGet();
-    }
-
-    /**
-     * 命中会话的通道列表（旧形态注册不含在内；谓词异常按不命中计）。
-     *
-     * <p>测试观测口：{@link #execute} 走自己的单次评估路径，不复用本方法
-     * （避免为跑一轮多遍历一次谓词）。两者判定口径必须保持一致。</p>
-     */
-    java.util.List<String> channelsClaiming(String sessionId) {
-        java.util.List<String> matched = new java.util.ArrayList<>(2);
-        for (TaskClaim taskClaim : executors) {
-            if (taskClaim.claim == null || taskClaim.channel == null) {
-                continue;
-            }
-            try {
-                if (taskClaim.claim.test(sessionId)) {
-                    matched.add(taskClaim.channel);
-                }
-            } catch (Throwable ignored) {
-                // 谓词异常已由 execute 路径单独记录，这里只做评估
-            }
-        }
-        return matched;
-    }
-
-    /** 已发出的互斥告警条数（测试观测口）。 */
-    int overlapWarnCount() {
-        return overlapWarnCount.get();
-    }
-
-    /**
-     * 会话是否应跳过本轮注入。
-     *
-     * <p>口径为引擎的 {@code isIdle}（占用或有积压即不空闲）：HITL 挂起时没有活跃流，
-     * 但此时注入会顶掉未决审批；积压压着任务时注入等于插队。goal 不认识任何积压插件。</p>
-     */
-    boolean shouldSkipSession(String sessionId) {
-        if (engine == null) return false;
+        Supplier<Boolean> valid = () -> state(session) == expected && expected.getStatus().isActive()
+                && !engine.getTaskTalent().hasRunningSubtasks(session);
+        CompletableFuture<RoundResult> future = engine.submitProgram(session, ProgramRound.of("goal", () ->
+                        valid.get() ? Rendered.of(HarnessInput.ofProgram(session, prompt, "goal").locale(locale))
+                                .stillValid(valid) : null)
+                .coalesce("goal")
+                .whenBusy(ProgramRound.WhenBusy.DROP)
+                .whenUnclaimed(ProgramRound.WhenUnclaimed.RUN_HEADLESS));
         try {
-            AgentSession session = engine.getSessionOrNull(sessionId);
-            if (session == null) return true;
-            return engine.isIdle(session) == false;
+            return GoalOutcome.fromRound(future.get());
+        } catch (InterruptedException e) {
+            future.cancel(false);
+            throw e;
+        }
+    }
+
+    /** 待审批、用户积压或跨轮后台任务尚未结束时，不发起目标轮。 */
+    boolean shouldSkipSession(AgentSession session) {
+        if (engine == null) return true;
+        try {
+            return sessionOrNull(session.getSessionId()) == null || !engine.isIdle(session)
+                    || engine.getTaskTalent().hasRunningSubtasks(session);
         } catch (Throwable e) {
-            LOG.debug("status check failed for session '{}': {}", sessionId, e.getMessage());
+            LOG.debug("status check failed for session '{}': {}", session.getSessionId(), e.getMessage());
             return true;
         }
     }
@@ -919,18 +763,8 @@ class GoalRuntime {
         if (gs == null || !gs.getStatus().isActive()) {
             return false;
         }
-        if (!hasExecutor()) {
-            // 无执行者 = 装配错误（GoalExtension 恒会装入缺省执行者），不得计入迭代
-            LOG.debug("Goal round skipped: no task executor registered");
-            return false;
-        }
-        if (shouldSkipSession(sessionId)) {
-            LOG.debug("Goal round skipped: session '{}' occupied or backlogged", sessionId);
-            return false;
-        }
-
-        // ② 轮前预算守卫（时间/Token/轮次）
-        if (guardBeforeRound(session, gs)) {
+        if (shouldSkipSession(session)) {
+            LOG.debug("Goal round skipped: session '{}' unavailable, busy or has background tasks", sessionId);
             return false;
         }
 
@@ -951,7 +785,13 @@ class GoalRuntime {
         }
 
         try {
+            if (state(session) != gs || !gs.getStatus().isActive() || guardBeforeRound(session, gs)) {
+                return false;
+            }
             return executeRound(session, gs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (Exception e) {
             handleExecutionError(session, gs, e);
             return false;
@@ -969,7 +809,7 @@ class GoalRuntime {
     }
 
     /** 轮前预算守卫：命中即收尾并终止。 */
-    private boolean guardBeforeRound(AgentSession session, Goal gs) {
+    private boolean guardBeforeRound(AgentSession session, Goal gs) throws InterruptedException {
         // 时间预算
         if (gs.getMaxDurationMs() > 0) {
             long elapsed = System.currentTimeMillis() - gs.getStartEpochMs();
@@ -1010,7 +850,7 @@ class GoalRuntime {
     /** 执行一轮主体：构建 prompt → 执行 → 状态评估 → 持久化。 */
     private boolean executeRound(AgentSession session, Goal gs) throws Exception {
         String sessionId = session.getSessionId();
-        // 本轮语言只取一次：提示词、交给执行器的输入、写入 lastResult 的系统说明用同一个
+        // 本轮语言只取一次：提示词、程序轮输入、写入 lastResult 的系统说明用同一个
         Locale roundLocale = localeOf(gs);
         String effectivePrompt = promptBuilder.buildEffectivePrompt(gs, roundLocale);
 
@@ -1020,28 +860,10 @@ class GoalRuntime {
         // 置空后本轮读取恒为 null（提示性校验放行），权威判定交给下方结果复核。
         gs.setLastHasToolCalls(null);
 
-        GoalOutcome result = execute(sessionId, effectivePrompt, roundLocale);
+        GoalOutcome result = execute(session, gs, effectivePrompt, roundLocale);
 
-        if (result != null && result.isSkipped()) {
-            // 通道认领但此刻不宜执行：不计错误、不推进、不改状态，等下一次调度
-            LOG.debug("Goal '{}' round skipped by executor (session '{}'): {}", gs.getId(), sessionId, result.getText());
-            return gs.getStatus().isActive();
-        }
-        if (result != null && result.isFailed()) {
-            throw new IllegalStateException(result.getText() != null ? result.getText() : "goal round failed");
-        }
-
-        if (result == null) {
-            // 无执行器认领 = 装配/环境问题，不是「本轮成功但无产出」。
-            // 必须不记 ok、不清零连续错误计数：否则目标看起来一直在跑、实际什么都不做，
-            // 且异常分级熔断被这轮流重置，永远不触发。
-            // 与 loop 侧「无认领不记 ok」同口径。
-            String unclaimed = "error [no-executor]: " + GoalI18n.get(roundLocale, GoalI18nKeys.GOAL_ROUND_UNCLAIMED);
-            if (unclaimed.equals(gs.getLastResult()) == false) {
-                LOG.warn("Goal '{}' round not claimed by any executor (session '{}')", gs.getId(), sessionId);
-            }
-            gs.updateLastExecution(unclaimed);
-            commit(session, gs);
+        if (result.isSkipped() || state(session) != gs || gs.getStatus() == GoalStatus.PAUSED) {
+            LOG.debug("Goal '{}' round skipped (session '{}'): {}", gs.getId(), sessionId, result);
             return gs.getStatus().isActive();
         }
 
@@ -1105,11 +927,13 @@ class GoalRuntime {
     }
 
     /** 预算耗尽收尾：让模型总结进展与剩余工作，不再续行。 */
-    private void executeBudgetWrapUp(AgentSession session, Goal gs) {
+    private void executeBudgetWrapUp(AgentSession session, Goal gs) throws InterruptedException {
         try {
             Locale roundLocale = localeOf(gs);
             String wrapUpPrompt = promptBuilder.buildBudgetLimitPrompt(gs, roundLocale);
-            execute(session.getSessionId(), wrapUpPrompt, roundLocale);
+            execute(session, gs, wrapUpPrompt, roundLocale);
+        } catch (InterruptedException e) {
+            throw e;
         } catch (Exception e) {
             LOG.warn("Goal '{}' wrap-up turn failed: {}", gs.getId(), e.getMessage());
         }
@@ -1118,7 +942,7 @@ class GoalRuntime {
     // ==================== 异常分级熔断 ====================
 
     private void handleExecutionError(AgentSession session, Goal gs, Exception e) {
-        if (gs.getStatus() == GoalStatus.PAUSED) {
+        if (state(session) != gs || gs.getStatus() == GoalStatus.PAUSED) {
             // 轮次进行中被暂停（用户停止会话、update 先暂停再停流）：这一轮是被打断的，不是失败，
             // 不记错误、不覆盖上一轮的结果（暂停时已落盘）
             LOG.debug("Goal '{}' round ended after pause: {}", gs.getId(), e.toString());

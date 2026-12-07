@@ -29,6 +29,7 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -113,6 +114,55 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
         if (optionsAdjustor != null) {
             optionsAdjustor.accept(new ReActOptionsAmend(options));
         }
+
+        Consumer<ReActTrace> observer = reasonStartObserver();
+        boolean deferred = deferPromptMessages();
+        options.setReasonStartObserver(deferred || observer != null ? t -> {
+            beforeFirstReason();
+            if (deferred) {
+                ReActAgent.appendPromptMessages(t, t.getSession(), prompt, true);
+                t.getOriginalPrompt().addMessage(prompt.getMessages());
+            }
+            if (observer != null) {
+                observer.accept(t);
+            }
+        } : null, deferred);
+    }
+
+    /** 有独占执行凭据的请求，取消时等执行线程退出后再注销句柄。 */
+    protected boolean waitForExecutionExit() {
+        return false;
+    }
+
+    /** 首次推理准备完成后、延迟正文写入之前重新检查请求状态。 */
+    protected void beforeFirstReason() {
+    }
+
+    /** 请求级观察器，不随 trace 的配置复制给后续请求。 */
+    protected Consumer<ReActTrace> reasonStartObserver() {
+        return null;
+    }
+
+    /** 待结算的程序正文不提前写入会话。 */
+    protected boolean deferPromptMessages() {
+        return false;
+    }
+
+    /** 请求级运行登记：子类可将登记与受理凭据校验合成一个动作。 */
+    protected boolean attachRun(AgentSession session, Disposable run, int generation) {
+        return SessionRuns.attach(session, run, generation);
+    }
+
+    /** 注销运行句柄之前读取本轮结果。 */
+    protected void onExecutionResult(ReActTrace trace, ReActOptions runOptions) {
+    }
+
+    protected void onExecutionError(Throwable error) {
+    }
+
+    protected final boolean isExecutionCancelled() {
+        return options != null && (options.isCancelled()
+                || (options.getStreamSink() != null && options.getStreamSink().isCancelled()));
     }
 
     /**
@@ -152,13 +202,19 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
             }
         };
 
-        SessionRuns.attach(session, run);
+        if (!attachRun(session, run, SessionRuns.NO_GEN)) {
+            throw new IllegalStateException("Request is no longer admitted");
+        }
         try {
             AssistantMessage message = agent.call(prompt, session, options);
             ReActTrace trace = agent.getTrace(session);
-
+            onExecutionResult(trace, runOptions);
             return new ReActResponse(session, trace, message);
+        } catch (Throwable e) {
+            onExecutionError(e);
+            throw e;
         } finally {
+            runOptions.setReasonStartObserver(null, false);
             SessionRuns.detach(session, run);
             fireAfterRun();
         }
@@ -189,8 +245,18 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
             final AtomicReference<Disposable> runRef = new AtomicReference<>();
             final AtomicReference<Thread> workerRef = new AtomicReference<>();
             final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+            // 程序请求下游取消时，doFinally 可能在模型或工具仍运行时执行。
+            final AtomicInteger execution = waitForExecutionExit() ? new AtomicInteger() : null;
+            Runnable cleanup = () -> {
+                options.setReasonStartObserver(null, false);
+                SessionRuns.detach(session, runRef.get());
+                fireAfterRun();
+            };
 
             return Flux.<AgentEvent>create(sink -> {
+                if (execution != null && !execution.compareAndSet(0, 1)) {
+                    return;
+                }
                 try {
                     if (cancelRequested.get()) {
                         // 调度窗口内已被取消：不开流，但必须给出终止信号，
@@ -220,6 +286,7 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
                     }
 
                     ReActTrace trace = agent.getTrace(session);
+                    onExecutionResult(trace, options);
 
                     ReActResponse resp = new ReActResponse(session, trace, message);
 
@@ -228,6 +295,7 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
                         sink.complete();
                     }
                 } catch (Throwable e) {
+                    onExecutionError(e);
                     // 取消导致的异常不是失败：句柄只打断线程、不 cancel 上游，
                     // 因此 sink.isCancelled() 为 false，中断异常会一路传到这里。
                     // 若直接 sink.error(e)，宿主会把「用户主动停止」呈现成执行失败
@@ -244,6 +312,10 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
                     // boundedElastic 会复用线程，残留的中断位会让下一个不相干的任务
                     // 在首个阻塞点直接抛 InterruptedException，是最难定位的一类串扰。
                     clearInterrupt();
+                    // 0 未进入，1 执行中，2 终止信号已到，3 已退出。
+                    if (execution != null && execution.getAndSet(3) == 2) {
+                        cleanup.run();
+                    }
                 }
             })
             .doOnSubscribe(subscription -> {
@@ -280,17 +352,17 @@ public class ReActRequest implements AgentRequest<ReActRequest, ReActResponse> {
                 };
                 runRef.set(run);
 
-                if (SessionRuns.attach(session, run, cancelGen) == false) {
+                if (attachRun(session, run, cancelGen) == false) {
                     // 调度窗口期内已被取消：不再执行本次推理
-                    run.dispose();
+                    cancelRequested.set(true);
                 }
             })
             .doFinally(signal -> {
-                // 按值注销，只摘自己那条流
-                SessionRuns.detach(session, runRef.get());
-                // 注销之后才回调：下游（宿主）的 doFinally 先于这里执行，那时运行句柄仍在登记表里，
-                // 会话仍算忙；「本轮结束后接着做」的动作（如续发积压）只能放在这里
-                fireAfterRun();
+                // 按值注销；独占请求若执行尚未退出，由执行线程接手收尾。
+                if (execution == null || (!execution.compareAndSet(1, 2)
+                        && (execution.compareAndSet(0, 3) || execution.get() == 3))) {
+                    cleanup.run();
+                }
             });
         });
     }

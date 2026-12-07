@@ -34,7 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       用到的扩展点，说明它是为某种特定宿主加的，应删除或降回宿主自己的代码；</li>
  *   <li>主代码不得出现宿主专有词；</li>
  *   <li>{@link HostSink} / {@link RunSink} 没有抽象方法（{@code new HostSink(){}} 必须能跑通）；</li>
- *   <li>规模上限：Builder 配置方法 ≤ 6、{@link HostSink} 回调 ≤ 11、{@link RunSink} 回调 ≤ 4——超出先评审。</li>
+ *   <li>规模上限：Builder 配置方法 ≤ 6、{@link HostSink} 回调 ≤ 12、{@link RunSink} 回调 ≤ 4——超出先评审。
+ *       HostSink 从 11 提到 12 是为 {@code taskHeld}（连续自动唤醒达上限时提示「结果待送达」，4.2.1）。</li>
  * </ol>
  */
 class HostGenericityGuardTest {
@@ -63,6 +64,7 @@ class HostGenericityGuardTest {
             {"HostSink#notOwner", "void notOwner("},
             {"HostSink#hitl", "void hitl("},
             {"HostSink#hitlExpired", "void hitlExpired("},
+            {"HostSink#taskHeld", "void taskHeld("},
             {"HostSink#open", "RunSink open("},
             {"HostSink#event|runFinished|RunSink#event|finished", "void runFinished(|void finished(|void event("},
             {"RunSink#prepare", "void prepare("},
@@ -135,7 +137,7 @@ class HostGenericityGuardTest {
     @Test
     void surfaceStaysSmall() {
         assertTrue(builderMethods().size() <= 6, "Builder 配置方法超过 6 个，先评审：" + builderMethods());
-        assertTrue(callbacks(HostSink.class).size() <= 11, "HostSink 回调超过 11 个，先评审：" + callbacks(HostSink.class));
+        assertTrue(callbacks(HostSink.class).size() <= 12, "HostSink 回调超过 12 个，先评审：" + callbacks(HostSink.class));
         assertTrue(callbacks(RunSink.class).size() <= 4, "RunSink 回调超过 4 个，先评审：" + callbacks(RunSink.class));
     }
 

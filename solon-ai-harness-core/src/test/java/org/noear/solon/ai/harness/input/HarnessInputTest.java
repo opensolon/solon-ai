@@ -35,6 +35,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HarnessInputTest {
 
     @Test
+    void explicitUserFactoryMatchesLegacyOfFactory() {
+        HarnessInput withSession = HarnessInput.ofUser(null, "hello");
+        HarnessInput withoutSession = HarnessInput.ofUser("hello");
+
+        assertEquals("hello", withSession.getText());
+        assertEquals("hello", withoutSession.getText());
+        assertFalse(withSession.isProgram());
+        assertFalse(withoutSession.isProgram());
+        assertFalse(HarnessInput.of(null, "hello").isProgram());
+        assertFalse(HarnessInput.of("hello").isProgram());
+    }
+
+    @Test
     void chainedSettersAreAllReadable() {
         HarnessInput input = HarnessInput.of(null, "/help")
                 .selectedModel("gpt-4o")

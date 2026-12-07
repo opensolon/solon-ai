@@ -22,7 +22,7 @@ class LoopTalentErrorFlagTest {
 
     @BeforeEach
     void setUp() {
-        ops = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        ops = LoopExtension.builder().jobManager(null)
                 .maxTasks(LoopExtension.DEFAULT_MAX_TASKS).build().scheduler();
         talent = new LoopTalent(ops);
     }

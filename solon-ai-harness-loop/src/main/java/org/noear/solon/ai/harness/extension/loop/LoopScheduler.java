@@ -18,6 +18,10 @@ package org.noear.solon.ai.harness.extension.loop;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.extension.loop.i18n.LoopI18nKeys;
+import org.noear.solon.ai.harness.inbox.ProgramRound;
+import org.noear.solon.ai.harness.inbox.Rendered;
+import org.noear.solon.ai.harness.inbox.RoundResult;
+import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.util.ErrorClassifier;
 import org.noear.solon.core.util.RunUtil;
 import org.noear.solon.lang.Nullable;
@@ -33,17 +37,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
  * 定时任务调度器（插件内部实现，宿主只经 {@link LoopExtension} 门面交互）。
  *
- * <p>职责：任务注册/移除、IJobManager 动态调度、触发守卫（摘除/版本/禁用/忙）、执行器认领、
+ * <p>职责：任务注册/移除、IJobManager 动态调度、触发守卫（摘除/版本/禁用/忙）、投递程序轮、
  * 任务级连续错误处理、按会话分存持久化（经 {@link LoopStore}）。</p>
  *
  * <p><b>版本与身份</b>：同一 id 的任务可能被 {@link #update} 替换成新版本。触发守卫只放行「当前版本」，
@@ -57,19 +61,6 @@ import java.util.function.UnaryOperator;
  */
 final class LoopScheduler {
     private static final Logger LOG = LoggerFactory.getLogger(LoopScheduler.class);
-
-    /** 通道化执行器注册项（claim 为 null = 认领全部）。 */
-    private static final class ExecutorEntry {
-        final String channel;
-        final Predicate<String> claim;
-        final LoopExecutor handler;
-
-        ExecutorEntry(String channel, Predicate<String> claim, LoopExecutor handler) {
-            this.channel = channel;
-            this.claim = claim;
-            this.handler = handler;
-        }
-    }
 
     /** 存储（只在加载前替换一次：{@code store(dir)} 形式要等挂接时才拿到引擎的状态来源） */
     private volatile LoopStore store;
@@ -86,10 +77,8 @@ final class LoopScheduler {
     private final UnaryOperator<Runnable> triggerWrapper;
 
     private volatile HarnessEngine engine;
-    private volatile LoopExecutor defaultExecutor;
 
     private final ConcurrentHashMap<String, List<LoopTask>> sessionTasks = new ConcurrentHashMap<>();
-    private final List<ExecutorEntry> executors = new CopyOnWriteArrayList<>();
     /** 统一存储写锁：所有 mutation 后的落盘串行化。 */
     private final ReentrantLock storeLock = new ReentrantLock();
     /** 全量加载标记（先置位、不反复重试，避免半初始化反复执行）。 */
@@ -141,21 +130,6 @@ final class LoopScheduler {
         this.store = store;
     }
 
-    void setDefaultExecutor(LoopExecutor executor) {
-        this.defaultExecutor = executor;
-    }
-
-    void addExecutor(String channel, Predicate<String> claim, LoopExecutor handler) {
-        if (handler != null) {
-            executors.add(new ExecutorEntry(channel, claim, handler));
-        }
-    }
-
-    /** 清掉已登记的执行器（扩展换绑到新引擎时：它们捕获的是前一个引擎） */
-    void clearExecutors() {
-        executors.clear();
-    }
-
     // ==================== 任务注册 ====================
 
     /**
@@ -195,10 +169,18 @@ final class LoopScheduler {
         if (quota > 0 && tasks.size() >= quota) {
             throw new IllegalStateException("Max tasks per session reached: " + quota);
         }
-        registerJob(sessionId, task, true);
+        // 先发布任务，再注册 job：runNow 的零延迟回调可能在 jobAdd 返回前触发，
+        // doTrigger 的版本守卫必须能在 sessionTasks 中看到当前任务。
         tasks.add(task);
-        persistAll();
-        return task;
+        try {
+            registerJob(sessionId, task, true);
+            persistAll();
+            return task;
+        } catch (RuntimeException | Error e) {
+            tasks.remove(task);
+            unregisterJob(sessionId, task);
+            throw e;
+        }
     }
 
     boolean remove(String sessionId, String taskId) {
@@ -525,21 +507,39 @@ final class LoopScheduler {
 
     /** 包内可见：供测试直接驱动一轮（不经并行调度）。 */
     void doTrigger(String sessionId, LoopTask task, boolean fromSchedule) {
-        // 多节点：先查归属、后加载会话——非持有节点不加载会话、不调用执行器（否则多个节点同时执行同一任务）
+        // 多节点：先查归属、后加载会话，非持有节点不投递程序轮。
         HarnessEngine owningEngine = engine;
-        if (owningEngine != null && owningEngine.checkOwner(sessionId).isOwned() == false) {
+        if (owningEngine == null) {
+            return;
+        }
+
+        if (owningEngine.checkOwner(sessionId).isOwned() == false) {
             LOG.debug("[Loop] skip task '{}': session '{}' is owned by another node", task.getId(), sessionId);
             return;
         }
+
         if (!checkGuardConditions(sessionId, task)) {
             return;
         }
+
+        AgentSession session = owningEngine.getSessionOrNull(sessionId);
+        if (session == null) {
+            LOG.debug("[Loop] skip task '{}': session '{}' not found", task.getId(), sessionId);
+            return;
+        }
+
+        // 保留节拍上的忙时跳过；投递时由收件箱再原子检查一次，避免忙闲竞态导致排队。
+        if (!owningEngine.isIdle(session) || owningEngine.getTaskTalent().hasRunningSubtasks(session)) {
+            LOG.info("Loop task '{}' skipped: session '{}' not idle", task.getId(), sessionId);
+            return;
+        }
+
         if (!task.tryStart()) {
             return;
         }
 
         try {
-            LoopOutcome outcome = execute(sessionId, task.getPrompt(), localeOf(task));
+            LoopOutcome outcome = execute(owningEngine, session, sessionId, task);
             // 执行期间任务可能被修改成新版本：结果与错误计数记到最新版本上
             LoopTask target = latestOf(sessionId, task);
             switch (outcome.kind()) {
@@ -550,11 +550,10 @@ final class LoopScheduler {
                     persistAll();
                     break;
                 case FAILED:
-                    handleExecutionError(sessionId, target, new IllegalStateException(
-                            outcome.getText() != null ? outcome.getText() : "executor reported failure"));
+                    handleExecutionError(sessionId, target, outcome.error());
                     break;
                 default:
-                    // skip / 无人认领：本轮放弃，不计错误。绝不能记成功：那会让任务看起来一直在跑、实际什么也没做
+                    // 跳过的轮次不计错误，也不记成功。
                     LOG.info("Loop task '{}' skipped for session '{}': {}", task.getId(), sessionId, outcome.getText());
                     break;
             }
@@ -607,10 +606,7 @@ final class LoopScheduler {
             unregisterJob(sessionId, task);
             return false;
         }
-        if (shouldSkipSession(sessionId)) {
-            LOG.info("Loop task '{}' skipped: session '{}' not idle", task.getId(), sessionId);
-            return false;
-        }
+
         return true;
     }
 
@@ -657,71 +653,17 @@ final class LoopScheduler {
 
     // ==================== 执行 ====================
 
-    /**
-     * 执行一轮：按注册顺序取首个认领者（谓词命中即认领，结论不穿透）；全部不认领时走缺省执行器。
-     *
-     * @param locale 本轮的语言（见 {@link #localeOf}），原样交给执行器
-     * @return 本轮结论（不为 null）；无人认领时为 skip
-     * @throws Exception 执行器失败
-     */
-    LoopOutcome execute(String sessionId, String prompt, @Nullable Locale locale) throws Exception {
-        for (ExecutorEntry entry : executors) {
-            if (entry.claim != null) {
-                boolean hit;
-                try {
-                    hit = entry.claim.test(sessionId);
-                } catch (Throwable e) {
-                    hit = false; // 谓词异常按不命中计
-                }
-                if (!hit) {
-                    continue;
-                }
-            }
-            LoopOutcome outcome = invoke(entry.channel, entry.handler, sessionId, prompt, locale);
-            if (entry.channel != null) {
-                LOG.debug("[Loop] session '{}' claimed by channel '{}': {}", sessionId, entry.channel, outcome);
-            }
-            return outcome;
-        }
-        LoopExecutor fallback = defaultExecutor;
-        if (fallback != null) {
-            return invoke("default", fallback, sessionId, prompt, locale);
-        }
-        LOG.warn("[Loop] no executor claimed session '{}', round skipped", sessionId);
-        return LoopOutcome.skip("no executor claimed");
-    }
-
-    /** 返回 null 是执行器的编程错误：按失败计，让它在 lastResult 与自动停用上可见，而不是静默跳过。 */
-    private static LoopOutcome invoke(String channel, LoopExecutor handler, String sessionId, String prompt,
-                                      @Nullable Locale locale) throws Exception {
-        LoopOutcome outcome = handler.handle(sessionId, prompt, locale);
-        if (outcome == null) {
-            return LoopOutcome.failed("loop executor '" + channel + "' returned null (must return LoopOutcome)");
-        }
-        return outcome;
-    }
-
-    /**
-     * 会话是否应跳过本轮（口径为引擎的 {@code isIdle}：占用或有积压即不空闲）。
-     *
-     * <p>与 goal 的差异（故意的）：取不到会话时不跳过——宿主的专用会话可能尚未实例化。
-     * 判定本身不新建会话（{@code getSessionOrNull}），是否新建由执行器决定。</p>
-     */
-    private boolean shouldSkipSession(String sessionId) {
-        HarnessEngine e = engine;
-        if (e == null) {
-            return false;
-        }
-        try {
-            AgentSession session = e.getSessionOrNull(sessionId);
-            if (session == null) {
-                return false;
-            }
-            return !e.isIdle(session);
-        } catch (Throwable ex) {
-            LOG.debug("[Loop] status check failed for session '{}': {}", sessionId, ex.getMessage());
-            return false;
-        }
+    /** 派发及受理时都验证任务版本；等收件箱结算后才释放任务的运行标记。 */
+    private LoopOutcome execute(HarnessEngine engine, AgentSession session, String sessionId, LoopTask task) {
+        Locale locale = localeOf(task);
+        Supplier<Boolean> valid = () -> !detached && get(sessionId, task.getId()) == task
+                && task.isEnabled() && !task.isCancelled();
+        RoundResult result = engine.submitProgram(session, ProgramRound.of("loop", () -> valid.get()
+                        ? Rendered.of(HarnessInput.ofProgram(session, task.getPrompt(), "loop").locale(locale)).stillValid(valid)
+                        : null)
+                .whenBusy(ProgramRound.WhenBusy.DROP)
+                .whenUnclaimed(ProgramRound.WhenUnclaimed.RUN_HEADLESS)).join();
+        return LoopOutcome.from(result);
     }
 
     // ==================== 持久化 ====================

@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>插件内部实现类（{@code *Runtime/*Store/*Mailbox/*Scheduler}）不得 public——宿主只经 {@code XxxExtension} 门面；</li>
  *   <li>插件门面写方法统一返回 {@code HarnessResult}：不用 {@code int} 哨兵值或 {@code boolean} 表达业务失败；</li>
  *   <li>未发布前不留兼容层：主代码无 {@code @Deprecated}（白名单除外）；</li>
- *   <li>{@code @since} 不超过当前版本线（4.2.0）；</li>
+ *   <li>{@code @since} 不超过当前版本线（4.2.1）；</li>
  *   <li>嵌套的公开枚举只属于外层类型：出现在别的类型的公开签名里就应独立为顶层枚举（反射检查）。</li>
  * </ol>
  *
@@ -215,7 +215,13 @@ class HarnessStructureGuardTest {
             "HarnessEngine.java#public ReActRequest prompt(",
             "HarnessEngine.java#public ReActRequest resume(",
             // 4.1.1 已发布：改用带会话参数的版本
-            "HarnessEngine.java#public ReActAgent getAgentOrMain(String ");
+            "HarnessEngine.java#public ReActAgent getAgentOrMain(String ",
+            // 4.2.0 已发布：autoRethink 在 4.2.1 中成为无效配置
+            "HarnessEngine.java#public boolean isAutoRethink(",
+            // 4.2.0 已发布：Builder.autoRethink(Boolean) 是旧入口，4.2.1 起无效
+            "HarnessEngine.java#public Builder autoRethink(Boolean ",
+            "HarnessEngine.java#public int getCompressionMaxMessages(",
+            "HarnessEngine.java#public void setCompressionThreshold(Integer ");
 
     @Test
     void noDeprecatedInMainCode() throws IOException {
@@ -263,13 +269,13 @@ class HarnessStructureGuardTest {
                 int major = Integer.parseInt(m.group(1));
                 int minor = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
                 int patch = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
-                boolean future = major > 4 || (major == 4 && minor > 2) || (major == 4 && minor == 2 && patch > 0);
+                boolean future = major > 4 || (major == 4 && minor > 2) || (major == 4 && minor == 2 && patch > 1);
                 if (future) {
                     violations.add(f.getFileName() + ": " + m.group());
                 }
             }
         }
-        assertTrue(violations.isEmpty(), "@since 不得超过 4.2.0：" + violations);
+        assertTrue(violations.isEmpty(), "@since 不得超过 4.2.1：" + violations);
     }
 
     /** 注释去掉后的源码（判断「字面量里有没有用户文案」时只用它） */

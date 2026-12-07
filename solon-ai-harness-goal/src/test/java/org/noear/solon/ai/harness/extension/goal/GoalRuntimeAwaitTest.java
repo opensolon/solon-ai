@@ -1,6 +1,9 @@
 package org.noear.solon.ai.harness.extension.goal;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.harness.HarnessEngine;
@@ -30,17 +33,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class GoalRuntimeAwaitTest {
 
-    private static GoalRuntime engine(CountDownLatch inRound, CountDownLatch release) {
-        GoalRuntime e = new GoalRuntime((HarnessEngine) null,
+    @TempDir Path workspace;
+
+    private GoalRuntime runtime(AgentSession session, CountDownLatch inRound, CountDownLatch release) {
+        HarnessEngine engine = HarnessEngine.of(workspace.toString(), workspace.resolve("home").toString())
+                .sessionProvider((id, parent, create) -> session).build();
+        GoalRuntime e = new GoalRuntime(engine,
                 BudgetThresholds.defaults(), 3, 3, false);
-        e.addExecutor("test", null, (sessionId, prompt, locale) -> {
+        engine.addProgramDispatcher("test", null, input -> {
             inRound.countDown();
             try {
                 release.await(10, TimeUnit.SECONDS);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
-            return TestOutcomes.ofText("ok");
+            throw new IllegalStateException("probe: stop before admission");
         });
         return e;
     }
@@ -50,7 +57,7 @@ class GoalRuntimeAwaitTest {
         AgentSession session = InMemoryAgentSession.of("sess-await-wake");
         CountDownLatch inRound = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        GoalRuntime runtime = engine(inRound, release);
+        GoalRuntime runtime = runtime(session, inRound, release);
         runtime.attach(session, "目标", 0, 0, 0);
 
         ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -78,7 +85,9 @@ class GoalRuntimeAwaitTest {
             assertFalse(runtime.isRunning(session), "轮次结束后运行态应已清除");
             assertTrue(cost < 3000, "应由信号唤醒，而不是等满 5s 超时，实际 " + cost + "ms");
         } finally {
+            release.countDown();
             pool.shutdownNow();
+            runtime.engine().shutdown();
         }
     }
 
@@ -87,7 +96,7 @@ class GoalRuntimeAwaitTest {
         AgentSession session = InMemoryAgentSession.of("sess-await-timeout");
         CountDownLatch inRound = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        GoalRuntime runtime = engine(inRound, release);
+        GoalRuntime runtime = runtime(session, inRound, release);
         runtime.attach(session, "目标", 0, 0, 0);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -105,7 +114,9 @@ class GoalRuntimeAwaitTest {
             assertTrue(round.get(3, TimeUnit.SECONDS));
             assertTrue(runtime.awaitRoundStopped(session, 1000L), "停稳后应立即返回 true");
         } finally {
+            release.countDown();
             pool.shutdownNow();
+            runtime.engine().shutdown();
         }
     }
 
@@ -114,7 +125,7 @@ class GoalRuntimeAwaitTest {
         AgentSession session = InMemoryAgentSession.of("sess-await-monitor");
         CountDownLatch inRound = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        GoalRuntime runtime = engine(inRound, release);
+        GoalRuntime runtime = runtime(session, inRound, release);
         runtime.attach(session, "目标", 0, 0, 0);
 
         ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -143,7 +154,9 @@ class GoalRuntimeAwaitTest {
             assertTrue(round.get(3, TimeUnit.SECONDS));
             assertTrue(waiter.get(3, TimeUnit.SECONDS));
         } finally {
+            release.countDown();
             pool.shutdownNow();
+            runtime.engine().shutdown();
         }
     }
 }

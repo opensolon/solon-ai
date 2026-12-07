@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 /**
@@ -64,8 +65,10 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
     private final ArrayDeque<J> pending = new ArrayDeque<>();
     /** 存活的 worker 数 */
     private int workers;
-    /** 已发出唤醒、对应的一轮还没开始：期间结束的任务不再另发唤醒，留给那一轮推理前送达 */
-    boolean wakePending;
+    /** 连续开始推理的通知轮数，只在接到新用户输入时清零。 */
+    int consecutiveWakes;
+    /** 清空时推进，迟到的通知不能从新队列取走结果。 */
+    long generation;
 
     private SubTaskQueue() {
     }
@@ -103,6 +106,9 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
         boolean taken;
         /** 结果已被模型收回（task_wait / task_stop；队列锁内读写） */
         boolean collected;
+        /** 程序通知派发暂领，尚未结算。 */
+        boolean noticeClaimed;
+        long queueGeneration;
 
         Job(String taskId) {
             this.taskId = taskId;
@@ -122,6 +128,7 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
      * @return true = 有空位、已开始执行；false = 在排队
      */
     synchronized boolean submit(J job, int cap, Executor executor) {
+        job.queueGeneration = generation;
         all.add(job);
         jobs.put(job.taskId, job);
         pending.add(job);
@@ -191,11 +198,15 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
         return job != null && job.result.isDone() == false;
     }
 
+    synchronized boolean hasPending() {
+        return !pending.isEmpty();
+    }
+
     /** 还没被收回的任务，按启动顺序 */
     synchronized List<J> uncollected() {
         List<J> list = new ArrayList<>();
         for (J job : all) {
-            if (job.collected == false) {
+            if (!job.collected && !job.noticeClaimed) {
                 list.add(job);
             }
         }
@@ -214,27 +225,36 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
      * @param budget 合计预算（字符）
      */
     synchronized List<J> collectDone(ToIntFunction<J> sizeOf, int budget) {
+        return collectDone(sizeOf, budget, j -> true, false);
+    }
+
+    synchronized List<J> collectDone(ToIntFunction<J> sizeOf, int budget, Predicate<J> eligible, boolean reserve) {
         List<J> list = new ArrayList<>();
         int total = 0;
         for (J job : all) {
-            if (job.collected || job.result.isDone() == false) {
+            if (job.collected || job.noticeClaimed || !job.result.isDone() || !eligible.test(job)) {
                 continue;
             }
             int size = sizeOf.applyAsInt(job);
             if (list.isEmpty() == false && total + size > budget) {
                 break;
             }
-            job.collected = true;
             list.add(job);
             total += size;
+        }
+        // 整批都选好后再标记；计算后续条目失败不能让前面条目永久被占住。
+        for (J job : list) {
+            job.noticeClaimed = reserve;
+            job.collected = !reserve;
         }
         return list;
     }
 
-    /** 送达失败（唤醒未被受理）：退回未收回，留给下一轮推理前送达 */
-    synchronized void uncollect(List<J> jobs) {
+    /** 通知写入后才结算；退回时不覆盖 task_wait / task_stop 的显式领取。 */
+    synchronized void settleNotice(List<J> jobs, boolean delivered) {
         for (J job : jobs) {
-            job.collected = false;
+            job.noticeClaimed = false;
+            job.collected |= delivered;
         }
     }
 
@@ -262,8 +282,8 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
      * @return 本轮全部任务（含已收回的），按启动顺序
      */
     synchronized List<J> drain() {
+        generation++;
         skipPending();
-        wakePending = false;
         List<J> out = new ArrayList<>(all);
         all.clear();
         jobs.clear();
@@ -276,7 +296,6 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
      * @return 本轮结束时的全部任务（含已收回的），按启动顺序
      */
     synchronized List<J> closeRound() {
-        wakePending = false;
         List<J> out = new ArrayList<>(all);
         for (Iterator<J> it = all.iterator(); it.hasNext(); ) {
             J job = it.next();
@@ -290,8 +309,4 @@ final class SubTaskQueue<J extends SubTaskQueue.Job> {
         return out;
     }
 
-    /** 父代理开始新的一轮：被唤醒的那一轮已开出（或用户先开了一轮），清掉在途唤醒 */
-    synchronized void openRound() {
-        wakePending = false;
     }
-}

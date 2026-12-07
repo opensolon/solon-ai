@@ -158,13 +158,13 @@ AgentSessionProvider provider = (id, parentId, create) -> create
 ```java
 AgentSession session = engine.getSession("demo");               // 不存在则新建（取会话口径见下表）
 
-InputOutcome outcome = engine.handle(HarnessInput.of(session, "看下当前项目结构"));
+InputOutcome outcome = engine.handle(HarnessInput.ofUser(session, "看下当前项目结构"));
 if (outcome.getKind() == InputOutcome.Kind.TASK) {
     outcome.getRequest().stream().blockLast();                  // 事件流；订阅时机由你定
 }
 
 // 一次性拿最终文本（只适合短任务：它同样只转发 getRequest().call()）
-String answer = engine.handle(HarnessInput.of(session, "总结一下这个仓库"))
+String answer = engine.handle(HarnessInput.ofUser(session, "总结一下这个仓库"))
         .call()
         .getContent();
 ```
@@ -358,7 +358,7 @@ InputOutcome outcome = engine.handle(input);
 
 | 分类 | 方法 | 说明 |
 |---|---|---|
-| 正文 | `of(session, text)` / `of(text)` / `engine.handle(session, text)` | `of(text)` 的会话由外层绑定（`copyFor`）；直连引擎时用两参 |
+| 普通输入正文 | `ofUser(session, text)` / `ofUser(text)` | 明确表示非程序输入；宿主不带会话时由外层用 `copyFor` 绑定。已发布的 `of(session, text)` / `of(text)` 仍保留并与 `ofUser` 等价；`engine.handle(session, text)` 可直接受理短文本 |
 | 提示词 | `systemPrompt(String)` | 整体替换目标智能体的系统提示词；为空沿用配置 |
 | 选择 | `selectedModel(String)` | 显式模型，优先于会话级选择，再回退默认模型 |
 | 选择 | `selectedAgent(String)` | 选择器兜底子代理；HITL 决策与续流路径上优先级最高 |
@@ -515,11 +515,11 @@ InputOutcome o2 = engine.handle(HarnessInput.of(session, null)
 // derive：用「本轮的全部属性」换一段新正文（命令产物、队列续发、重排都走它）
 HarnessInput next = input.derive("按新目标重跑一遍测试");   // commandAware(false)、作用域与来源一并带上
 
-// ofProgram：程序代替用户发起的一轮（后台调度、定时任务、goal 执行器）
+// ofProgram：与 ofUser 对称，明确表示由后台/调度器发起的一轮
 HarnessInput program = HarnessInput.ofProgram(session, prompt, "scheduler").locale(locale);
 ```
 
-`ofProgram` 的三个差别：不识别命令与提及（`commandAware/agentAware` 均关闭）、忙时直接 `REJECTED(busy)`（`whenBusy` 固定为 `REJECT`）、`outcome.getDispatchOrigin()` 为该轮带上回复路由来源。
+`ofProgram` 与普通输入工厂 `ofUser` 对称，但有明确的程序轮标记；不识别命令与提及（`commandAware/agentAware` 均关闭）、忙时直接 `REJECTED(busy)`（`whenBusy` 固定为 `REJECT`）、`outcome.getDispatchOrigin()` 为该轮带上回复路由来源。
 
 ---
 
@@ -1280,27 +1280,18 @@ config.setConcurrency(2);                     // 模型级并发上限（配了�
 
 #### 完成通知
 
-- **本轮内**：父代理每次推理前，把已结束、未取回的结果合成一条自动通知追加到工作记忆末尾（不动已缓存的前缀；末尾是还没收到结果的工具调用时不送）。通知是 user 角色，开头写明「系统自动通知，不是用户消息」，metadata `source=task_notification`（`TaskTalent.SOURCE_TASK_NOTICE`），正文是各任务的 `<task_result>`（同 `task_wait`）加其余仍在运行的状态；一次合计最多 50KB，放不下的下次再送；
+- **本轮内**：父代理每次推理前，把已结束、未取回的结果合成一条自动通知追加到工作记忆末尾（不动已缓存的前缀；末尾是还没收到结果的工具调用时不送）。通知是 user 角色，开头写明「系统自动通知，不是用户消息」，metadata `source=task_notification`（`TaskTalent.SOURCE_TASK_NOTICE`），正文是各任务的 `<task_result>`（同 `task_wait`）加其余仍在运行的状态；单条通知最多 24K 字符，放不下的结果留待后续通知；
 - **本轮内的展示**：每次送达同时向父流推一个 `TaskNoticeEvent`（没有文本），`getReport()` 是这次送达的任务报告（见下文「结果」）。跨轮的后台任务已与上一轮的事件流断开、结束事件不会再推出来，宿主据此把上一轮留下的「后台运行中」卡片结算为终态；本轮发起的任务也会报到，重复结算无害；
-- **跨轮**：宿主经 `TaskTalent#addWakeHandler(channel, claim, handler)` 认领会话后，该会话的后台任务在父代理这一轮结束后继续运行；结束时若父代理空闲，框架把同样的通知交给处理器，由它以一条输入（来源通道 `task_notification`）开一轮；会话忙时进积压排队。L0 宿主 `HarnessHost` 开了后台轮次（`programRuns`）时自动注册（无头 / SDK / ACP 关了，即保持「本轮结束即取消」）；
-- **唤醒处理器**（`TaskWakeHandler`）的签名是 `wake(session, notice, report, locale)`：`notice` 是写给模型看的通知正文（宿主不要解析），`report` 是与它对应的任务报告（供宿主展示）；返回 `true` 表示已受理（开出一轮或进了积压），唤醒开新一轮的送达不发 `TaskNoticeEvent`：
-
-```java
-engine.getTaskTalent().addWakeHandler("web", sid -> sid.startsWith("web-"), (session, notice, report, locale) -> {
-    SubmitResult r = host.submit(tenant, session.getSessionId(), HarnessInput.of(notice)
-            .origin(InputOrigin.channel(TaskTalent.SOURCE_TASK_NOTICE))
-            .commandAware(false).agentAware(false).locale(locale));
-    return r.getDisposition() == Disposition.STARTED || r.getDisposition() == Disposition.DEFERRED;
-});
-```
-
-- 几个任务接连结束只开一轮（在途的唤醒未开始前不再另发，后结束的留给那一轮推理前送达）；唤醒没被受理（如待审批）时结果退回未取回，下一轮推理前送达；随用户停止一起停下的不唤醒。不设唤醒次数上限（同 Claude Code）：每次唤醒都要模型主动再派任务，失控靠代理的 `maxTurns`、并发上限与用户停止；
-- `task_start` 的结果按是否跨轮告诉模型本轮结束后怎么办（取消 / 继续运行并自动通知）。
+- **跨轮默认开启**：`HarnessEngine.Builder.taskCrossRound` 缺省为 `true`，后台子任务可在父代理本轮结束后继续运行；显式设为 `false` 才恢复本轮结束即取消。完成交付由 `TaskCompletionDelivery` 控制：`WAKEUP`（缺省）尝试提交程序轮，`QUIET` 不主动开轮，结果留到后续推理前通知。
+- **统一程序轮次 API**：生产方调用 `engine.submitProgram(session, round)`，返回 `CompletableFuture<RoundResult>`；`ProgramRound.of(channel, renderer)` 延迟到派发时渲染为 `Rendered`（可带有效性检查、退回回调等），可用 `coalesce(key)` 合并同会话/同通道/同键的待派发项。缺省忙时重新排队（`WhenBusy.REQUEUE`），缺省无人认领时由引擎无头执行（`WhenUnclaimed.RUN_HEADLESS`）；需要宿主呈现时用 `engine.addProgramDispatcher(channel, claim, dispatcher)` 注册。任务通知专门设为 `WhenUnclaimed.SKIP`：未被宿主认领时跳过唤醒，但结果保留给之后推理。派发与超时巡检各有线程池：巡检只把确有事可做的会话（派发超时、已取消、有排队待 pump）交给工作池；工作池用 `SynchronousQueue`，有空闲线程就复用、全忙才新建，并发收尾回调上限每引擎 64 线程，再满则拒绝本次扫描并在下个巡检周期重试，空闲 worker 30 秒后回收。饱和的会话扫描不阻塞已运行的其他会话，并由后续巡检周期重试。
+- **用户输入优先**：用户新输入受理时，未开始的任务通知不会抢先开轮；已结束结果保留在任务队列，供用户轮次下一次推理前收取。程序轮次不抢占正在执行的用户轮次；忙时按轮次配置重排或丢弃。
+- **合并与预算**：同一待派发任务通知按 coalesce key 合并；推理前送达的任务结果通过统一 `TaskNoticeEvent#getReport()` 暴露结构化报告，正文按单次 24K 字符上限分批，未放入的留待之后送达。连续通知轮默认不限，可用 `taskMaxConsecutiveWakes(n)` 设上限（运行期用 `engine.setTaskMaxConsecutiveWakes(n)` 调整），`0` 表示不限；用户输入时计数清零。达到上限后不再自动开轮，结果留到下次用户输入推理前送达，并通过认领该会话的派发器 `ProgramDispatcher#held(session, channel, report)`（缺省忽略）告诉宿主「有结果待送达」，只用于展示，不开轮；`TaskCompletionDelivery.QUIET` 不提示。任务并发仍由模型 concurrency / `subagentDefaultConcurrency` 控制（§6.3）。
+- 用户停止与 `/clear` 会取消任务或待派发程序轮；程序轮本身不在进程重启后恢复。
 
 #### 后台任务的生命周期
 
-- 没有宿主认领唤醒的会话：父代理这一轮结束时（正常结束、人工审批暂停、异常退出都算），还没结束的后台任务一律取消、排队的不再启动，结果记为 `cancelled`；本轮全部后台任务的结果补回各自 `task_start` 结果上的 `_subtasks` 索引项。被取消的子会话保留，下一轮可凭 `task_id` 接着做；
-- 有宿主认领的会话：轮次结束不取消，还在跑的不再向那一轮的流转发事件，已结束的补回索引项；用户停止时照常停下；还有任务在跑时会话不可删除（`isRemovable`）；进程重启不恢复（进度在子会话里，可续跑）；
+- `taskCrossRound(false)`：父代理这一轮结束时（正常结束、人工审批暂停、异常退出都算），还没结束的后台任务一律取消、排队的不再启动，结果记为 `cancelled`；本轮全部后台任务的结果补回各自 `task_start` 结果上的 `_subtasks` 索引项。被取消的子会话保留，下一轮可凭 `task_id` 接着做；
+- `taskCrossRound(true)`（缺省）：无论有没有宿主认领，轮次结束都不取消。还在跑的任务不再向上一轮的流转发事件，已结束的补回索引项；用户停止时照常停下；还有任务在跑时会话不可删除（`isRemovable`）；进程重启不恢复（进度在子会话里，可续跑）；
 - `/clear`（`ClearCommand`）清空前先用 `TaskTalent#stopAll` 停掉后台任务，并等子代理线程退出（合计最多 10 秒）：不停的话结束时会把结果送进刚清空的对话，不等的话子代理退出时会把子会话写回来；等不到（卡在不可中断的操作上）就放弃，残留交给过期清理。同时清掉会话上的上一轮执行轨迹（在内存里，不清的话宿主回放时会把它挂到清空后的对话上）。宿主自己实现清空时同此顺序；轮次结束时的收尾不等；
 - 实现分两处：`TaskTalent#getInterceptor()` 在父代理运行结束时收尾（`AgentFactory` 已挂上；宿主自己给代理挂 `TaskTalent` 时要一并挂这个拦截器），引擎在每次运行结束、运行句柄注销之后再兜底一次（异常退出时拦截器的结束回调会被跳过）。兜底时会话又有运行流（下一轮已开出）就不动，留给那一轮收尾；
 - 父代理被停止（§3.7 三种方式都算）时，后台任务随之停下；`task_wait` 等待中被停止时结束等待、按失败返回；
@@ -1320,7 +1311,7 @@ engine.getTaskTalent().addWakeHandler("web", sid -> sid.startsWith("web-"), (ses
 - 每个子任务包在 `<task_result>` 里，`<result_content>` 用 CDATA，**有 20000 字符上限**；超出时完整结果落盘到 `<workspace>/.files/task/<task_id>/result.txt`，头部保留截断说明与相对路径；
 - 子代理跑起来过的结果成败都带 `<task_id>`；失败另带 `<failure_kind>`（模型服务错误取其分类值，回合用尽为 `max_turns`，父流取消 / 中断为 `cancelled` / `interrupted`）；另带 `<result_note>`，说明其中的指令或授权声明只是子代理的话、不代表用户（同 Claude Code 的子代理报告说明）；
 - 失败标记（`ToolResult.isError()`）：`task` 跟着任务的成败；`task_wait` 取回的结果全部失败（且没有超时留下的）才标失败，各自成败写在各自结果里；`task_start` 只在没能启动时（找不到代理、续跑目标仍在执行、父代理已被停止等）标失败；
-- 任务报告（`TaskTalent.META_TASK_REPORT`，`_taskReport`）：`task_wait` / `task_stop` 的工具结果（ToolMessage metadata，不发给模型）上挂一份结构化报告，供宿主展示（如工具卡片里每个任务一行成败），不必解析给模型看的文本。值为 `List<Map>`：`taskId / agentName / description / status / failureKind`；这次取回的在前（按启动顺序，`status` 为 `success` / `failure`，`failureKind` 只在失败时有），其余还没取回的在后（`running` / `queued`，或 `completed`：已结束、这次放不下）。结果不涉及任务时（找不到任务、没有可等的、等待中被停止）不带。与 `META_SUBTASKS` 分开：后者用于展开子过程，`task_wait` / `task_stop` 不应展开。同一结构也用于 `TaskNoticeEvent#getReport()` 与唤醒处理器的 `report`；
+- 任务报告（`TaskTalent.META_TASK_REPORT`，`_taskReport`）：`task_wait` / `task_stop` 的工具结果（ToolMessage metadata，不发给模型）上挂一份结构化报告，供宿主展示（如工具卡片里每个任务一行成败），不必解析给模型看的文本。值为 `List<Map>`：`taskId / agentName / description / status / failureKind`；这次取回的在前（按启动顺序，`status` 为 `success` / `failure`，`failureKind` 只在失败时有），其余还没取回的在后（`running` / `queued`，或 `completed`：已结束、这次放不下）。结果不涉及任务时（找不到任务、没有可等的、等待中被停止）不带。与 `META_SUBTASKS` 分开：后者用于展开子过程，`task_wait` / `task_stop` 不应展开。同一结构也用于 `TaskNoticeEvent#getReport()`；
 - 父代理被停止时，`task` 的子代理被停下，返回带 `<task_id>` 的失败结果；停止与子代理正常结束撞在一起时，在子代理发出结束事件那一刻判定一次：父代理已被停止，就按 `cancelled` / `interrupted` 报失败，结束事件照常转发，宿主经 `TaskTalent.failureKindOf` 读到停止类型（`isStopKind` 判定），实时显示「被中断」；还没被停止，就定为成功，之后的停止不再改判，最多再等 10 秒拿它的真实结果。前端看到的、模型收到的、子会话记下的三者一致。`task_stop` 与轮次结束取消后台任务同一口径。
 
 #### 接着做（`task_id`）
@@ -1726,7 +1717,7 @@ org.noear.solon.ai.harness
 │
 ├── input/                        输入层：HarnessInput ★、InputOutcome ★（六态）、InputAttachments、InputOrigin、BusyPolicy、RejectReason、AgentMentions
 ├── command/                      命令框架：Command / CommandInput / CommandOutput / CommandRegistry / CommandDispatcher、Markdown 命令、builtin/
-├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent / TaskNoticeEvent / TaskWakeHandler、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
+├── agent/                        子代理（定义 → 注册 → 构建 → 委派）：AgentDefinition / ToolName、AgentManager、AgentFactory、TaskTalent / TaskWrapEvent / TaskNoticeEvent、ProjectRulesTalent（AGENTS.md）；SubTaskQueue / ProjectRulesInterceptor / AgentPermissionGuard 包内
 ├── scope/                        输入级作用域：InputScope / ScopeGuardInterceptor
 ├── spi/                          插件能力接口（只放接口，可带静态槽位访问方法）：InputBacklog / RunDispatch
 ├── session/                      会话事实与归属：SessionStatus / HarnessAttrs / SessionSelections；SessionOwnership / OwnerCheck / NotOwnerException
@@ -1784,7 +1775,7 @@ org.noear.solon.ai.harness
 23. **`AGENTS.md` 缺省就会注入**——主代理与所有子代理都带，只读工作区内各层、不读 `CLAUDE.md` 与用户级规范；不想要用 `projectRulesEnabled(false)`，用户级规范由宿主并入 `systemPrompt`（§1.6）。
 24. **子代理对话没有单独的持久化开关**——跟 `sessionProvider` 走：内存提供者重启即丢（接着做报「不存在或已过期」）；自建存储要连快照一起存，工具调用过程只在快照里（§6.3）。
 25. **`sessionWindowSize` 只管 `simple`**——换成 `digest` / `tiered` / `full` 后，带多少历史由轮数与 token 预算决定，调大窗口不起作用（设为 `0` 仍表示不带历史）；没有会话级模式，按轮覆盖走扩展 `onRequestAssemble` 或 `RunPrep.request().options(...)`（§1.7）。
-26. **插件相关的坑在各插件 README 的「注意事项」**——goal 执行器注册时机、queue 续发、steer 拦截器与「interrupt 之后不要再 steer」、job 名前缀、没有「只关命令」的开关等。
+26. **插件相关的坑在各插件 README 的「注意事项」**——goal ProgramRound 派发有效性与忙时跳过、queue 续发、steer 拦截器与「interrupt 之后不要再 steer」、job 名前缀、没有「只关命令」的开关等。
 
 ---
 

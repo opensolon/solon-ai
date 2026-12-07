@@ -15,7 +15,7 @@
 | 使用态 | 对话框 / IM 里输入 `/goal 让测试全绿` | `host.submit(tenant, sid, HarnessInput.of(text))`（3.3） | `engine.handle(HarnessInput.of(session, text))`（第五章） | `/goal` 命令（引擎内分派） |
 | 管理态 | 任务面板里点「新建 / 编辑 / 暂停 / 删除」 | `host.admin(tenant).call(sid, GoalExtension.class, ...)`（3.4） | 宿主管理接口直接调门面（第六章） | `GoalExtension` 门面方法 |
 
-之后每一轮由调度器驱动（后台态）：L0 下由骨架代跑并走 `HostSink`，L1 下由宿主注册的执行器跑（4.4）。
+之后每一轮由调度器驱动（后台态）：goal 将程序轮投递到引擎的 `ProgramInbox`。L0 由 `HarnessHost` 的通用 dispatcher 接入 `HostSink`；直连引擎时默认无头运行（4.4）。
 
 相关文档：引擎构建与配置见 [core README](../solon-ai-harness-core/README.md)；L0 骨架见 [host README](../solon-ai-harness-host/README.md)；自己编排见 [ENGINE-L1.md](../solon-ai-harness-core/docs/ENGINE-L1.md)；服务端约定见 [SAAS.md](../solon-ai-harness-core/docs/SAAS.md)。
 
@@ -28,12 +28,10 @@
 | 维度 | goal（本模块） | loop（`solon-ai-harness-loop`） |
 |---|---|---|
 | 数量 | 每会话最多 1 个 | 每会话可多条 |
-| 驱动方式 | 状态驱动：上一轮结束后间隔 5 秒再跑，每轮自判是否续行 | 时间表驱动：间隔 / cron 独立触发 |
+| 驱动方式 | 状态驱动：仍登记时，调度尝试结束后 5 秒再次到期 | 时间表驱动：间隔 / cron 独立触发 |
 | 终止判据 | 模型声明完成并通过校验、预算（Token / 时长 / 轮次）、熔断 | 由任务定义决定 |
 | 存储 | 会话快照投影（`session.goal`） | 独立任务文件 |
-| 执行通道 | 自持，与 loop 不共享任何执行通道 | 自持 |
-
-两者的执行器、结论类型（`GoalOutcome` / `LoopOutcome`）各自独立，互不共享。
+| 执行通道 | 共用引擎 `ProgramInbox`，程序轮来源为 `goal` | 共用引擎 `ProgramInbox`，程序轮来源为 `loop` |
 
 ### 1.2 状态机
 
@@ -55,35 +53,29 @@ stateDiagram-v2
     ITERATION_LIMITED --> [*]: remove
 ```
 
-- 仅 `PURSUING` 可暂停；`PAUSED` / `BLOCKED` 可恢复；三个终态不可恢复、不可编辑，只能清除（`remove` 对任意状态都可用）。
+- 仅 `PURSUING` 可暂停；`PAUSED` / `BLOCKED` 可恢复；三个终态不可恢复、不可编辑，可清除或由新目标覆盖（`remove` 对任意状态都可用）。
 - `BLOCKED` 的两个来源：模型主动 `goal_update(blocked)`，或异常分级熔断（见 1.5）。熔断后调度自动注销，`resume` 可续。
 
 ### 1.3 调度与每轮执行流程
 
-调度由 `GoalScheduler` 完成：每个扩展实例**一个节拍 job**（`goal-<实例序号>:tick`，1 秒一拍），扫描到期会话并派发到有界线程池（`roundConcurrency`，缺省 4）；同一会话不并发，上一轮结束 5 秒后再到期；线程池满额时本拍不再派发（背压）。`runNow = true` 时首轮立即到期，否则等一个间隔。节拍 job 在第一个会话登记时注册、最后一个注销时移除。到期时只取**已存在**的会话（`getSessionOrNull`），会话不存在或 goal 已非活跃时自行注销。登记 / 注销同时维护状态来源下的活跃索引 `goal/active/`（供无参 `recover()` 使用）。
+调度由 `GoalScheduler` 完成：每个扩展实例**一个节拍 job**（`goal-<实例序号>:tick`，1 秒一拍），按到期顺序派发到有界线程池（`roundConcurrency`，缺省 4）；满额时顺延到下一拍。同一会话不并发，仍登记时从上一次调度尝试结束（含跳过）起计 5 秒再到期。`runNow = true` 时首轮立即到期，由节拍派发；否则等 5 秒。节拍 job 在第一个会话登记时注册、最后一个注销时移除。登记 / 注销维护状态来源下的活跃索引 `goal/active/`（供 `recover()` 使用）。
 
-每轮 `runRound` 的守卫顺序（任一条命中即退出本轮）：
+到期时先查归属：非持有节点不加载会话，按 `ownerProbeIntervalMs` 退避。持有节点只取已有会话（`getSessionOrNull`）；会话不存在、没有 goal 或 goal 已非活跃时注销该会话的调度，不会重建会话。
+
+每轮的守卫顺序：
 
 1. goal 不存在或状态非 `PURSUING` → 退出；
-2. 没有任何执行器（宿主注册与内置缺省都没有）→ 退出（`GoalExtension` 恒会装入缺省执行器，正常不会命中）；
-3. `engine.isIdle(session) == false`（占用、HITL 挂起或有积压）或会话不存在 → 跳过，不计错误，等下一次调度；
-4. 轮前预算守卫，按顺序：
-   - 时长：`maxDurationMs > 0` 且已耗时 ≥ 上限 → 先跑一轮「收尾总结」，再转 `BUDGET_LIMITED`；
-   - Token：`maxTokens > 0` 且已消耗 ≥ 上限 → 同上，转 `BUDGET_LIMITED`；
-   - 轮次：`maxIterations > 0` 且已完成轮次 ≥ 上限 → 直接转 `ITERATION_LIMITED`（无收尾轮）；
-5. CAS 防重入：本会话已有一轮在跑则退出（同一会话轮次不会并发）。
+2. 会话已不存在、`engine.isIdle(session)` 为 false（占用、HITL 挂起或有用户积压）、仍有运行中的后台子任务，或会话状态检查失败 → 跳过，不计错误；
+3. 取得会话级轮次守卫防重入，再确认仍是同一个活跃 goal；
+4. 轮前依次检查时长、Token、轮次预算（上限为 0 表示不限）。时长或 Token 达上限时尝试投递一轮收尾总结；收尾后若仍为 `PURSUING`，转 `BUDGET_LIMITED`。轮次已达上限则直接转 `ITERATION_LIMITED`，不投递收尾轮。
 
-轮内流程：
+普通轮次的流程：
 
-1. `GoalPromptBuilder` 构建本轮提示词（按 Token 剩余比例切换：≥30% 完整引导、15%~30% 精简、<15% 极简；未设 Token 预算按完整引导）。连续无进展达 `stagnation` 阈值时注入「进展质疑」段，有连续同类错误时注入「错误警告」段；
-2. 选择执行器：按注册顺序取首个认领者，全部不认领时用内置缺省执行器；
-3. 按结论处理：
-   - `skip` → 本轮放弃，不计错误、不推进、不改状态；
-   - `failed` / 抛异常 / 返回 null → 进入错误分级熔断（见 1.5）；
-   - `done` → 记录结果、清零连续错误、轮次 +1、累计 Token、计算执行指纹（无进展检测）；
-4. 完成复核（见 1.4）；
-5. 轮后预算：Token 超限 → 收尾轮后转 `BUDGET_LIMITED`；轮次达上限 → 转 `ITERATION_LIMITED`；
-6. `commit`：写投影、`updateSnapshot()` 落盘，并广播给监听器。
+1. `GoalPromptBuilder` 按 Token 剩余比例构建提示词：≥30% 完整引导、≥15% 且 <30% 精简、<15% 极简；未设 Token 预算时使用完整引导。提示词可根据停滞和错误记录加入相应提醒；
+2. 清空上一轮的工具证据，将 `ProgramRound` 提交给引擎 `ProgramInbox` 并等待 `RoundResult`。程序轮忙时丢弃、不入积压；派发和受理时还会检查目标仍是同一个活跃 goal、没有运行中的后台子任务（见 4.4）；
+3. 跳过不增加轮次、Token 或错误计数；轮次开始后的失败走错误分级（1.5）。正常结束或达到最大推理回合且有非空白最终回答时，记录文本、清零连续错误、轮次 +1、累计实际 Token，并计算执行指纹；若此时目标已被替换或暂停，不记这轮结果；
+4. 复核完成证据（1.4）；确认达成则落盘并结束。否则先检查 Token，再检查轮次预算；Token 达上限时同样尝试收尾，轮次达上限不收尾。时长只在轮前检查；
+5. 记账或状态变化通过内部 `commit` 写投影、调用 `updateSnapshot()` 并广播给监听器。
 
 > 无进展检测只做提示：执行指纹 = `是否有工具调用 : 文本长度/200 : 行数/10`，与上一轮相同则停滞计数 +1，达到阈值后在提示词中要求模型换策略或声明阻塞，**不会自动熔断**。
 
@@ -98,7 +90,7 @@ stateDiagram-v2
 | 3 | TODO 联动：经 `engine.getTodoTalent().readTodo(cwd, sessionId)` 读取清单（cwd 为本轮会话工作目录），存在 `- [ ]` 或 `- [/]` 项则拒绝 | `TODO_UNFINISHED` |
 | 4 | 验证器（`validatorEnabled = true` 时）：按目标文本匹配验证器链，在本轮会话工作目录下执行 | `VALIDATION_FAILED` |
 
-全部通过后状态转 `ACHIEVED`。**权威复核在轮末**：目标为执行型且本轮 `GoalOutcome.hasToolCalls() == false` 时，`ACHIEVED` 被退回 `PURSUING`，`lastResult` 记为「完成声明被拒绝：本轮没有实际工具执行证据……」。
+全部通过后工具立即写入 `ACHIEVED`。**普通 goal 轮次成功结算时会再复核**：执行型目标如果没有成功的证据工具调用，`ACHIEVED` 退回 `PURSUING`，并在 `lastResult` 记录完成声明被拒绝的原因。证据来自同轮追踪中的非错误工具消息；排除 `goal_*`、子任务工具及记忆工具，不从回答文本或工具调用总数推断。收尾轮不走这段普通轮次复核。
 
 执行型关键词（目标转小写后包含任一即为执行型）：
 
@@ -106,7 +98,7 @@ stateDiagram-v2
 
 ### 1.5 熔断规则
 
-错误由核心 `ErrorClassifier` 分类（`SSL` / `NETWORK` / `HTTP_4XX` / `HTTP_5XX` / `TOOL_EXECUTION` / `OTHER`）。每次失败记录错误类型与摘要（截断 200 字符），然后：
+错误由核心 `ErrorClassifier` 分类（`SSL` / `NETWORK` / `HTTP_4XX` / `HTTP_5XX` / `TOOL_EXECUTION` / `OTHER`）。已暂停或被替换的目标忽略旧轮次的异常；其余执行异常记录错误类型与摘要（摘要截断到 200 字符后加省略号），然后：
 
 1. goal 已非活跃或 Token 已超限 → 只落盘，不计数；
 2. 连续错误数 +1；
@@ -115,7 +107,7 @@ stateDiagram-v2
 5. 连续错误数 ≥ `maxErrors`（缺省 3）→ `BLOCKED`；
 6. 否则只落盘，由下一次到期重试（单一驱动源，不另行延迟补发）。
 
-一轮 `done` 会清零连续错误与同类计数。
+普通轮次成功记账时会清零连续错误与同类计数。
 
 ---
 
@@ -141,20 +133,19 @@ stateDiagram-v2
 
 | 事项 | 骨架的做法 |
 |---|---|
-| 执行器 | 首次取到引擎时为 goal 登记执行器（通道名 `host`），只认领 `Builder.programRuns(...)` 命中的会话；宿主不用 `addExecutor` |
-| 重启恢复 | 随后调 `goal.recover(programRuns 的谓词)`：按状态来源的 `goal/active/` 索引只恢复命中的会话（只挂调度、不立即跑） |
-| 每一轮怎么跑 | 与用户轮次走同一条链：`HostSink#open` → `prepare` → `event*` → `finished`，`run.isProgram()` 为 true，`run.getProgramChannel()` 为 `goal`，来源为 `InputOrigin.channel("goal")` |
-| 每一轮的语言 | 本轮输入带上目标的语言（创建时记下，没有时为引擎语言），协议指令、工具文案与提示词一致；`/goal` 通过 `host.submit` 提交时，给输入带上用户的语言（`HarnessInput.locale`）即可。解析链始终是「目标的语言 > 引擎语言 > 全局默认语言」；已有目标要换语言，给 `GoalPatch.locale` 传新值即可（不调或传 null = 保持） |
-| 每一轮的结论 | 出错 → 抛给插件参与熔断；被中断 → `skip("cancelled")`；没有最终回答 → `skip("no final answer")`；会话不存在 → `skip("session not found")`；未受理（忙、待审批）→ `skip`，不计失败；其余按 `done(结果文本, 有无证据工具调用, token)` |
-| 完成证据 | 只数成功、且不是内部工具（goal / task / task_start / task_wait / task_stop / memory）的调用（`GoalOutcome.isEvidenceTool`） |
-| 停止 | 用户停止会话（`host.interrupt`）先把 goal 暂停并摘调度（插件的 `onSessionInterrupt`），再停流，宿主不用再补 `pause`；程序停流（`RunHandle.cancel()`、`admin.interrupt(sid, CANCEL_STREAM)`）不改 goal 状态。被停的一轮都按 `skip("cancelled")` 计，不计错误 |
-| 续发 | 每轮结束后自动续发积压（goal 一轮占用期间用户发来的 `/goal pause` 等会先于下一轮执行） |
+| 程序轮派发 | 首次绑定引擎时，`HarnessHost` 注册一个通用 dispatcher（注册名 `host`），将匹配的程序轮输入交给正常的 `submit` 链路。`Builder.programRuns(...)` 缺省开启，可用谓词限定会话；设为 `false` 时不注册 dispatcher，也不做下述恢复；没有匹配 dispatcher 的 goal 轮由引擎无头运行 |
+| 重启恢复 | dispatcher 注册后调用 `goal.recover(...)`，按状态来源的 `goal/active/` 索引只恢复过滤命中的会话（只挂调度、不立即跑），索引读失败时后台退避重试 |
+| 输出 | 与用户轮次共用呈现链：`HostSink#open`、`RunSink` 的流式回调以及 `HostSink#runFinished`。goal 轮的 `run.isProgram()` 为 true，`run.getProgramChannel()` 为 `goal`，输入来源为 `InputOrigin.channel("goal")` |
+| 语言 | goal 将目标语言写入本轮输入；未指定时用引擎语言，再到全局默认语言。通过 `host.submit` 发 `/goal` 时可用 `HarnessInput.locale(...)` 指定用户语言；已有目标可用 `GoalPatch.locale(...)` 改语言（不调或传 null = 保持） |
+| 轮次结算 | 引擎结算 `RoundResult`，goal 自行统计证据、Token、轮次及错误（见 1.3–1.5）。`HostSink` 看到的 `RunOutcome` 用于呈现，不是 goal 的结算输入 |
+| 停止 | 用户停止会话（`host.interrupt`）先暂停 goal 并摘调度，再停流；程序停流（`RunHandle.cancel()`、`admin.interrupt(sid, CANCEL_STREAM)`）不改 goal 状态。取消的轮次不计错误 |
+| 续发 | 配有 queue 时，宿主骨架在轮次收尾时续发用户积压；用户积压未清空时，goal 不会开启下一轮 |
 | 管理态 | `host.admin(tenant).call(...)` 依次检查：`sessionId` 为空 → `INVALID`；扩展未装配 → `DISABLED`；非持有节点 → `NOT_OWNER`；会话不存在 → `NOT_FOUND`；成功后自动续发积压 |
 
 ### 3.2 宿主还要做什么
 
 1. **构建期装配**：`HarnessEngine.Builder.extensionAdd(GoalExtension.builder()....build())`（4.1）。SERVER 模式下 build 之后不能再挂扩展。
-2. **可选**：`Builder.listener(...)` 或挂接后 `addListener` 推状态；`registerValidator` 加自定义验证器（4.5）。**不要**再 `addExecutor` 认领骨架负责的会话，宿主注册的执行器会优先于骨架。
+2. **可选**：`GoalExtension.Builder.listener(...)` 或挂接后 `addListener` 推状态；`registerValidator` 加自定义验证器（4.5）。不用为 goal 单独接后台轮次。
 3. **呈现后台轮次**：后台轮次没人在线等，在 `HostSink#runFinished` 里按 `run.isProgram()` 发通知；要流式展示就在 `open` 里返回 `RunSink`。
 4. **管理接口先鉴权**：框架拿不到角色与租户成员关系，在控制器层鉴权后再调 `host.admin(tenant)`。
 
@@ -266,7 +257,7 @@ public class GoalAdminController {
     @Post
     @Mapping("stop")
     public Result<Boolean> stop(String tenant, String sid, Context ctx) {
-        // goal 面板的「立即停止」：只停 goal，保留用户排队的消息。先 pause（摘调度），再停当前这一轮，顺序与 update 相同（6.3）。
+        // goal 面板的「立即停止」：先暂停 goal，再停会话当前流，保留用户排队的消息（6.8）。
         // 对话框里的通用「停止」只调 host.interrupt(tenant, sid) 即可，它自己会暂停 goal（并清排队、写取消消息）
         SessionAdmin admin = admin("goal.write", tenant, sid, ctx);
         admin.call(sid, GoalExtension.class, (goal, s) -> goal.pause(sid));  // 非 PURSUING 时 CONFLICT，不影响停流
@@ -281,7 +272,7 @@ public class GoalAdminController {
 
 ## 四、装配与两种时态
 
-L0 与 L1 的装配写法相同；本章之后的执行器（4.4）与第五、六章是**自己接线（L1）**的写法，用 L0 时由骨架代办（第三章）。
+L0 与 L1 的扩展装配相同。4.4 说明共用的后台轮次链路；第五、六章展示直连引擎（L1）时的使用态和管理态写法。
 
 ### 4.1 最小装配
 
@@ -289,7 +280,9 @@ L0 与 L1 的装配写法相同；本章之后的执行器（4.4）与第五、�
 GoalExtension goal = GoalExtension.builder().build();
 
 HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")
-        .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id)) // 生产环境应缓存实例
+        .sessionProvider((id, parentId, create) -> create
+                ? sessions.computeIfAbsent(id, InMemoryAgentSession::of)
+                : sessions.get(id)) // sessions 是宿主持有的并发会话表；仅在允许创建时建会话
         .modelAdd(chatConfig)
         .defaultModel("deepseek")
         .extensionAdd(goal)              // 构建期挂接：onAttach 内装配运行态、调度、/goal 命令与模型工具
@@ -302,7 +295,7 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")
 GoalExtension goal = engine.addExtensionIfAbsent(GoalExtension.builder().build()); // 按类型幂等，同类已挂载时返回已有实例
 ```
 
-装配完成后两种时态都已可用：用户输入 `/goal ...` 会被引擎识别（使用态），宿主也可以直接调用 `goal.create(...)`（管理态）。不注册执行器时，每一轮走内置缺省执行器 `engine.handle(HarnessInput.ofProgram(session, prompt, "goal")).call()`，结果只记进 `lastResult`。
+装配完成后两种时态都已可用：用户输入 `/goal ...` 会被引擎识别（使用态），宿主也可对已有会话调用 `goal.create(...)`（管理态）。没有接入程序轮 dispatcher 时，引擎仍可无头运行 goal；轮次照常进入会话执行链并更新 goal 状态，但不经 `HostSink` 向渠道推送。
 
 需要 Solon 容器提供 `JobManager`（`solon-scheduling-simple` 已启动）；取不到且未显式 `jobManager(null)` 时会打印 warn：goal 只存不跑。
 
@@ -314,7 +307,8 @@ GoalExtension goal = GoalExtension.builder()
         .stagnation(3)             // 连续无进展多少轮注入进展质疑
         .maxErrors(3)              // 连续错误多少次熔断
         .validatorEnabled(true)    // 完成前验证（验证器在本轮会话工作目录下执行）
-        .roundConcurrency(4)       // 本实例 goal 轮次并发上限
+        .roundConcurrency(4)       // 本实例调度线程池的轮次并发上限
+        .ownerProbeIntervalMs(15_000L) // 非持有节点的租约探测间隔
         .jobManager(JobManager.getInstance()) // 缺省即取此单例；显式 null = 关闭调度
         .listener((sid, t, removed) -> log.info("goal {} -> {}", sid, t.getStatus()))
         .build();
@@ -332,7 +326,9 @@ HarnessEngine engine = HarnessEngine.of(workspace, home)
         .extensionAdd(ext)
         .build();
 
-GoalSnapshot t = ext.create("s1", GoalSpec.of("目标").runNow(false));
+engine.getSession("s1"); // 示例显式创建会话；goal 门面只取不建
+HarnessResult<GoalSnapshot> r = ext.create("s1", GoalSpec.of("目标").runNow(false));
+assert r.isOk();
 assert ext.hasScheduler() == false;   // 不会自动推进
 assert ext.hasActiveGoals() == false; // 无调度器时恒为 false
 ```
@@ -349,7 +345,9 @@ flowchart LR
     end
     C --> G[("GoalExtension<br/>会话里的 goal")]
     API --> G
-    G --> S["调度器（1 秒节拍，轮间隔 5 秒）"] --> E["执行器"] --> R["engine.handle(ofProgram)"]
+    G --> S["调度器（1 秒节拍，轮间隔 5 秒）"] --> E["submitProgram → ProgramInbox"]
+    E --> D["宿主通用 dispatcher 或引擎无头运行"] --> R["统一受理与执行"]
+    R -->|RoundResult| G
     G -. 监听器 .-> P["推送到界面 / 渠道"]
 ```
 
@@ -359,39 +357,18 @@ flowchart LR
 | 宿主入口 | 统一输入入口：`engine.handle(HarnessInput)` | 宿主自己的管理接口，直接调门面 |
 | 是否经过 `handle` 受理判定 | 是：goal 的一轮正在跑时，`/goal ...` 由引擎入积压，返回 `DEFERRED` | 否：随时可调，门面自己保证时序（如 `update` 先停流再改写） |
 | 本插件入口 | `GoalCommand`（引擎内分派，宿主不用注册） | `create` / `get` / `update` / `pause` / `resume` / `trigger` / `remove` |
-| 结果怎么返回 | 回执文本：`outcome.getCommandOutput()` | 返回值：`GoalSnapshot` 快照 / `boolean` / 异常 |
+| 结果怎么返回 | 回执文本：`outcome.getCommandOutput()` | 读取返回 `GoalSnapshot` 或 null；写操作返回 `HarnessResult` |
 | 只有这一态能做的 | — | 编辑目标与预算（`update`）、立即跑一轮（`trigger`）、`runNow(false)`、`displayObjective` |
 
-两种时态操作的是**同一份状态**：对话里 `/goal` 建的目标会出现在任务面板里；面板上暂停后，对话里 `/goal` 打印的也是 `PAUSED`。之后每一轮怎么跑、输出回到哪里，由执行器决定（4.4），与目标是哪种时态创建的无关。
+两种时态操作的是**同一份状态**：对话里 `/goal` 建的目标会出现在任务面板里；面板上暂停后，对话里 `/goal` 打印的也是 `PAUSED`。之后两种创建方式共用同一条程序轮链路（4.4）。
 
-### 4.4 执行器：每一轮怎么跑、输出回到哪
+### 4.4 程序轮次：每一轮怎么跑、输出回到哪
 
-`addExecutor` 必须在扩展挂接到引擎之后调用（之前调用抛 `IllegalStateException`）。认领谓词应互斥；多个同时命中时取首个并告警（每个命中组合一次）。谓词抛异常按不命中处理；`claim` 传 null 表示认领全部。
+goal 调用 `engine.submitProgram(session, round)` 提交来源为 `goal` 的 `ProgramRound`，并等待引擎返回的 `CompletableFuture<RoundResult>` 结算。同一会话的待派发项使用 `goal` 合并键；goal 显式使用 `ProgramRound.WhenBusy.DROP`，不把忙时错过的 goal 轮排到日后补跑。派发时才装配程序轮输入（包含本轮提示词和语言），受理时还检查输入是否仍有效。
 
-```java
-goal.addExecutor("web", sid -> sid.startsWith("web-"), (sid, prompt, locale) -> {
-    if (webRuntimeReady(sid) == false) {
-        return GoalOutcome.skip("runtime not ready");   // 本轮放弃，不计错误
-    }
-    AgentSession session = engine.getSessionOrNull(sid);
-    if (session == null) {
-        return GoalOutcome.skip("session not found");
-    }
-    // locale：本轮提示词的语言（目标创建时记下），交给本轮输入
-    InputOutcome outcome = engine.handle(HarnessInput.ofProgram(session, prompt, "web").locale(locale));
-    if (outcome.getKind() != InputOutcome.Kind.TASK) {
-        return GoalOutcome.skip("not runnable: " + outcome.getKind()); // 如忙时 REJECTED("busy")，不计失败
-    }
-    ReActResponse resp = outcome.getRequest().call();
-    pushToClient(sid, resp.getContent());               // 把这一轮的输出送回界面
-    boolean hasToolCalls = resp.getTrace() != null && resp.getTrace().getToolCallCount() > 0;
-    long tokens = resp.getMetrics() != null ? resp.getMetrics().getTotalTokens() : 0L;
-    return GoalOutcome.done(resp.getContent(), hasToolCalls, tokens); // 必须给出真实证据与 token
-});
-// 抛异常、返回 GoalOutcome.failed(...) 或 null 都按失败处理，参与熔断
-```
-
-`webRuntimeReady`、`pushToClient` 为宿主自有逻辑。会话忙由插件在调用执行器前统一判定（`engine.isIdle`），执行器无需再判。第三个参数 `locale` 是本轮提示词的语言（目标的语言，没有时为引擎语言，可为 null）：后台轮次没有用户输入可取语言，不传给本轮输入的话，协议指令与工具文案会回落到引擎语言（未配置时为中文），与提示词不是同一种语言。统计工具证据时可用 `GoalTalent.isGoalTool(toolName)` 排除 `goal_*` 自身工具。执行器结束后要续发队列，见 5.3。
+- **使用 `HarnessHost`**：骨架的通用 dispatcher 将程序轮输入送进正常的 `submit` 链，宿主按 3.3 用 `HostSink` 呈现，不参与 goal 结算。
+- **直连引擎**：没有匹配的 dispatcher 时，引擎按 `ProgramRound.WhenUnclaimed.RUN_HEADLESS` 无头运行，不走宿主呈现链。goal 的状态和结果仍可经 `goal.get(sid)` 或 `GoalListener` 读取。
+- **自定义宿主**：需要呈现程序轮时，可用引擎的 `addProgramDispatcher` 将收到的原始 `HarnessInput` 送进宿主共用的 `handle` 和开流链路。不要重建输入：原输入带有引擎用于受理和结算的派发凭据。无需为 goal 单建入口或回传 goal 结果。
 
 ### 4.5 自定义验证器
 
@@ -411,7 +388,7 @@ goal.registerValidator(
 
 ## 五、使用态：用户在对话中输入（自己接线，L1）
 
-5.1、P2 的命令语法与边界对 L0 同样适用；5.3 的宿主代码只在直连 `engine.handle` 时需要，L0 写法见 3.3。
+5.1、5.2 的命令语法与边界对 L0 同样适用；5.3 展示直连 `engine.handle` 的写法，L0 写法见 3.3。
 
 ### 5.1 用户能输入什么
 
@@ -459,146 +436,52 @@ goal.registerValidator(
 |---|---|
 | 注册 | `GoalExtension#onAttach` 自动注册（幂等），宿主不用注册 |
 | 会话 | 作用于本次输入所在会话 `input.getSession()` |
-| 结局 | 恒为 `Kind.REPLY`：命令只建目标或改状态并回执，**不在本次 `handle` 里开流**；后续轮次由调度器驱动，别等 `getRequest()` |
+| 结局 | 命令实际执行后返回 `REPLY`：只查目标、建目标或改状态并回执，**不在本次 `handle` 里开流**；后续轮次由调度器驱动 |
 | 渠道 | `terminalOnly() == false`，Web / IM / 桌面可用 |
 | 忙态 | `runnableWhenBusy()` 为缺省 `false`：任务（含 goal 自己的一轮）运行中输入的 `/goal ...`，`engine.handle` 由引擎入积压并返回 `DEFERRED`；没装 queue 时返回 `REJECTED("busy")` |
 | 开关 | `engine.setExtensionEnabled(goal, false)` 后命令回执 `/goal 已停用。发送 /help 查看可用命令。` |
 | 回执格式 | 缺省缓冲式命令上下文会去掉 ANSI 颜色，回执从 `outcome.getCommandOutput()` 取回 |
 
-### 5.3 宿主接入：完整示例（L1）
+### 5.3 宿主接入：直连引擎（L1）
 
-`/goal` 只负责"立目标"；之后每一轮由调度器调用**执行器**完成，执行器的输出由宿主送回渠道。宿主要接三处：输入入口（命令能执行）、执行器（每一轮有去处）、监听器（状态变化能推给渠道）。
+下面使用 4.1 已装配 goal 的引擎。`/goal` 走普通输入入口；回执只表示本次命令已处理，之后的程序轮不需要宿主发起或等待。
 
 ```java
-import org.noear.solon.ai.agent.AgentSession;
-import org.noear.solon.ai.agent.react.ReActResponse;
-import org.noear.solon.ai.harness.HarnessEngine;
-import org.noear.solon.ai.harness.extension.goal.GoalExtension;
-import org.noear.solon.ai.harness.extension.goal.GoalOutcome;
-import org.noear.solon.ai.harness.extension.queue.QueueExtension;
-import org.noear.solon.ai.harness.input.HarnessInput;
-import org.noear.solon.ai.harness.input.InputOrigin;
-import org.noear.solon.ai.harness.input.InputOutcome;
+AgentSession session = engine.getSession("demo"); // 示例显式打开会话
+String sid = session.getSessionId();
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
-public class ImGoalHost {
-    private final HarnessEngine engine;
-    private final QueueExtension queue;
-    private final GoalExtension goal;
-    /** 会话最近一次的回复路由（调度轮次没有入站消息，只能回到这里） */
-    private final Map<String, InputOrigin> routes = new ConcurrentHashMap<>();
-
-    /** engine 构建时已 extensionAdd(new QueueExtension()) 与 extensionAdd(GoalExtension.builder().build()) */
-    public ImGoalHost(HarnessEngine engine) {
-        this.engine = engine;
-        this.queue = engine.getExtension(QueueExtension.class)
-                .orElseThrow(() -> new IllegalStateException("queue extension not attached"));
-        this.goal = engine.getExtension(GoalExtension.class)
-                .orElseThrow(() -> new IllegalStateException("goal extension not attached"));
-
-        // 执行器：挂接后注册；谓词应与其它通道互斥
-        goal.addExecutor("im", sid -> sid.startsWith("im-"), (sid, prompt, locale) -> {
-            AgentSession session = engine.getSessionOrNull(sid);
-            InputOrigin route = routes.get(sid);
-            if (session == null || route == null) {
-                return GoalOutcome.skip("no session or reply route");   // 本轮放弃，不计错误
-            }
-            try {
-                InputOutcome outcome = engine.handle(HarnessInput.ofProgram(session, prompt, "goal").locale(locale));
-                if (outcome.getKind() != InputOutcome.Kind.TASK) {
-                    return GoalOutcome.skip("not runnable: " + outcome.getRejectReason()); // 程序轮次忙时不进积压
-                }
-                ReActResponse resp = outcome.getRequest().call();
-                reply(route, resp.getContent());
-                // 完成判定依赖真实的工具证据与 token：从 trace 读，不要从文本猜
-                boolean hasToolCalls = resp.getTrace() != null && resp.getTrace().getToolCallCount() > 0;
-                long tokens = resp.getMetrics() != null ? resp.getMetrics().getTotalTokens() : 0L;
-                return GoalOutcome.done(resp.getContent(), hasToolCalls, tokens);
-            } finally {
-                drain(session);   // 这一轮占用期间用户发来的消息（包括 /goal pause）被延后了：立即续发
-            }
-        });
-
-        // 监听器：状态变化推回渠道（达成、阻塞、预算耗尽等）
-        goal.addListener((sid, task, removed) -> {
-            InputOrigin route = routes.get(sid);
-            if (route != null && (removed || task.getStatus().isActive() == false)) {
-                reply(route, "[goal] " + (removed ? "已清除" : task.getStatus().name()));
-            }
-        });
+goal.addListener((sessionId, snapshot, removed) -> {
+    if (sid.equals(sessionId)) {
+        System.out.println(removed ? "goal 已清除" : snapshot.toMap());
     }
+});
 
-    /** 输入入口：/goal 命令与普通消息共用 */
-    public void onMessage(AgentSession session, String text, InputOrigin origin) {
-        dispatch(session, HarnessInput.of(session, text).origin(origin));
-    }
-
-    /** 受理与执行：入站消息与积压续发共用同一个 handle 入口 */
-    private void dispatch(AgentSession session, HarnessInput input) {
-        InputOutcome outcome = engine.handle(input);   // 第 0 步受理判定：忙时可排队输入由引擎入积压
-        InputOrigin origin = outcome.isDispatched() ? outcome.getDispatchOrigin() : input.getOrigin();
-        switch (outcome.getKind()) {
-            case TASK:
-                routes.put(session.getSessionId(), origin);   // 调度轮次的输出回到这里
-                try {
-                    reply(origin, outcome.getRequest().call().getContent());   // call() 结束即释放占位
-                } catch (Throwable e) {
-                    outcome.discard();   // 幂等；开流前失败时确保占位释放
-                    reply(origin, "处理失败：" + e.getMessage());
-                }
-                drain(session);
-                break;
-            case REPLY:
-                routes.put(session.getSessionId(), origin);
-                reply(origin, outcome.getCommandOutput());   // /goal 的回执
-                drain(session);
-                break;
-            case DEFERRED:   // goal 的一轮正在跑时发来的 /goal pause 等：引擎已入积压，本轮结束后执行
-                reply(origin, "当前一轮结束后执行（第 " + outcome.getBacklogPosition() + " 位）");
-                drain(session);
-                break;
-            case REJECTED:
-                reply(origin, outcome.getRejectDetail());
-                break;
-            case HITL:
-            case IGNORED:
-                drain(session);
-                break;
-        }
-    }
-
-    private void drain(AgentSession session) {
-        queue.drainLoop(session, s -> !engine.status(s).isOccupied(), claim -> {
-            dispatch(session, claim.getItem().toInput(session));   // 同一线程：引擎识别为派发轮次
-            return true;
-        });
-    }
-
-    /** 进程启动：按状态来源的活跃索引恢复调度（只挂调度，不立即跑） */
-    public void onStartup() {
-        try {
-            goal.recover();
-        } catch (IOException e) {
-            // 索引一时读不了：不是「没有活跃 goal」，退避后重试
-        }
-    }
-
-    private void reply(InputOrigin origin, String text) { /* 按 origin 回投渠道 */ }
+InputOutcome outcome = engine.handle(HarnessInput.of(session,
+        "/goal --max-iterations 10 让测试全绿"));
+switch (outcome.getKind()) {
+    case REPLY:
+        System.out.println(outcome.getCommandOutput());
+        break;
+    case DEFERRED:
+        System.out.println("排队中，第 " + outcome.getBacklogPosition() + " 位");
+        break;
+    case REJECTED:
+        System.out.println(outcome.getRejectDetail());
+        break;
+    default:
+        outcome.discard(); // 示例不处理其它结局；若有未执行的请求则释放占位
 }
 ```
 
+此写法不接 dispatcher：后续 goal 轮由引擎无头执行，监听器看到的是状态快照，不是流式输出。需要流式呈现或自动续发用户积压时，推荐使用第三章的 `HarnessHost`；自己接线时，积压续发属于宿主共用的输入生命周期，不是 goal 的扩展点。L1 重启恢复见 6.5。
+
 ### 5.4 使用态要点
 
-1. **命令立目标，调度器跑轮次**：`/goal <目标>` 与管理态的 `goal.create(...)` 是同一条路径；创建后首轮由调度器异步发起（命令解析出的 `GoalSpec` 保持缺省 `runNow = true`）。首轮开始时如果会话仍被占用（例如另一条输入的占位尚未随请求释放），或队列里还有积压，`engine.isIdle` 为假，这一轮会被跳过，下一次到期再跑，属正常现象。
-2. **执行器决定输出去向**：内置缺省执行器只把结果记进 `lastResult`，不会推送给任何渠道；需要让用户看到每一轮的宿主必须按通道注册执行器，并自行保存会话到渠道的回复路由。
-3. **`done` 必须带真实证据**：执行型目标（含 `fix`、`build`、`修改` 等关键词）的完成复核依赖 `hasToolCalls`；固定传 `false` 会让这类目标永远无法达成。
-4. **会话忙由插件判**：调度轮次先判 `engine.isIdle(session)`，执行器不需要再判；本通道此刻不能执行（如前端未连接）时返回 `GoalOutcome.skip(...)`，不要返回失败，否则会计入熔断。判空闲与开轮之间仍有窗口：`HarnessInput.ofProgram(...)` 是程序轮次，忙时返回 `REJECTED("busy")`、不进积压，执行器应在非 `TASK` 时返回 `skip`（缺省执行器即如此）。
-5. **轮次结束要续发队列**：goal 的一轮占用会话期间，用户输入（包括 `/goal pause`、`/goal clear`）由 `handle` 入积压并返回 `DEFERRED`。执行器结束时 `drain`；而 goal 调度在队列有积压时也不会开下一轮，所以排队的 `/goal pause` 一定先于下一轮执行。
-6. **想立刻停下当前一轮**：`/goal pause` 只阻止下一轮，不打断正在跑的这一轮。用户停止会话（`/interrupt`、`engine.interrupt(session, INTERRUPT_ALL)`）会先暂停 goal 再停流，一次调用就够；只停 goal 这一轮、保留排队见 6.8 第 3 条。改目标走管理态 `goal.update(...)`，它自带"暂停 → 停流 → 等停稳 → 改写 → 恢复"的时序（6.3）。
-7. **单槽冲突在回执里**：已有非终态 goal 时命令只回执 `WARN`；管理态 `create` 返回 `HarnessResult.Code.CONFLICT`。
-8. **审批挂起**：goal 的一轮触发 HITL 审批时，会话处于占用状态，调度会持续跳过；审批决策输入（`input.hitl(...)`）与续流（`input.resume(true)`）在 `handle` 的受理判定中天然豁免，其余普通输入返回 `REJECTED`（`RejectReason.HITL_PENDING`）；续流完成后 goal 才继续。
+1. **命令立目标，调度器投递轮次**：`/goal <目标>` 与管理态的 `goal.create(...)` 共用创建路径；命令缺省 `runNow = true`，首轮立即到期，由节拍异步派发。忙、待审批、用户积压或运行中的后台子任务都会让调度跳过；goal 仍活跃且登记时，下次到期再试。
+2. **区分程序轮与用户积压**：goal 轮忙时丢弃，不排队；用户在 goal 轮期间发来的 `/goal pause` 等输入，按普通输入规则受理（装了 queue 且允许排队时返回 `DEFERRED`）。积压未清空前 goal 不会开启下一轮。
+3. **想立刻停下当前一轮**：`/goal pause` 只阻止下一轮，不打断正在跑的这一轮。用户停止会话（`/interrupt`、`engine.interrupt(session, InterruptMode.INTERRUPT_ALL)`）会先暂停 goal 再停流；只停当前轮、保留排队见 6.8 第 3 条。修改目标用管理态 `goal.update(...)`（6.3）。
+4. **单槽冲突在回执里**：已有非终态 goal 时命令只回执 `WARN`；管理态 `create` 返回 `HarnessResult.Code.CONFLICT`。
+5. **审批挂起不记作已完成一轮**：当程序轮结算为 `SUSPENDED` 时，goal 跳过记账；审批待处理时会话不空闲。仍走引擎的审批输入（`input.hitl(...)`）和续流（`input.resume(true)`）处理，调度在会话重新空闲后才可能开启下一轮。
 
 ---
 
@@ -616,8 +499,8 @@ public class ImGoalHost {
 | 新建目标 | `goal.create(sid, GoalSpec...)` | `OK`，值为 `GoalSnapshot` | `NOT_FOUND`（会话不存在）→ 404；`CONFLICT`（已有非终态 goal）→ 409；`INVALID`（规格不合法）→ 400 |
 | 编辑目标与预算 | `goal.update(sid, GoalPatch..., stopper)` | `OK`，值为修改后的快照 | `NOT_FOUND` → 404；`CONFLICT`（终态、停稳超时，后者可重试）→ 409；`INVALID`（补丁不合法）→ 400 |
 | 暂停 | `goal.pause(sid)` | `OK` | `NOT_FOUND`：无 goal；`CONFLICT`：状态不是 `PURSUING` |
-| 恢复 | `goal.resume(sid)` | `OK`（并立即跑一轮） | `NOT_FOUND`；`CONFLICT`：状态不是 `PAUSED` / `BLOCKED` |
-| 立即执行一轮 | `goal.trigger(sid)` | `OK` | `NOT_FOUND`；`CONFLICT`：非活跃；`DISABLED`：扩展已停用 |
+| 恢复 | `goal.resume(sid)` | `OK`（调度启用时重挂，首轮立即到期） | `NOT_FOUND`；`CONFLICT`：状态不是 `PAUSED` / `BLOCKED` |
+| 手动尝试一轮 | `goal.trigger(sid)` | `OK`（异步发起，仍受轮次守卫约束，不表示已运行） | `NOT_FOUND`；`CONFLICT`：非活跃；`DISABLED`：扩展已停用 |
 | 清除 | `goal.remove(sid)` | `OK` | `NOT_FOUND`：无 goal |
 
 每个会话永远只有一个 goal，门面一律按 `sessionId` 定位，不需要任务 id。写方法统一返回 `HarnessResult<T>`（core 的 `org.noear.solon.ai.harness.HarnessResult`），业务失败只用结果码表达、不抛异常；多节点部署时非持有节点返回 `NOT_OWNER`（`getOwner()` 为持有者）。门面只取已有会话（`getSessionOrNull`），不会把不存在的会话建出来。
@@ -721,7 +604,7 @@ public class GoalAdminController {
 
 ### 6.3 编辑：update 与停流时序
 
-goal 为 `PURSUING` 时，`update` 的固定时序：暂停并摘调度 → 执行 `stopper`（null 时用 `engine.interrupt(session, InterruptMode.CANCEL_STREAM)`；`stopper` 抛异常只记日志）→ 最多等 2 秒让旧轮次停稳 → 改写（一次落盘、一次广播）→ 恢复并重挂调度、立即跑一轮。goal 为 `PAUSED` / `BLOCKED` 时只改写、不改状态、不调用 `stopper`。补丁为空时直接返回当前快照。
+goal 为 `PURSUING` 时，`update` 的固定时序：暂停并摘调度 → 执行 `stopper`（null 时用 `engine.interrupt(session, InterruptMode.CANCEL_STREAM)`；`stopper` 抛异常只记日志）→ 最多等 2 秒让旧轮次停稳 → 改写（一次落盘、一次广播）→ 恢复（调度启用时重挂，首轮立即到期）。goal 为 `PAUSED` / `BLOCKED` 时只改写、不改状态、不调用 `stopper`。非终态 goal 的补丁为空时直接返回当前快照。
 
 流式前端需要在停流时推一个终态帧，就传自己的 `stopper`：
 
@@ -754,11 +637,11 @@ GoalStatus st = engine.status(session).get(GoalExtension.STATUS_GOAL); // 无 go
 
 ### 6.5 重启恢复：recover
 
-调度只在内存，重启后需宿主恢复。`recover` 只对活跃态挂调度、**不立即跑**，已调度的幂等跳过；无调度器或扩展停用时返回 0。有两种写法：
+调度只在内存，重启后需恢复。`recover` 只挂调度，**不立即跑**；无调度器或扩展停用时返回 0。按索引恢复时跳过已登记的会话，过期索引项在到期检查时清理。也可自行枚举会话，按读取到的活跃状态登记：
 
 ```java
 // 推荐：按状态来源下的活跃索引 goal/active/ 恢复，无需宿主枚举会话
-// （已不存在或已非活跃的会话在首次到期时自动注销；多节点共用来源时，非持有节点的轮次被 not_owner 拒绝）
+// （已不存在或已非活跃的会话在首次到期时自动注销；非持有节点按租约探测间隔退避）
 // 列表读失败抛 IOException：那是「这次没读到」而不是「没有活跃 goal」，要退避重试（读失败当成空会把恢复静默丢掉）
 try {
     int n = goal.recover();
@@ -818,7 +701,7 @@ engine.setExtensionEnabled(goal, false); // 关闭模型工具与 /goal 命令�
 engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已有 goal 的调度）
 ```
 
-关闭只停未来的调度，不打断正在执行的那一轮。重新开启后，已有的活跃 goal 需经 `recover` / `trigger` / `resume` 重新挂调度。
+关闭会清空调度登记并取消调度线程尚在等待的投递，但不主动停止已经开出的流，活跃索引保留。重新开启后，活跃 goal 可经 `recover` / `trigger` 重挂调度；暂停或阻塞的 goal 则用 `resume`。
 
 ### 6.8 管理态要点
 
@@ -826,7 +709,7 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 2. **不需要判忙**：管理接口随时可调。会话忙时 `create` 照常建目标，首轮由调度器等到会话空闲再跑；`update` 自己负责停流与等待。
 3. **立即停下当前一轮**：分两种场景。
    - **用户停止整个会话**（对话里的通用「停止」按钮）：只调一次 `engine.interrupt(session, InterruptMode.INTERRUPT_ALL)`（L0 为 `host.interrupt(tenant, sid)`）。引擎在停流之前回调本插件的 `onSessionInterrupt`，把 `PURSUING` 的 goal 暂停并摘调度，同时清掉排队、写入取消消息。之后用 `goal.resume(sid)` 恢复。
-   - **只停 goal、保留用户排队**（goal 面板的「立即停止」）：`pause` 只阻止下一轮，程序停流（`CANCEL_STREAM`）不改 goal 状态，两者要配合使用，并且**先 `goal.pause(sid)`，再停流**（与 `update` 内部顺序相同）。先停流再 pause 的话，被停的一轮收尾时 goal 仍是 `PURSUING`，调度在 5 秒后又会开一轮；直连引擎时被打断的一轮若以异常结束，还会计入连续错误。先 pause 后，这一轮以异常结束也不计错误、不覆盖上一轮结果。
+   - **暂停 goal 并停当前流、保留用户排队**（goal 面板的「立即停止」）：`pause` 只阻止后续调度，`CANCEL_STREAM` 只停当前流，不改 goal 状态，也不按轮次来源筛选。**先 `goal.pause(sid)`，再停流**（与 `update` 内部顺序相同），以免只停流后活跃 goal 又到期。取消不计错误；目标已暂停时也不记旧轮次的结果或异常。
 
    ```java
    goal.pause(sid);                                                       // 非 PURSUING 时 CONFLICT，不影响下一步
@@ -834,9 +717,9 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
    ```
 
    用 L0 时写法见 3.4 的 `stop`（停流改为 `admin.interrupt`，宿主的终态与取消屏障才会生效）。
-4. **终态只能清除**：`ACHIEVED` / `BUDGET_LIMITED` / `ITERATION_LIMITED` 不能 `update`、不能恢复，想扩大预算只能清除后重建；界面上对终态行只保留「清除」按钮。
+4. **终态不能编辑或恢复**：`ACHIEVED` / `BUDGET_LIMITED` / `ITERATION_LIMITED` 不可 `update` 或 `resume`；可清除，也可直接 `create` 覆盖。
 5. **列表与 loop 混排**：`GoalSnapshot.toMap()` 只输出 goal 自己的字段（`id`、`type = "GOAL"`、`prompt`、`running`、`currentIteration`、预算与 `goal` 子对象），不再带 loop 的 `enabled` / `intervalMinutes` / `runNow` / `cancelled`；混排列表需要这些列时由宿主补齐。分流时用 `goal.get(sid)` 取快照，比较行 id 是否等于 `getId()`，是则走 goal 门面，否则走 loop。
-6. **删除会话先调 `engine.removeSession`**：它回调 `onSessionRemove` 注销该会话的 job；调度轮次只用 `getSessionOrNull`，会话不存在时 job 自行注销，不会把会话重新建出来。
+6. **删除会话先调 `engine.removeSession`**：它回调 `onSessionRemove` 注销该会话的调度登记；如果到期才发现会话不存在，也会注销登记，不会重建会话。
 
 ---
 
@@ -853,12 +736,13 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 | `defaultValidators(enabled)` | `boolean` | 按引擎模式：STANDALONE 注册、SERVER 不注册 | 是否注册内置的构建 / 测试验证器（会执行真实命令） |
 | `validatorPolicy(policy)` | `ValidatorPolicy` | 按引擎模式：STANDALONE `FAIL_OPEN`、SERVER `FAIL_CLOSED` | 验证「无法判定」（超时 / 执行失败）时放行还是拒绝 |
 | `validatorTimeoutMs(timeoutMs)` | `int` | `180000` | 内置验证命令超时，超时后整树终止并返回「无法判定」；必须 > 0 |
-| `roundConcurrency(n)` | `int` | `4` | 本扩展实例的 goal 轮次并发上限；必须 ≥ 1；引擎池里每个引擎各有一份 |
+| `roundConcurrency(n)` | `int` | `4` | 本扩展实例由节拍派发的轮次并发上限；必须 ≥ 1；引擎池里每个引擎各有一份 |
+| `ownerProbeIntervalMs(ms)` | `long` | `15000` | 非持有节点的租约探测间隔，最小为一个节拍（1 秒） |
 | `jobManager(jobManager)` | `IJobManager` | `JobManager.getInstance()` | 显式传 null = 关闭调度；未显式设置且取不到时 warn |
 | `listener(l)` | `GoalListener` | 无 | 预注册生命周期观察者 |
 | `build()` | — | — | 构造 `GoalExtension`（构造器私有，只能经 builder） |
 
-内置验证器仅在 `engine.getWorkspace()` 非空、且 `defaultValidators` 生效值为 true 时注册。
+挂接扩展时按 `defaultValidators` 的生效值决定是否注册内置验证器；验证目录在调用完成工具时确定。
 
 ### 7.2 GoalSpec（创建参数）
 
@@ -872,8 +756,8 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 | `maxDurationMs(long)` | `long` | `0` | 时长预算毫秒，0 = 不限制，负数按 0 |
 | `maxIterations(int)` | `int` | `0` | 轮次预算，0 = 不限制，负数按 0 |
 | `displayObjective(String)` | `String` | `null` | 展示正文；null、空白或与正文相同时不区分（见注意事项） |
-| `runNow(boolean)` | `boolean` | `true` | true = 首轮立即跑；false = 只挂调度，等一个间隔（5 秒） |
-| `locale(Locale)` | `Locale` | `null` | 目标的语言（用户界面语言）：每轮提示词、写入“上一轮结果”的说明、交给执行器的语言都用它；null = 跟随引擎语言。`/goal` 命令自动取命令上下文的语言 |
+| `runNow(boolean)` | `boolean` | `true` | true = 首轮立即到期，由节拍派发；false = 登记后等一个间隔（5 秒） |
+| `locale(Locale)` | `Locale` | `null` | 目标的语言：用于每轮提示词、程序轮输入和完成证据复核的拒绝说明；null = 跟随引擎语言。`/goal` 命令取命令上下文的语言 |
 
 ### 7.3 GoalPatch（修改补丁）
 
@@ -885,7 +769,7 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 | `maxTokens(Long)` | `Long` | 保持 | 0 = 不限制，负数按 0 |
 | `maxDurationMs(Long)` | `Long` | 保持 | 0 = 不限制，负数按 0 |
 | `maxIterations(Integer)` | `Integer` | 保持 | 0 = 不限制，负数按 0 |
-| `locale(Locale)` | `Locale` | 保持 | 目标的语言：之后每轮提示词、写入“上一轮结果”的说明、交给执行器的语言都按它走；不调用或传 null 都表示保持现有语言（语言只增不改，回到跟随引擎只能重建） |
+| `locale(Locale)` | `Locale` | 保持 | 可替换目标的语言，后续提示词、程序轮输入和完成证据复核的拒绝说明使用新语言；不调用或传 null 都表示保持，不能用补丁清空语言 |
 
 ### 7.4 GoalStatus
 
@@ -921,15 +805,16 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 | `goal.maxTokens` | long | Token 预算 |
 | `goal.startedAt` | String | ISO-8601，仅 > 0 时出现 |
 
-### 7.6 GoalOutcome（执行器结论）
+### 7.6 程序轮结果如何结算
 
-| 结论 | 构造 | goal 的处理 |
-|---|---|---|
-| 完成 | `done(finalText, hasToolCalls, tokensUsed)` | 记成功：轮次 +1、累计 token、无进展检测、完成证据复核；`finalText` 为 null 记为空串，空串时 `lastResult` 记为 `ok`；token 负数按 0 |
-| 跳过 | `skip(reason)` | 本轮放弃：不计错误、不推进、不改状态，等下一次调度 |
-| 失败 | `failed(error)`、抛异常、返回 null | 记失败，进入错误分级熔断 |
+| 引擎结算结果 | goal 的处理 |
+|---|---|
+| `COMPLETED` / `MAX_TURNS`，有非空白最终回答 | 普通轮次记账：轮次 +1、累计实际 Token、检查停滞并复核完成证据；不等于目标已达成 |
+| `COMPLETED` / `MAX_TURNS`，无非空白最终回答 | 跳过，不记账 |
+| `FAILED`，轮次已开始 | 按异常分级处理（1.5） |
+| `FAILED`，轮次未开始；或其余结局，如忙时丢弃、取消、审批挂起 | 跳过，不增加轮次、Token 或错误计数 |
 
-判定方法：`isDone()` / `isSkipped()` / `isFailed()`；取值：`getText()`、`hasToolCalls()`、`getTokensUsed()`。
+`GoalOutcome` 类型仍为 `public`，但 `RoundResult` 到 `GoalOutcome` 的转换是包内实现，宿主没有传入该类型以结算 goal 轮次的入口。宿主用 `HostSink` 呈现轮次，用 `GoalSnapshot` 或监听器看目标状态，不构造或返回 goal 轮次结论。
 
 ### 7.7 /goal 命令
 
@@ -962,11 +847,11 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 
 | 验证器 | 匹配关键词（目标小写包含） | 行为 |
 |---|---|---|
-| `TestsPassValidator` | `test` `pass` `check` `ensure` `verify` | 按会话工作目录下的文件选择命令：`pom.xml` → `mvn test`；`build.gradle(.kts)` → `gradle test`；`package.json` → `npm test`；`setup.py` / `pyproject.toml` → `python3 -m pytest`；退出码 0 通过。未识别项目类型、工作目录为空或执行异常时**失败** |
-| `BuildPassValidator` | `build` `compile` `implement` `refactor` `fix` `create` `add` `write` | `pom.xml` → `mvn compile -q -o`；`build.gradle(.kts)` → `gradle compileJava -q`；退出码非 0 失败。无构建工具、工作目录为空或执行异常时**通过** |
+| `TestsPassValidator` | `test` `pass` `check` `ensure` `verify` | 按会话工作目录下的文件选择命令：`pom.xml` → `mvn test`；`build.gradle(.kts)` → `gradle test`；`package.json` → `npm test`；`setup.py` / `pyproject.toml` → `python3 -m pytest`。未识别项目类型时不通过 |
+| `BuildPassValidator` | `build` `compile` `implement` `refactor` `fix` `create` `add` `write` | `pom.xml` → `mvn compile -q -o`；`build.gradle(.kts)` → `gradle compileJava -q`。无匹配构建文件时通过 |
 | `NoopValidator` | 无命中时使用 | 恒通过，打 warn |
 
-失败 detail 附带输出末尾 500 字符。
+命令正常退出时，退出码 0 通过，非 0 不通过（detail 附输出末尾最多 500 字符）。无工作目录、命令执行异常或超时等属于「无法判定」，由 `ValidatorPolicy` 决定是否放行。
 
 ### 7.11 状态键
 
@@ -1009,7 +894,6 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 | 方法 | 返回 | 时态 | 说明 |
 |---|---|---|---|
 | `GoalExtension.builder()` | `Builder` | 装配 | 唯一构造入口 |
-| `addExecutor(channel, claim, executor)` | `GoalExtension` | 装配 | 挂接后调用；`channel` 为空抛 `IllegalArgumentException`；`executor` 为 null 忽略 |
 | `addListener(listener)` | `GoalExtension` | 装配 | 挂接后调用 |
 | `registerValidator(matcher, validator)` | `GoalExtension` | 装配 | 挂接后调用；AND 语义 |
 | `create(sessionId, spec)` | `HarnessResult<GoalSnapshot>` | 管理（`/goal <目标>` 同路径） | 建并挂调度；会话不存在 `NOT_FOUND`；单槽冲突 `CONFLICT`；规格非法 `INVALID` |
@@ -1020,33 +904,33 @@ engine.setExtensionEnabled(goal, true);  // 重新开启（不会自动重挂已
 | `trigger(sessionId)` | `HarnessResult<Void>` | 管理 | 仅活跃态；扩展停用 `DISABLED` |
 | `remove(sessionId)` | `HarnessResult<Void>` | 管理（`/goal clear` 同路径） | 先摘调度再清除；无 goal `NOT_FOUND` |
 | `recover()` / `recover(sessionFilter)` | `int` | 运维 | 按 `goal/active/` 索引恢复（可按会话过滤），只挂调度不立即跑；索引读失败抛 `IOException`（要让宿主退避重试，不能当成「没有活跃 goal」） |
-| `recover(sessionIds, statusReader)` | `int` | 运维 | 实际挂上调度的会话数 |
+| `recover(sessionIds, statusReader)` | `int` | 运维 | 枚举会话，返回读到活跃状态并尝试登记的条目数 |
 | `hasActiveGoals()` | `boolean` | 运维 | 是否仍有 goal 在调度（闲置回收判定） |
 | `hasScheduler()` | `boolean` | 运维 | 是否装配了调度器 |
 | `setEnabled(Boolean)` | — | 运维 | 同时开关工具、命令；关闭时停全部调度（建议经 `engine.setExtensionEnabled`） |
 | `GoalExtension.STATUS_GOAL` | `SessionStatus.Key` | — | 状态事实键 |
 | `GoalTalent.isGoalTool(name)` | `boolean` | — | 是否 `goal_` 前缀工具 |
 
-扩展钩子：`onAttach` 装配运行态、调度、命令与工具；`onRequestAssemble` 为顶层请求挂 `GoalTalent`；`contributeSessionStatus` 贡献 `STATUS_GOAL`；`onSessionInterrupt` 在用户停止会话时暂停 goal；`onSessionRemove` 注销该会话 job；`onDetach` 卸载全部 job（会话里的 goal 记录保留）。
+扩展钩子：`onAttach` 装配运行态、调度、命令与工具；`onRequestAssemble` 为顶层请求挂 `GoalTalent`；`contributeSessionStatus` 贡献 `STATUS_GOAL`；`onSessionInterrupt` 在用户停止会话时暂停 goal；`onSessionRemove` 注销该会话的调度登记；`onDetach` 关闭调度器（会话里的 goal 记录保留）。
 
 ---
 
 ## 十、注意事项
 
-1. **执行器注册时机**：`addExecutor` / `addListener` / `registerValidator` 须在扩展挂接到引擎后调用，否则抛 `IllegalStateException("GoalExtension is not attached; ...")`。宿主注册的执行器恒优先于内置缺省执行器，与注册先后无关。
-2. **done 必须带真实证据**：执行型目标的完成复核依赖 `hasToolCalls`，没有「从文本推测」的降级入口；`hasToolCalls = false` 时执行型目标永远无法达成。
-3. **会话忙不要在执行器里判**：插件在调用执行器前已按 `engine.isIdle` 跳过；执行器只判断本通道此刻能否执行，不能则返回 `skip`。
-4. **门面只取不建会话**：`create`、`get`、`pause` 等门面经 `engine.getSessionOrNull(sessionId)` 取会话，不存在时 `get` 返回 null、写方法返回 `NOT_FOUND`；调度轮次同样只用 `getSessionOrNull`，会话被删后 job 自行注销（6.8）。
-5. **停用期间**：`create` 仍会写入状态但不挂调度；`trigger` / `recover` 返回 false / 0。重新启用不会自动恢复调度，需要 `recover`、`trigger` 或 `resume`。
-6. **恢复不清零错误计数**：`resume` 只改状态，连续错误数（持久化）要等一轮 `done` 才清零；因错误熔断的 goal 恢复后若立即再失败，可能马上再次熔断。
-7. **预算耗尽的收尾轮**：Token / 时长耗尽时会额外执行一轮收尾总结提示词，该轮的 token 不计入 `consumedTokens`，收尾轮失败只记 warn。轮次耗尽没有收尾轮。终态 goal 不能 `update`，无法通过补丁扩容预算，只能清除后重建。
+1. **扩展点的注册时机**：`addListener` / `registerValidator` 须在扩展挂接到引擎后调用；也可用 `GoalExtension.Builder.listener(...)` 预注册监听器。
+2. **呈现与结算分开**：程序轮的文本、Token 与工具证据由引擎采集，goal 自行结算。宿主无需提供统计值；完成证据以本轮成功的非内部工具调用为准（1.4）。
+3. **错过的 goal 轮不补发**：忙、待审批、有用户积压或后台子任务未结束时跳过，仍登记的活跃目标到下一次到期再试。
+4. **门面只取不建会话**：`create`、`get`、`pause` 等门面经 `engine.getSessionOrNull(sessionId)` 取会话；会话不存在时 `get` 返回 null，写方法在通过归属和适用的开关检查后返回 `NOT_FOUND`。调度也不重建会话（6.8）。
+5. **停用期间**：`create` 仍可写入状态但不挂调度；`trigger` 返回 `DISABLED`（通过归属检查后），`recover` 返回 0。重新启用不会自动恢复调度（6.7）。
+6. **恢复不清零错误计数**：`resume` 不重置计数，普通轮次成功记账才清零；因错误熔断的 goal 恢复后若立即再失败，可能再次熔断。
+7. **预算耗尽的收尾轮**：Token / 时长耗尽时尝试投递一轮收尾总结。收尾轮也可能被跳过；其结果不写入 `lastResult`，也不增加轮次或 Token 计数。收尾异常只记日志，不参与熔断。收尾后若 goal 仍为 `PURSUING`，转 `BUDGET_LIMITED`；轮次预算耗尽没有收尾轮。
 8. **时长预算只在轮前检查**：单轮执行时间可能超出 `maxDurationMs`，下一轮开始前才转 `BUDGET_LIMITED`。
 9. **displayObjective 的实际效果**：按当前源码，设置了不同的展示正文后，运行态只保存展示正文；后续每轮提示词、执行型关键词判定与验证器匹配均基于展示正文，执行正文（如拼入的附件全文）不会被保存。
 10. **默认验证器会执行真实构建命令**：`mvn test` 等命令在本轮会话工作目录同步执行，可能耗时较长；不需要时用 `validatorEnabled(false)`，或注册更精确的自定义验证器（注意内置验证器按 AND 与自定义验证器一起生效）。
 11. **装配用构建期 `extensionAdd`**：同一实例重复 `extensionAdd` / `addExtension` 只算一次（按引用查重）；运行期 `addExtensionIfAbsent` 按类型查重并返回已有实例，仅 `runtimeMutable` 时可用；**SERVER 模式（`runtimeMutable=false`）下 build 之后不能再挂扩展**（抛 `IllegalStateException`）。`/goal` 命令注册幂等，引擎上已有同名命令时保持原实例。
-12. **没有「只关命令」的开关**：`GoalExtension` 构造器私有，builder 不提供 `commandEnabled`，`onAttach` 里一律注册 `/goal`。要下线只有 `engine.setExtensionEnabled(goal, false)`（命令、工具、调度一起关；同样受 `runtimeMutable` 约束）；未加入引擎的扩展会先被加入再直接返回，初始停用请在挂接前 `goal.setEnabled(false)`。
+12. **没有「只关命令」的开关**：`onAttach` 会注册 `/goal`。`engine.setExtensionEnabled(goal, false)` 同时停用命令、工具与调度（受 `runtimeMutable` 约束）；初始停用可在挂接前调用 `goal.setEnabled(false)`。
 13. **`jobManager(null)` 之后不会自动推进**：`hasScheduler()` 为 false，`trigger` 仍可手动跑一轮。
 14. **`GoalSpec` 的负数会被夹到 0**：`maxTokens(-1)` 表示「不限制」而不是报错；命令行 `--max-tokens -1` 同理。需要拒绝非法参数时在调用前自行校验。
-15. **重启恢复用 `recover`，不要用 `resume`**：`resume` 会立即跑一轮；`recover()` / `recover(Predicate)` / `recover(sessionIds, statusReader)` 只挂调度。用 `HarnessHost` 时由骨架按 `programRuns` 代办。
+15. **重启恢复用 `recover`，不要用 `resume`**：`recover()` / `recover(sessionFilter)` / `recover(sessionIds, statusReader)` 只挂调度，不让首轮立即到期；`resume` 用于恢复 `PAUSED` / `BLOCKED`。开启 `programRuns` 时由 `HarnessHost` 按会话过滤范围恢复。
 16. **`stopper` 只负责「怎么停」**：`update` 的停流时序由门面完成；停不稳返回 `CONFLICT`（goal 保持暂停，可重试）。
 17. **`BudgetThresholds` 为包内类型**：宿主只能通过 `Builder.budget(...)` 配置阈值。

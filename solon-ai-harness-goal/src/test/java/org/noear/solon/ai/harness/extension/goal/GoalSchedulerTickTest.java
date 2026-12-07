@@ -54,8 +54,8 @@ class GoalSchedulerTickTest {
 
     @Test
     void manyGoalsShareOneTickAndRespectConcurrency() throws Exception {
-        GoalExtension ext = GoalExtension.builder().jobManager(jobManager()).roundConcurrency(2).build();
-        HarnessEngine.of(workspace.toString(), workspace.resolve("home").toString())
+        GoalExtension ext = GoalExtension.builder().jobManager(jobManager()).roundConcurrency(4).build();
+        HarnessEngine engine = HarnessEngine.of(workspace.toString(), workspace.resolve("home").toString())
                 .sessionProvider((id, parentId, c) -> c ? sessions.computeIfAbsent(id, InMemoryAgentSession::of) : sessions.get(id))
                 .extensionAdd(ext)
                 .build();
@@ -64,43 +64,45 @@ class GoalSchedulerTickTest {
         AtomicInteger peak = new AtomicInteger();
         AtomicInteger rounds = new AtomicInteger();
         CountDownLatch release = new CountDownLatch(1);
-        ext.addExecutor("test", null, (sid, prompt, locale) -> {
+        engine.addProgramDispatcher("test", null, input -> {
             int c = concurrent.incrementAndGet();
             peak.accumulateAndGet(c, Math::max);
             rounds.incrementAndGet();
             try {
                 release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             } finally {
                 concurrent.decrementAndGet();
             }
-            return GoalOutcome.skip("test");
+            throw new IllegalStateException("probe: stop before admission");
         });
 
         GoalScheduler scheduler = ext.getGoalScheduler();
         AtomicLong now = new AtomicLong(1_000_000);
         scheduler.setClock(now::get);
 
-        for (int i = 0; i < 50; i++) {
+        for (int i = 0; i < 200; i++) {
             ext.create(sid("s" + i), GoalSpec.of("目标" + i).runNow(true));
         }
-        assertEquals(1, jobs.size(), "50 个活跃 goal 只占 1 个节拍 job");
+        assertEquals(1, jobs.size(), "200 个活跃 goal 只占 1 个节拍 job");
 
         scheduler.tick();
         scheduler.tick(); // 满额：不再派发，也不重复派发执行中的会话
-        waitUntil(() -> concurrent.get() == 2);
-        assertEquals(2, scheduler.inflightCount());
+        waitUntil(() -> concurrent.get() == 4);
+        assertEquals(4, scheduler.inflightCount());
 
         release.countDown();
         waitUntil(() -> scheduler.inflightCount() == 0);
-        assertTrue(peak.get() <= 2, "并发不超过 roundConcurrency: " + peak.get());
-        assertEquals(2, rounds.get());
+        assertTrue(peak.get() <= 4, "并发不超过 roundConcurrency: " + peak.get());
+        assertEquals(4, rounds.get());
 
         // 执行过的会话按间隔排期：未到期不再执行；其余到期会话继续派发
         scheduler.tick();
-        waitUntil(() -> scheduler.inflightCount() == 0 && rounds.get() == 4);
+        waitUntil(() -> scheduler.inflightCount() == 0 && rounds.get() == 8);
 
         // 全部注销后节拍 job 移除
-        for (int i = 0; i < 50; i++) {
+        for (int i = 0; i < 200; i++) {
             ext.remove("s" + i);
         }
         assertFalse(ext.hasActiveGoals());

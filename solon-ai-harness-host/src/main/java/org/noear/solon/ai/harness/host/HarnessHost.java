@@ -4,7 +4,6 @@
  */
 package org.noear.solon.ai.harness.host;
 
-import org.noear.snack4.ONode;
 import org.noear.solon.Solon;
 import org.noear.solon.ai.agent.AgentEvent;
 import org.noear.solon.ai.agent.AgentSession;
@@ -14,22 +13,20 @@ import org.noear.solon.ai.agent.react.intercept.HITLAction;
 import org.noear.solon.ai.agent.react.task.ToolCallEndEvent;
 import org.noear.solon.ai.agent.trace.Metrics;
 import org.noear.solon.ai.harness.HarnessEngine;
+import org.noear.solon.ai.harness.inbox.ProgramRequestState;
+import org.noear.solon.ai.harness.inbox.ProgramRequestState.Attachment;
 import org.noear.solon.ai.harness.HarnessResult;
 import org.noear.solon.ai.harness.InterruptMode;
 import org.noear.solon.ai.harness.InterruptPlan;
 import org.noear.solon.ai.harness.RunTicket;
-import org.noear.solon.ai.harness.agent.TaskTalent;
-import org.noear.solon.ai.harness.agent.TaskWakeHandler;
-import org.noear.solon.ai.harness.extension.goal.GoalExecutor;
 import org.noear.solon.ai.harness.extension.goal.GoalExtension;
-import org.noear.solon.ai.harness.extension.goal.GoalOutcome;
-import org.noear.solon.ai.harness.extension.loop.LoopExecutor;
-import org.noear.solon.ai.harness.extension.loop.LoopExtension;
 import org.noear.solon.ai.harness.extension.queue.QueueExtension;
 import org.noear.solon.ai.harness.extension.queue.QueueItem;
 import org.noear.solon.ai.harness.extension.steer.SteerExtension;
 import org.noear.solon.ai.harness.hitl.HitlCard;
 import org.noear.solon.ai.harness.input.BusyPolicy;
+import org.noear.solon.ai.harness.agent.TaskTalent;
+import org.noear.solon.ai.harness.inbox.ProgramDispatcher;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOrigin;
 import org.noear.solon.ai.harness.input.InputOutcome;
@@ -52,14 +49,11 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -98,8 +92,8 @@ import java.util.function.Predicate;
  *       用户停止（{@code INTERRUPT_ALL}）走两段式：先立屏障、落取消消息、再停流；</li>
  *   <li>审批决策与续流一次完成，过期卡回调 {@link HostSink#hitlExpired}、未齐备时推送剩余未决卡；</li>
  *   <li>{@code engine_closed}（引擎刚被池回收）自动换新引擎重试一次；</li>
- *   <li>goal / loop 的后台轮次与用户轮次走同一条链（推流事件、终态、续发、可被停止）；
- *       首次取到引擎时依次登记执行器、恢复 goal 调度、按 queue 积压索引续发（请求路径上转后台，不阻塞该请求）；</li>
+ *   <li>goal / loop / 子任务通知的后台轮次与用户轮次走同一条链（推流事件、终态、续发、可被停止）；
+ *       首次取到引擎时依次登记程序轮次派发器、恢复 goal 调度、按 queue 积压索引续发（请求路径上转后台，不阻塞该请求）；</li>
  *   <li>DEBUG 日志按轮次 id（{@link HostRun#getId()}）记录每轮的 open / reply / prepare / stream / cancel / finished。</li>
  * </ul>
  *
@@ -112,17 +106,8 @@ import java.util.function.Predicate;
 public final class HarnessHost {
     private static final Logger LOG = LoggerFactory.getLogger(HarnessHost.class);
 
-    /** 后台轮次在 goal / loop 执行器中登记的通道名 */
-    static final String EXECUTOR_CHANNEL = "host";
-
-    /**
-     * 后台子任务完成通知那条输入的宿主属性（{@link HostInput#getAttr}）：任务报告，JSON 数组，
-     * 结构同 {@link TaskTalent#META_TASK_REPORT}。供 sink 展示（如把上一轮的子任务卡片结算为终态），
-     * 不必解析通知正文；忙时进积压时随输入保存。
-     *
-     * @since 4.2.1
-     */
-    public static final String ATTR_TASK_REPORT = "taskReport";
+    /** 程序轮次派发器登记的宿主标识 */
+    static final String DISPATCHER_CHANNEL = "host";
 
     /**
      * 缺省执行器：一轮一个虚拟线程（阻塞等 LLM 时不占载体线程，并发不受线程池大小限制）。
@@ -200,7 +185,7 @@ public final class HarnessHost {
     // ==================== 引擎（包内） ====================
 
     /**
-     * 取租户的引擎（首次取到某个引擎实例时，为它的 goal / loop 登记后台轮次执行器，然后恢复 goal 调度）。
+     * 取租户的引擎（首次取到某个引擎实例时，登记程序轮次派发器，然后恢复 goal 调度）。
      *
      * <p>包内可见：绕过本类直接取引擎会让这些引擎上的后台轮次不经过 {@link HostSink}、结束后也不续发积压。</p>
      */
@@ -225,7 +210,7 @@ public final class HarnessHost {
     /**
      * 预热：逐个取引擎（单个失败只记日志）。
      *
-     * <p>重启后要恢复后台工作的租户用本方法：首次取到某个引擎时，框架依次登记后台执行器、
+     * <p>重启后要恢复后台工作的租户用本方法：首次取到某个引擎时，框架依次登记程序轮次派发器、
      * 按 goal 活跃索引恢复调度、按 queue 积压索引续发。任何入口首次用到该租户时也会做同样的事，
      * 区别只在积压续发：本方法在调用线程上（套 {@link Builder#wrap}）逐个续发完再返回（索引读失败时转后台退避重试），
      * 请求路径上则整个转到后台、不阻塞该请求。宿主的旧数据迁移没有顺序要求。</p>
@@ -329,11 +314,26 @@ public final class HarnessHost {
      * @param observer 本次监听（可空）
      */
     public SubmitResult submit(String tenant, String sessionId, HarnessInput input, @Nullable RunSink observer) {
+        return submit(tenant, sessionId, input, observer, new Admitting(key(tenant, sessionId)));
+    }
+
+    private SubmitResult submit(String tenant, String sessionId, HarnessInput input, @Nullable RunSink observer, Admitting adm) {
+        return submit(tenant, sessionId, input, observer, adm, null);
+    }
+
+    private SubmitResult submit(String tenant, String sessionId, HarnessInput input, @Nullable RunSink observer,
+                                Admitting adm, @Nullable HarnessEngine dispatchEngine) {
         Objects.requireNonNull(input, "input");
         if (input.getSession() != null && Objects.equals(input.getSession().getSessionId(), sessionId) == false) {
             throw new IllegalArgumentException("input is bound to another session: " + input.getSession().getSessionId());
         }
-        return admit(tenant, sessionId, input, observer);
+        Objects.requireNonNull(sessionId, "sessionId");
+        admitting.add(adm);
+        try {
+            return admit(tenant, sessionId, input, observer, adm, dispatchEngine);
+        } finally {
+            admitting.remove(adm);
+        }
     }
 
     /**
@@ -355,12 +355,11 @@ public final class HarnessHost {
     public Flux<HostSignal> stream(String tenant, String sessionId, HarnessInput input, @Nullable RunSink observer) {
         Objects.requireNonNull(input, "input");
         return Flux.create(fs -> {
-            // 下游取消先登记：受理期间（submit 还没返回）客户端就断开时，拿到句柄后补做取消
-            final AtomicBoolean gone = new AtomicBoolean();
-            final AtomicReference<RunHandle> handleRef = new AtomicReference<>();
+            // 受理期间的取消随本次输入传递；开流任务提交前就能看到，不等 submit 返回。
+            final Admitting adm = new Admitting(key(tenant, sessionId));
             fs.onCancel(() -> {
-                gone.set(true);
-                RunHandle h = handleRef.get();
+                adm.cause = RunOutcome.CancelCause.HANDLE;
+                RunHandle h = adm.handle;
                 if (h != null) {
                     h.cancel();
                 }
@@ -388,21 +387,15 @@ public final class HarnessHost {
             };
             SubmitResult r;
             try {
-                r = submit(tenant, sessionId, input, observer == null ? signals : RunSink.compose(Arrays.asList(observer, signals)));
+                r = submit(tenant, sessionId, input, observer == null ? signals : RunSink.compose(Arrays.asList(observer, signals)), adm);
             } catch (Throwable e) {
                 fs.error(e);
                 return;
             }
 
             switch (r.getDisposition()) {
-                case STARTED: {
-                    RunHandle handle = r.getRun();
-                    handleRef.set(handle);
-                    if (gone.get()) {
-                        handle.cancel(); // 幂等；两边都「先写自己、再读对方」，至少一边会取消
-                    }
+                case STARTED:
                     return;
-                }
                 case REPLY:
                     if (r.getReplyText() != null) {
                         fs.next(HostSignal.reply(r.getReplyText()));
@@ -438,7 +431,7 @@ public final class HarnessHost {
     public SubmitResult decide(String tenant, String sessionId, String callId, HITLAction action,
                                @Nullable String note, @Nullable InputOrigin origin) {
         Objects.requireNonNull(action, "action");
-        return admit(tenant, sessionId, HarnessInput.of((String) null).origin(origin).hitl(action, callId)
+        return submit(tenant, sessionId, HarnessInput.of((String) null).origin(origin).hitl(action, callId)
                 .hitlOutput(note).resume(true), null);
     }
 
@@ -558,48 +551,53 @@ public final class HarnessHost {
 
     // ==================== 编排 ====================
 
-    private SubmitResult admit(String tenant, String sessionId, HarnessInput template, @Nullable RunSink observer) {
-        Objects.requireNonNull(sessionId, "sessionId");
-        // 从调用开始就算「受理中」：宿主在 submit 返回前发起的停止不会丢
-        Admitting adm = new Admitting(key(tenant, sessionId));
-        admitting.add(adm);
-        try {
-            return admit(tenant, sessionId, template, observer, adm);
-        } finally {
-            admitting.remove(adm);
-        }
-    }
-
     private SubmitResult admit(String tenant, String sessionId, HarnessInput template, @Nullable RunSink observer,
-                               Admitting adm) {
+                               Admitting adm, @Nullable HarnessEngine dispatchEngine) {
         final InputOrigin origin = template.getOrigin();
         final String text = template.getText();
+        final boolean ticketed = template.getProgramTicket() != null;
         for (int attempt = 0; ; attempt++) {
-            HarnessEngine engine = engine(tenant);
+            // 首次提交用出票引擎；引擎关闭后的重试仍走租户路由，但不能认领旧票据。
+            HarnessEngine engine = attempt == 0 && dispatchEngine != null ? dispatchEngine : engine(tenant);
+            HarnessEngine ticketEngine = dispatchEngine == null ? engine : dispatchEngine;
+            AgentSession session;
+            HarnessInput in;
+            try {
+                // 先查归属再加载会话：非持有节点不把会话装进内存
+                OwnerCheck owner = engine.checkOwner(sessionId);
+                if (owner.isOwned() == false) {
+                    if (ticketed) {
+                        ticketEngine.rejectProgramBeforeHandle(template, RejectReason.NOT_OWNER);
+                    }
+                    final String o = owner.getOwner();
+                    // 传调用方的输入：HostInput 只复制值，回调里仍读得到模型、子代理、属性（宿主据此做请求关联）
+                    HostInput input = HostInput.early(Disposition.REJECTED, tenant, sessionId, origin, null, text, template);
+                    HostSinkSupport.safe(() -> sink.notOwner(input, o));
+                    return SubmitResult.notOwner(o);
+                }
 
-            // 先查归属再加载会话：非持有节点不把会话装进内存
-            OwnerCheck owner = engine.checkOwner(sessionId);
-            if (owner.isOwned() == false) {
-                final String o = owner.getOwner();
-                // 传调用方的输入：HostInput 只复制值，回调里仍读得到模型、子代理、属性（宿主据此做请求关联）
-                HostInput input = HostInput.early(Disposition.REJECTED, tenant, sessionId, origin, null, text, template);
-                HostSinkSupport.safe(() -> sink.notOwner(input, o));
-                return SubmitResult.notOwner(o);
+                // 只查不建：getSession 会凭空新建会话
+                session = engine.getSessionOrNull(sessionId);
+                if (session == null) {
+                    if (ticketed) {
+                        ticketEngine.rejectProgramBeforeHandle(template, RejectReason.SESSION_NOT_FOUND);
+                    }
+                    return rejectEarly(tenant, sessionId, origin, null, text, template, RejectReason.SESSION_NOT_FOUND, null);
+                }
+
+                warnIfNoPrincipal(engine, template);
+
+                // 复制一份绑定会话：引擎会把作用域写回输入，调用方的对象保持不变（主体校验与 REJECT 由引擎在受理时完成）
+                in = template.copyFor(session);
+                decorate(tenant, in);
+            } catch (RuntimeException | Error e) {
+                if (ticketed) {
+                    ticketEngine.failProgramBeforeHandle(template, e);
+                }
+                throw e;
             }
 
-            // 只查不建：getSession 会凭空新建会话
-            AgentSession session = engine.getSessionOrNull(sessionId);
-            if (session == null) {
-                return rejectEarly(tenant, sessionId, origin, null, text, template, RejectReason.SESSION_NOT_FOUND, null);
-            }
-
-            warnIfNoPrincipal(engine, template);
-
-            // 复制一份绑定会话：引擎会把作用域写回输入，调用方的对象保持不变（主体校验与 REJECT 由引擎在受理时完成）
-            HarnessInput in = template.copyFor(session);
-            decorate(tenant, in);
-
-            if (in.getWhenBusy() == BusyPolicy.STEER) {
+            if (!ticketed && in.getWhenBusy() == BusyPolicy.STEER) {
                 SubmitResult steered = trySteer(tenant, engine, session, in);
                 if (steered != null) {
                     return steered;
@@ -781,11 +779,25 @@ public final class HarnessHost {
 
         final ActiveRun ar = new ActiveRun(c, run, ticket, outcome, RunSink.compose(sinks));
         ar.handle = new RunHandle(run, () -> cancelRun(ar));
-        active.put(ar.key, ar);
+
+        // 与引擎受理共用会话锁：阻塞在 sink.open 的旧程序轮，占位过期后不能覆盖新用户轮。
+        boolean expired;
+        synchronized (c.session.attrs()) {
+            expired = programCancelled(ar);
+            if (!expired) {
+                active.put(ar.key, ar);
+            }
+        }
         // 受理期间已有停止请求：先登记活跃、再读标记（与 interrupt 的顺序相对），本轮在执行线程上放弃开流
+        if (adm != null) {
+            adm.handle = ar.handle;
+        }
         RunOutcome.CancelCause early = adm == null ? null : adm.cause;
         if (early != null) {
             requestCancel(ar, early);
+        }
+        if (expired) {
+            requestCancel(ar, RunOutcome.CancelCause.CANCEL_STREAM);
         }
 
         // 续发积压登记在运行句柄注销之后（宿主 doFinally 里会话仍算忙）
@@ -796,7 +808,7 @@ public final class HarnessHost {
 
     private SubmitResult startRun(Ctx c, InputOutcome outcome, HostInput input, @Nullable RunSink observer,
                                   boolean inClaim, @Nullable Admitting adm) {
-        final ActiveRun ar = openRun(c, outcome, input, null, observer, adm);
+        final ActiveRun ar = openRun(c, outcome, input, programChannelOf(input), observer, adm);
         try {
             executor.execute(wrap.apply(c.tenant, () -> runStream(ar)));
         } catch (Throwable e) {
@@ -814,6 +826,10 @@ public final class HarnessHost {
     /** 执行线程上：回执 → 窗口检查 → prepare → 开流（同一轮的 RunSink 回调由此串行展开） */
     private void runStream(ActiveRun ar) {
         try {
+            // 占位可能在入队执行器期间过期；不要让尚未开流的程序请求误报 COMPLETED。
+            if (programCancelled(ar)) {
+                requestCancel(ar, RunOutcome.CancelCause.CANCEL_STREAM);
+            }
             // 命令已经执行：回执无论本轮是否随后被取消都要发出
             if (ar.outcome.hasReply()) {
                 final String out = ar.outcome.getCommandOutput();
@@ -830,15 +846,28 @@ public final class HarnessHost {
             ar.sink.prepare(new RunPrep(ar.run, ar.ctx.engine, ar.outcome.getRequest(), ar.outcome.getPrompt(),
                     ar.outcome.getModelName()));
 
+            // prepare 期间程序占位可能独立过期；以请求自身状态判定，不推进会话取消代数。
+            if (programCancelled(ar)) {
+                requestCancel(ar, RunOutcome.CancelCause.CANCEL_STREAM);
+            }
+
             // prepare 期间被取消（宿主的准备动作可能耗时）：同样不开流
             if (cancelBeforeOpen(ar)) {
                 return;
             }
 
-            ar.openedAt = System.currentTimeMillis();
-            ar.streamOpened = true;
-            trace(ar, "stream");
+            ProgramRequestState program = programState(ar);
+            boolean inboxRun = program != null && program.programAttachment() != Attachment.NOT_PROGRAM;
+            if (!inboxRun) {
+                markStreamOpened(ar);
+            }
             ar.outcome.stream()
+                    .doOnSubscribe(s -> {
+                        // 上游先登记运行句柄；空完成和初始化失败都不代表真的开了流。
+                        if (inboxRun && program.programAttachment() == Attachment.ATTACHED) {
+                            markStreamOpened(ar);
+                        }
+                    })
                     .doOnNext(e -> {
                         ar.observe(e);
                         // 取消屏障：中断受理之后不再把事件交给宿主（用量仍照常统计）
@@ -848,8 +877,13 @@ public final class HarnessHost {
                     })
                     .doOnError(ar.error::set)
                     .doFinally(s -> {
-                        ar.ticket.settle(true); // 幂等；非程序派发时是空操作
-                        finish(ar, endOf(ar, s), ar.error.get(), true);
+                        if (!inboxRun) {
+                            ar.ticket.settle(true);
+                        } else if (!ar.streamOpened && s == SignalType.ON_COMPLETE) {
+                            // 最后一次检查通过后，订阅仍可能因占位失效而空完成。Inbox 自己结算票据。
+                            requestCancel(ar, RunOutcome.CancelCause.CANCEL_STREAM);
+                        }
+                        finish(ar, endOf(ar, s), ar.error.get(), ar.streamOpened);
                     })
                     .subscribe(e -> {
                     }, e -> {
@@ -915,6 +949,23 @@ public final class HarnessHost {
         trace(ar, "finished " + outcome);
         HostSinkSupport.safe(() -> ar.sink.finished(outcome));
         ar.handle.complete(outcome);
+    }
+
+    private static void markStreamOpened(ActiveRun ar) {
+        ar.openedAt = System.currentTimeMillis();
+        ar.streamOpened = true;
+        trace(ar, "stream");
+    }
+
+    @Nullable
+    private static ProgramRequestState programState(ActiveRun ar) {
+        return ar.outcome.getRequest() instanceof ProgramRequestState
+                ? (ProgramRequestState) ar.outcome.getRequest() : null;
+    }
+
+    private static boolean programCancelled(ActiveRun ar) {
+        ProgramRequestState program = programState(ar);
+        return program != null && program.isProgramCancelled();
     }
 
     /** 给本会话「受理中」的输入记上停止请求（它若开流，就在执行线程上以 CANCELLED 收尾） */
@@ -1033,71 +1084,39 @@ public final class HarnessHost {
         return reason == RejectReason.ENGINE_CLOSED || reason == RejectReason.NOT_OWNER;
     }
 
-    // ==================== 后台轮次（goal / loop） ====================
+    // ==================== 后台轮次 ====================
 
     private void bindProgramRuns(String tenant, HarnessEngine engine) {
         if (programRuns == false) {
             return;
         }
         try {
-            // goal / loop 把本轮的语言一并交来（目标或任务创建时记下的语言，没有时为引擎语言），写进本轮输入
-            engine.getExtension(GoalExtension.class).ifPresent(goal ->
-                    goal.addExecutor(EXECUTOR_CHANNEL, programFilter, (GoalExecutor) (sid, prompt, locale) ->
-                            runProgram(tenant, engine, sid, prompt, locale, "goal").toGoalOutcome()));
-            engine.getExtension(LoopExtension.class).ifPresent(loop ->
-                    loop.addExecutor(EXECUTOR_CHANNEL, programFilter, (LoopExecutor) (sid, prompt, locale) ->
-                            runProgram(tenant, engine, sid, prompt, locale, "loop").toLoopOutcome()));
-            // 后台子任务跨轮存活：结束时以一条自动通知开一轮（对齐 Claude Code 的后台子代理）
-            TaskTalent tasks = engine.getTaskTalent();
-            if (tasks != null) {
-                tasks.addWakeHandler(EXECUTOR_CHANNEL, programFilter, (TaskWakeHandler) (session, notice, report, locale) ->
-                        wakeForTasks(tenant, session, notice, report, locale));
-            }
+            engine.addProgramDispatcher(DISPATCHER_CHANNEL, programFilter, new ProgramDispatcher() {
+                @Override
+                public void dispatch(HarnessInput in) {
+                    String sessionId = in.getSession() == null ? null : in.getSession().getSessionId();
+                    if (sessionId == null) {
+                        throw new IllegalArgumentException("program input session is required");
+                    }
+                    executor.execute(wrap.apply(tenant, () -> submit(tenant, sessionId, in, null,
+                            new Admitting(key(tenant, sessionId)), engine)));
+                }
+
+                @Override
+                public void held(AgentSession session, String channel, List<Map<String, Object>> report) {
+                    if (TaskTalent.SOURCE_TASK_NOTICE.equals(channel) == false) {
+                        return;
+                    }
+                    // 只展示：不占用任务线程，走宿主执行器并套上租户上下文
+                    String sessionId = session.getSessionId();
+                    List<Map<String, Object>> copy = new ArrayList<>(report);
+                    executor.execute(wrap.apply(tenant, () -> HostSinkSupport.safe(() -> sink.taskHeld(tenant, sessionId, copy))));
+                }
+            });
         } catch (Throwable e) {
-            // 插件未挂接等：保留插件自带的缺省执行器
             LOG.warn("[HarnessHost] bind program runs failed: {}", tenant, e);
         }
     }
-
-    /**
-     * 后台子任务结束、父代理已空闲：把完成通知当作一条输入提交（与用户输入同一条链：忙时进积压排队、事件照常交给 sink）。
-     * 来源通道为 {@link TaskTalent#SOURCE_TASK_NOTICE}，宿主据此不显示成用户消息。
-     *
-     * <p>调用方是任务的 worker 线程或引擎收尾线程（可能已在某层 {@link Builder#wrap} 里）：提交转到 boundedElastic 上套 wrap 执行，
-     * 不嵌套套 wrap（内层收尾会清掉外层的上下文），调用方只等受理结局。</p>
-     *
-     * @return 是否已受理（开出一轮或进了积压）
-     */
-    private boolean wakeForTasks(String tenant, AgentSession session, String notice,
-                                 List<Map<String, Object>> report, @Nullable Locale locale) {
-        final HarnessInput in = HarnessInput.of(notice)
-                .origin(InputOrigin.channel(TaskTalent.SOURCE_TASK_NOTICE))
-                .commandAware(false)
-                .agentAware(false)
-                .locale(locale)
-                .attr(ATTR_TASK_REPORT, ONode.serialize(report));
-        final CompletableFuture<SubmitResult> f = new CompletableFuture<>();
-        try {
-            Schedulers.boundedElastic().schedule(() -> {
-                try {
-                    wrap.apply(tenant, () -> f.complete(submit(tenant, session.getSessionId(), in))).run();
-                } catch (Throwable e) {
-                    f.completeExceptionally(e);
-                }
-            });
-            SubmitResult r = f.get(WAKE_SUBMIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            return r != null && (r.getDisposition() == Disposition.STARTED || r.getDisposition() == Disposition.DEFERRED);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        } catch (Throwable e) {
-            LOG.warn("[HarnessHost] task notice wake failed: {}/{}", tenant, session.getSessionId(), e);
-            return false;
-        }
-    }
-
-    /** 完成通知提交的等待上限：只等受理结局（开流在执行器上异步进行），正常是毫秒级 */
-    private static final long WAKE_SUBMIT_TIMEOUT_MS = 30_000L;
 
     /**
      * 读索引失败后的重试间隔（毫秒）：第 n 档是第 n 次后台尝试之前的等待；档位用完后按最后一档一直重试，
@@ -1116,7 +1135,7 @@ public final class HarnessHost {
     /**
      * 首次绑定引擎时恢复后台工作（进程重启、引擎被池回收后重建都走这里）：先按 goal 活跃索引恢复调度
      * （只挂 job、不立即跑），再按 queue 积压索引续发。须在 {@link #bindProgramRuns} 之后：反过来，刚恢复的轮次可能走
-     * 插件缺省执行器（不经 sink、不续发）。只恢复后台轮次过滤命中的会话（同一引擎上挂了多个宿主时各自恢复各自的）；
+     * 引擎的默认派发路径（不经 sink、不续发）。只恢复后台轮次过滤命中的会话（同一引擎上挂了多个宿主时各自恢复各自的）；
      * 归属检查、死标记清理在插件里。
      *
      * <ul>
@@ -1206,46 +1225,8 @@ public final class HarnessHost {
         return readFailed.get() == false;
     }
 
-    /**
-     * 跑一轮后台任务：与用户轮次同一条链（open → prepare → event → finished，可被停止），
-     * 在调度线程上阻塞到本轮结束。
-     *
-     * @param locale 本轮语言（提示词所用的语言；null = 引擎实例的语言）
-     */
-    private ProgramResult runProgram(String tenant, HarnessEngine engine, String sessionId, String prompt,
-                                     @Nullable Locale locale, String channel)
-            throws InterruptedException {
-        AgentSession session = engine.getSessionOrNull(sessionId);
-        if (session == null) {
-            return ProgramResult.skip("session not found");
-        }
-        HarnessInput in = HarnessInput.ofProgram(session, prompt, channel).locale(locale);
-        decorate(tenant, in);
-        InputOutcome outcome = engine.handle(in);
-        if (outcome.getKind() != InputOutcome.Kind.TASK) {
-            // 忙 / 待审批等未受理结局：本轮跳过，不计失败
-            return ProgramResult.skip(outcome.getRejectReason() != null
-                    ? outcome.getRejectReason().code() : "input not admitted: " + outcome.getKind());
-        }
-
-        Ctx c = new Ctx(tenant, engine, session);
-        HostInput input = HostInput.of(Disposition.STARTED, tenant, session, InputOrigin.channel(channel), prompt,
-                outcome, null, in);
-        ActiveRun ar = openRun(c, outcome, input, channel, null, null);
-        try {
-            wrap.apply(tenant, () -> runStream(ar)).run();
-        } catch (Throwable e) {
-            failStart(ar, e);
-        }
-
-        try {
-            return ProgramResult.of(ar.handle.future().get(), ar.evidenceCalls.get() > 0);
-        } catch (InterruptedException e) {
-            ar.handle.cancel();
-            throw e;
-        } catch (ExecutionException e) {
-            return ProgramResult.failed(e.getCause());
-        }
+    private static String programChannelOf(@Nullable HostInput in) {
+        return in != null && in.isProgram() ? in.getOrigin().getChannel() : null;
     }
 
     // ==================== 内部 ====================
@@ -1258,6 +1239,7 @@ public final class HarnessHost {
     private static final class Admitting {
         final String key;
         volatile RunOutcome.CancelCause cause;
+        volatile RunHandle handle;
 
         Admitting(String key) {
             this.key = key;
@@ -1287,7 +1269,7 @@ public final class HarnessHost {
         final String key;
         final AtomicReference<Throwable> error = new AtomicReference<>();
         final AtomicInteger toolCalls = new AtomicInteger();
-        final AtomicInteger evidenceCalls = new AtomicInteger();
+
         RunHandle handle;
         /** 终态已认领（与 cancelCause 一起在 synchronized(this) 下读写） */
         boolean finished;
@@ -1326,9 +1308,6 @@ public final class HarnessHost {
                 ToolCallEndEvent end = (ToolCallEndEvent) e;
                 if (end.isError() == false) {
                     toolCalls.incrementAndGet();
-                    if (GoalOutcome.isEvidenceTool(end.getToolName())) {
-                        evidenceCalls.incrementAndGet();
-                    }
                 }
             }
         }
@@ -1423,7 +1402,7 @@ public final class HarnessHost {
         }
 
         /**
-         * goal / loop 后台轮次是否接入本骨架（缺省 true：与用户轮次同一条链）。关闭时沿用插件自带的缺省执行器，
+         * 后台轮次是否接入本骨架（缺省 true：与用户轮次同一条链）。关闭时不登记程序轮次派发器，
          * 首次绑定引擎时也不恢复 goal、不续发积压（那些归接管后台工作的入口）。
          */
         public Builder programRuns(boolean programRuns) {
@@ -1432,8 +1411,8 @@ public final class HarnessHost {
         }
 
         /**
-         * 只接管部分会话的后台工作（同一引擎上挂了多个宿主时用）：goal / loop 轮次不命中的交给后注册的执行器
-         * 或插件缺省执行器；首次绑定引擎时也只续发命中会话的积压。
+         * 只接管部分会话的后台工作（同一引擎上挂了多个宿主时用）：引擎按注册顺序选择首个匹配的派发器，
+         * 无匹配时走引擎默认派发；首次绑定引擎时也只续发命中会话的积压。
          *
          * @param sessionFilter sessionId → 是否由本骨架执行；null = 全部
          */

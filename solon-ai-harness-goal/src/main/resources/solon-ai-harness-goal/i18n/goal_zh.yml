@@ -135,8 +135,6 @@ goal.prompt.truncated: |-
   ...(省略)...
 
 # ---- 轮次结果记录（写入目标的 lastResult）----
-goal.round.unclaimed: |-
-  本轮未被执行器认领，目标无法推进。
 goal.round.completion_rejected: |-
   完成声明被拒绝：本轮没有实际工具执行证据，请继续完成并验证目标。
 

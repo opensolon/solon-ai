@@ -2,7 +2,7 @@
 
 solon-ai harness 引擎插件：**会话定时任务**（`/loop` 命令、`loop_*` 模型工具、宿主 API）。
 
-每个会话可以建多条任务，按**固定间隔**、**cron** 或**一次性时刻**触发；每次到点向该会话注入一段提示词，执行一轮。任务可持久化到任意 `MountSource`（本地目录、db、http 等）。
+每个会话可以建多条任务，按**固定间隔**、**cron** 或**一次性时刻**触发；到点时尝试用任务提示词运行一轮，会话不存在或忙时跳过。任务可持久化到任意 `MountSource`（本地目录、db、http 等）。
 
 - 包名：`org.noear.solon.ai.harness.extension.loop`
 - 起始版本：4.2.0（独立模块）
@@ -15,7 +15,7 @@ solon-ai harness 引擎插件：**会话定时任务**（`/loop` 命令、`loop_
 | 使用态 | 对话框 / IM 里输入 `/loop --every 30m 检查 CI`，或对模型说"每天 9 点提醒我" | `host.submit` / `host.stream`（骨架内部调 `engine.handle`） | `engine.handle`（唯一执行入口，第 0 步受理判定） | `/loop` 命令；模型调用 `loop_add` 等工具 |
 | 管理态 | 定时任务面板里点「新建 / 编辑 / 启停 / 立即执行 / 删除」 | 宿主管理接口里先鉴权，再 `host.admin(tenant).call(sid, LoopExtension.class, 操作)` | 宿主管理接口里直接调门面 | `LoopExtension` 门面方法 |
 
-任务到点后的那一轮（后台态）：L0 下由骨架登记的执行器接管，与用户轮次走同一条 `HostSink` 回调链（第 3 章）；自己接线时由宿主注册的执行器或本插件的缺省执行器执行（4.4、5.4）。
+任务到点后的那一轮（后台态）：Loop 把 `ProgramRound` 投递到 `HarnessEngine` 的程序收件箱（`ProgramInbox`）。L0 下由 `HarnessHost` 的统一派发器接管，走 `HostSink` 回调链（第 3 章）；L1 可接同一个引擎级派发接口，无宿主认领时由引擎无头运行（4.4、5.4）。
 
 ---
 
@@ -23,48 +23,40 @@ solon-ai harness 引擎插件：**会话定时任务**（`/loop` 命令、`loop_
 
 ### 1.1 与 goal 插件的区别
 
-本模块与会话目标（`solon-ai-harness-goal`）是两个独立插件，不共享模型：
+本模块与会话目标（`solon-ai-harness-goal`）各自维护任务和调度状态，共用引擎的程序收件箱：
 
 | 维度 | loop（本模块） | goal |
 |---|---|---|
 | 数量 | 每会话可多条 | 每会话一个 |
 | 驱动方式 | 按时间表独立触发（间隔 / cron / 一次性） | 由目标状态驱动续轮 |
 | 记录内容 | 只记最终文本（`lastResult`）与轮次 | 有预算与完成判定 |
-| 执行器签名 | `LoopExecutor`（返回 `LoopOutcome`） | 另有签名，不与 loop 共用 |
-| 语言 | 任务记下创建时的语言（`task.getLocale()`），每轮交给执行器；解析链是「任务的语言 > 引擎语言 > 全局默认语言」，已有任务可用 `LoopPatch.locale` 换语言（不调 = 保持） | 目标记下创建时的语言 |
+
+Loop 每轮把任务语言写进程序输入；解析顺序为「任务语言 > 引擎语言 > 全局默认语言」。已有任务可用 `LoopPatch.locale` 换语言（不调 = 保持）。
 
 ### 1.2 调度与执行流程
 
-```
+```text
 到点（IJobManager 回调）/ 手动 trigger / 失败重试
-  └─ 守卫：扩展已摘除？ → 放弃
-         任务已删除或已被 update 替换成新版本？ → 静默放弃
-         任务已暂停？ → 摘掉 job，放弃
-         会话忙？（engine.isIdle(session) 为 false）→ 记日志，放弃本轮（不计错误）
-  └─ 运行锁（CAS）：同一任务上一轮未结束 → 放弃本轮
-  └─ 认领执行器：按注册顺序取首个谓词命中者；都不命中走缺省执行器；仍无 → skip
-  └─ 结论：
-         done   → 迭代 +1、记 lastResult、清零错误计数、落盘
-         skip   → 本轮放弃，不计错误，不再尝试其它执行器
-         failed / 抛异常 → 记 lastResult="error [类型]: 信息"，错误计数 +1；
-                           未达阈值：延迟 5s × 计数 后重试；达到阈值：自动停用并摘除 job
-  └─ 一次性任务：由调度触发且通过守卫的那一轮结束后自动删除（无论结论如何）
+  → 检查会话归属、扩展是否已摘除、任务是否仍为当前版本且启用
+  → getSessionOrNull：会话不存在则跳过，不新建
+  → isIdle 为 false 或有运行中的子任务：跳过
+  → 同一任务的运行标记（CAS）：上一轮未结算则跳过
+  → engine.submitProgram(session, ProgramRound)，来源 loop，忙时 DROP，无人认领 RUN_HEADLESS
+  → 等待 RoundResult 结算，更新任务记录，释放运行标记
 ```
 
-要点（均以源码为准）：
-
-- **会话忙判定由插件统一完成**：调用执行器之前用 `engine.isIdle(session)` 判定（会话通过 `getSessionOrNull` 获取，不会因判定而新建会话；取不到会话时**不跳过**）。执行器只需关心「我这个通道此刻能不能跑」（如终端是否空闲）。
-- **错误计数是任务级、瞬态的**：一个任务失败不影响其它任务；成功一轮即清零；不持久化。阈值经 `maxErrors` 的 `IntSupplier` 每次实时读取，实际取值 `Math.max(1, supplier.getAsInt())`。
-- **退避**：第 n 次连续失败后延迟 `5 × n` 秒重试（5s、10s、15s……），重试不经调度器，不消耗一次性配额。
-- **版本与身份**：`update` 会产出同 id 的新版本替换旧版本，新旧版本共享运行锁与错误计数，因此修改执行中的任务不会与在途一轮并发，本轮结果记到新版本上。
-- **job 名**：`loop-<实例序号>:<sessionId>:<taskId>`。`JobManager` 是 JVM 单例，同名 job 已存在时会静默沿用旧 job（新回调被丢弃），所以插件按扩展实例自动生成进程内唯一的序号前缀，多个扩展实例（多引擎、重建引擎）共用 `JobManager` 也不会撞名，宿主无需传任何标识；job 只在内存、不跨重启，job 名不落盘。
-- **多节点**：到点时先查会话归属，非持有节点静默放弃（不加载会话、不调用执行器），同一任务不会在多个节点上同时执行。
+- **节拍与合并**：`IJobManager` 仍负责 cron / 固定延迟（`fixedDelay`）节拍。调度回调等待本轮结算；到点、手动触发和重试共用同一任务的运行标记。重叠触发直接跳过，不会补跑，也不用收件箱的排队合并键。收件箱投递时在会话锁内再次检查忙态；若受理时又变忙，也不入队。
+- **错误计数是任务级、瞬态的**：只有已开跑并结算为 `FAILED` 的程序轮（或调度器执行路径捕获的异常）才计失败；跳过不增不清，成功清零。阈值经 `maxErrors` 的 `IntSupplier` 每次读取，最小为 1。第 n 次失败后延迟 `5 × n` 秒走同一触发路径重试，不改变 job 节拍；达到阈值时停用并注销 job。结局映射见 7.5。
+- **一次性任务**：只有 job 到点触发并通过前置守卫、拿到运行标记才会在结算后删除，不论成功、跳过还是失败（包括投递后因忙而 `DROP`）。投递前因为缺会话、忙或任务已在跑而跳过，不删除；手动 `trigger` 和退避重试不主动消耗一次性配额。到点轮失败后被删除的任务也不会再跑已安排的重试。保留记录不代表 cron 还有下一次触发时刻。
+- **版本与身份**：`update` 会用同 id 的新版本替换旧版本，共享运行锁与错误计数。派发与受理会核验任务版本；已在途的轮次结算时，结果记到当前版本上。一次性清理只按对象身份删除触发这轮的版本，不误删新版本。
+- **job 名**：`loop-<实例序号>:<sessionId>:<taskId>`。`JobManager` 是 JVM 单例，同名 job 已存在时会静默沿用旧 job（新回调被丢弃），所以插件按实例生成进程内唯一前缀；宿主无需传标识，job 名不落盘。
+- **多节点**：触发时先查会话归属；非持有节点不加载会话、不投递程序轮。
 
 ### 1.3 引擎钩子
 
 | 钩子 | 行为 |
 |---|---|
-| `onAttach` | 绑定引擎；`store(dir)` 形式此时取引擎状态来源；启用时设置缺省执行器；注册 `/loop` 命令（总是注册，幂等）；加载并调度存储中的任务 |
+| `onAttach` | 绑定引擎；`store(dir)` 形式此时取引擎状态来源；注册 `/loop` 命令（总是注册，幂等）；加载并调度存储中的任务 |
 | `onRequestAssemble` | 仅顶层请求挂 `LoopTalent`（委派请求不挂：子代理走临时会话，建出的任务会成为孤儿） |
 | `contributeSessionStatus` | 贡献 `STATUS_TASKS`（只读内存计数） |
 | `onSessionRemove` | 停止并删除该会话全部任务（幂等；非持有节点不动别人的任务） |
@@ -87,24 +79,24 @@ solon-ai harness 引擎插件：**会话定时任务**（`/loop` 命令、`loop_
 
 本模块依赖 `solon-ai-harness-core`、`solon-scheduling-simple`、`java-cron`（cron 预校验，与 `solon-scheduling-simple` 内部同一解析器）。聚合包 `solon-ai-harness` 已包含本模块。**引入不等于装配**：插件上了类路径不会自己生效，要在构建引擎时用 `HarnessEngine.Builder.extensionAdd(...)` 挂上（写法见 3.2 与 4.1；引擎构建见 [harness-core README 一 上手](../solon-ai-harness-core/README.md) 的 1.2、1.4）。
 
-调度依赖 `JobManager.getInstance()`（需 `solon-scheduling-simple` 已启动）。未显式 `jobManager(null)` 却取不到 JobManager 时，构建时会打 WARN 日志：任务会被存储但永远不会触发。
+缺省调度依赖 `JobManager.getInstance()`（需 `solon-scheduling-simple` 已启动）。未显式 `jobManager(null)` 却取不到 JobManager 时，构建会打 WARN。没有 JobManager 时不会自动到点触发，但仍可手动 `trigger`，并经过相同守卫。
 
 ---
 
 ## 3. 用 L0 时（HarnessHost）
 
-用宿主骨架 `solon-ai-harness-host`（L0）时，到点那一轮的执行、输出回调、结束后的积压续发都由骨架代办：宿主不写执行器、不直接调 `engine.handle`、不手写 `drain`。骨架整体见 [host README](../solon-ai-harness-host/README.md)（[§5 管理态](../solon-ai-harness-host/README.md#5-管理态用户在界面上操作)、[§6 后台态](../solon-ai-harness-host/README.md#6-后台态goal--loop-自己跑)、[§7 运维态](../solon-ai-harness-host/README.md#7-运维态启动会话生命周期多节点)）；多租户上线见 [QUICKSTART-SAAS.md](../solon-ai-harness-host/docs/QUICKSTART-SAAS.md)。
+用宿主骨架 `solon-ai-harness-host`（L0）时，由骨架接管到点轮次的执行、输出回调和结束后的积压续发：应用不必登记派发器、不直接调 `engine.handle`、不手写 `drain`。骨架整体见 [host README](../solon-ai-harness-host/README.md)；多租户上线见 [QUICKSTART-SAAS.md](../solon-ai-harness-host/docs/QUICKSTART-SAAS.md)。
 
-第 4~6 章里的命令语法（5.1）、命令边界（5.2）、门面语义与结果码（6.1、6.3~6.7）在 L0 下同样适用；只有「执行器怎么写、谁来 drain」这部分（4.4、5.4）是自己接线才需要的。
+第 4~6 章里的命令语法、命令边界、门面语义与结果码在 L0 下同样适用；4.4、5.4 的手动接线只适用于 L1。
 
 ### 3.1 骨架代办了什么
 
 | 方面 | 骨架的做法 |
 |---|---|
-| 登记执行器 | 首次取到某个引擎时（`host.warmup`，或任一入口首次用到该租户），为已挂接的 `LoopExtension` 登记通道名为 `host` 的执行器。认领范围由 `HarnessHost.Builder.programRuns(...)` 决定：缺省接管全部会话；`programRuns(sid -> ...)` 只接管命中的会话，不命中的交给后注册的执行器或本插件缺省执行器；`programRuns(false)` 不登记，沿用缺省执行器 |
-| 跑一轮 | 只取已存在的会话（取不到 → `skip("session not found")`）；以 `HarnessInput.ofProgram(session, prompt, "loop")` 进入引擎（`Builder.input(...)` 同样作用于它）；未受理（忙、待审批等非 `TASK` 结局）→ `skip`，不计错误 |
-| 回调 | 与用户轮次走同一条链：`HostSink#open` → `prepare` → `event*` → `finished`；`run.isProgram()` 为 true，`run.getProgramChannel()` 为 `loop`，`run.getInput().getOrigin()` 为 `channel("loop")` |
-| 结论 | 在调度线程上阻塞到本轮结束，再翻译成 `LoopOutcome`：本轮出错 → 把异常抛给插件（计错误、退避重试、达阈值自动停用）；被中断 → `skip("cancelled")`；没有最终回答（结果文本为空白）→ `skip("no final answer")`；否则 `done(RunOutcome.getResultText())`，记入 `lastResult` |
+| 登记派发器 | 每个 `HarnessHost` 首次取到某个引擎时（`host.warmup` 或首次使用该租户），在该引擎登记一个标识为 `host` 的 `ProgramDispatcher`，不是为 Loop 单独登记。`programRuns(...)` 缺省接管全部会话；`programRuns(sid -> ...)` 只认领命中的会话；`programRuns(false)` 不登记。没有派发器认领的 Loop 轮次由引擎无头执行 |
+| 跑一轮 | Loop 先查询已有会话，成功投递后，派发器把收件箱交来的原 `HarnessInput` 异步交给 `host.submit`，走统一受理与开流路径。忙时不把 Loop 轮次加进积压 |
+| 回调 | 与用户轮次共用 `HostSink` / `RunSink` 链（打开、准备、事件、终态）；`run.isProgram()` 为 true，`run.getProgramChannel()` 为 `loop`，`run.getInput().getOrigin()` 为 `channel("loop")`。派发器标识 `host` 不会替换程序来源 `loop` |
+| 结论 | Host 用 `RunOutcome` 展示宿主终态；Loop 调度线程等待引擎收件箱的 `RoundResult`，不依赖宿主翻译结果（见 7.5） |
 | 停止 | `host.interrupt` / `admin.interrupt` 同样能停掉到点的一轮（被停的一轮按 skip 计，不计错误） |
 | 续发 | 本轮结束后自动续发积压（本轮占用期间用户发来的消息、延后的 `/loop` 命令） |
 | 管理态 | `host.admin(tenant).call(sid, LoopExtension.class, 操作)` 按固定顺序检查：`sessionId` 为空 → `INVALID`；扩展未装配 → `DISABLED`；会话不归本节点 → `NOT_OWNER`；会话不存在 → `NOT_FOUND`（只查不建）；再执行操作。成功后自动续发积压 |
@@ -112,7 +104,7 @@ solon-ai harness 引擎插件：**会话定时任务**（`/loop` 命令、`loop_
 
 ### 3.2 宿主还要做什么
 
-1. **构建期挂上插件**。骨架只给已挂接的 `LoopExtension` 登记执行器，而且只在首次取到引擎时登记一次：
+1. **构建期挂上插件**，并让 Host 取到该引擎（需要重启后主动接管时用 `host.warmup(...)`）。派发器绑定前已触发的 Loop 轮次可能走无头路径：
 
 ```java
 HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
@@ -123,7 +115,7 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
         .build();
 ```
 
-2. **不要再为骨架接管的会话注册自己的执行器**。执行器按注册顺序认领：在骨架登记之前注册、谓词又命中同一批会话时，它会抢先认领，这一轮就不经 `HostSink`、结束后也不续发积压。同一引擎挂了多个入口时，用 `programRuns(sid -> ...)` 划分接管范围。同理，不要绕过 host 自己取引擎。
+2. **不要给同一批会话重复登记派发器**。引擎按注册顺序选第一个会话谓词命中者。一个引擎接多个宿主时，用 `programRuns(sid -> ...)` 划分接管范围，避免较早登记的派发器抢先认领。
 
 3. **在 `HostSink.runFinished` 里按 `run.isProgram()` 发通知**。到点的一轮没人在线等，常见做法是给会话主人发站内信 / 邮件 / IM。回复目标从会话 ID 推出来，不要从 `run.getInput().getOrigin()` 取（来源是 `channel("loop")`，没有聊天 ID）：
 
@@ -132,7 +124,8 @@ final class ProgramAwareSink implements HostSink {
     @Override
     public void runFinished(HostRun run, RunOutcome o) {
         if (run.isProgram() && "loop".equals(run.getProgramChannel())
-                && o.isCompleted() && o.getResultText() != null) {
+                && o.isCompleted() && !o.isAbnormal()
+                && o.getResultText() != null && !o.getResultText().trim().isEmpty()) {
             notices.add(run.getSessionId(), "[定时任务] " + o.getResultText());   // 按会话 ID 找到接收人
         }
     }
@@ -216,8 +209,8 @@ public class LoopAdminController {
 ```java
 import org.noear.solon.ai.harness.extension.loop.LoopExtension;
 
-// store("loop")：挂接时取引擎的状态来源，任务按会话分存到 loop/<encode(sid)>.json；
-// 不注册执行器则走缺省执行器（engine.handle 同步跑一轮）
+// store("loop")：挂接时取引擎的状态来源，任务按会话分存到 loop/<encode(sid)>.json。
+// 不登记宿主派发器也能运行：由引擎无头执行，不推送到用户渠道。
 LoopExtension loop = LoopExtension.builder().store("loop").quota(sid -> 20).build();
 HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
         .stateSource(stateSrc)
@@ -225,8 +218,6 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
         .extensionAdd(loop)
         .build();
 
-// 自己的执行器在 build() 返回后（挂接后）注册，写法见 4.4
-loop.addExecutor("web", id -> id.startsWith("web-"), executor);
 ```
 
 运行期装配只作为另一种写法：`engine.addExtensionIfAbsent(...)` **仅 `runtimeMutable` 时可用（STANDALONE 缺省），SERVER 模式 build 之后调用抛 `IllegalStateException`**：
@@ -241,7 +232,7 @@ LoopExtension loop = engine.addExtensionIfAbsent(LoopExtension.builder()
 
 - `store("loop")` 在挂接时才取 `engine.getStateSource()`，所以构建期不必先拿到引擎；挂接时引擎没有状态来源则只在内存。它不带旧单文件迁移参数，需要迁移时用 `store(stateSrc, "loop", "tasks.json")`（4.2）。
 - `addExtensionIfAbsent` 按类型幂等：引擎上已有 `LoopExtension` 时返回已挂载的那个实例，入参及其配置不生效。同一实例重复 `extensionAdd` / `addExtension` 只算一次（按引用查重，不会二次 `onAttach`）；同类的另一个实例经 `addExtension` 照常挂载。
-- `addExecutor` 统一在挂接后调用（构建期装配即 `build()` 返回后）。loop 的 `addExecutor` 在挂接前调用不会抛异常（与 goal 不同），但与 goal 保持同一时机最不容易出错。
+- `LoopExecutor`、`LoopExtension.addExecutor(...)` 和 `Builder.defaultExecutor(...)` 已移除，不保留兼容接线。需要宿主输出时，使用引擎级派发器（4.4）。
 - 装配与插件协作契约见 [ENGINE-L1 三](../solon-ai-harness-core/docs/ENGINE-L1.md)（3.1 插件协作契约、3.2 装配）。
 
 装配完成后两种时态都已可用：用户输入 `/loop ...` 或让模型调用 `loop_add`（使用态），宿主也可以直接调用 `loop.schedule(...)`（管理态）。
@@ -258,22 +249,20 @@ LoopExtension loop = LoopExtension.builder()
         .maxTasks(500)                                           // 本实例任务总量上限（跨全部会话）
         .quota(sid -> 20)                                        // 按会话（租户）配额；≤0 = 不限，缺省不限
         .triggerWrapper(r -> () -> withLogScope(r))              // 包装调度线程（如日志归属）
-        .defaultExecutor(true)                                   // 是否启用缺省执行器
         .jobManager(JobManager.getInstance())                    // 自备调度器；传 null 关闭调度
         .build();
 
 HarnessEngine engine = HarnessEngine.of(ws, ".solon/").stateSource(stateSrc) /* ... */ .extensionAdd(loop).build();
 ```
 
-`store` 的三个重载互相覆盖，以最后一次调用为准。`store(source, dir[, legacyFile])` 接收任意 `MountSource`。测试或演示可用内存来源，并关闭调度与缺省执行器：
+`store` 的三个重载互相覆盖，以最后一次调用为准。`store(source, dir[, legacyFile])` 接收任意 `MountSource`。测试或演示可用内存来源，并关闭自动调度：
 
 ```java
 import org.noear.solon.ai.mount.source.InMemoryMountSource;
 
 LoopExtension loop = LoopExtension.builder()
         .store(new InMemoryMountSource(), "loop")
-        .jobManager(null)            // 任务仅作元数据，不依赖 Solon 容器
-        .defaultExecutor(false)
+        .jobManager(null)            // 不注册 job，不依赖 Solon 容器；不禁用手动 trigger
         .build();
 ```
 
@@ -294,7 +283,9 @@ flowchart LR
     C --> L[("LoopExtension<br/>任务表 loop/&lt;sid&gt;.json")]
     T --> L
     API --> L
-    L --> J["调度器（到点）"] --> E["执行器"] --> R["engine.handle(ofProgram)"]
+    L --> J["Loop 调度器（到点）"] --> P["ProgramRound → engine.submitProgram"]
+    P --> I["ProgramInbox（忙则 DROP）"]
+    I --> D["宿主派发或引擎无头运行"] --> R["engine.handle（程序输入）"]
 ```
 
 | 对比项 | 使用态 | 管理态 |
@@ -304,29 +295,15 @@ flowchart LR
 | 是否经过 `handle` 受理判定 | 是：任务运行中输入的 `/loop ...` 由引擎入积压，返回 `DEFERRED`；模型工具在任务内执行 | 否：随时可调 |
 | 本插件入口 | `LoopCommand`（引擎内分派）、`LoopTalent`（`loop_add` / `loop_list` / `loop_control`） | `schedule` / `update` / `pause` / `resume` / `trigger` / `remove` / `removeAll` / `get` / `list` |
 | 结果怎么返回 | 命令：回执文本 `outcome.getCommandOutput()`；工具：JSON 交给模型 | 写操作返回 `HarnessResult`（按 `getCode()` 判定，不抛业务异常）；读操作返回 `LoopTask` 快照 |
-| 只有这一态能做的 | `loop_add` 可建一次性任务 | 修改任务（`update`）、宿主扩展字段（`extra`）、跨会话列表（`listAll`） |
+| 特有操作 | 自然语言创建任务（模型调用 `loop_add`，包括一次性任务） | 修改任务（`update`）、宿主扩展字段（`extra`）、跨会话列表（`listAll`） |
 
-两种时态操作的是**同一张任务表**：对话里 `/loop` 或 `loop_add` 建的任务会出现在面板里；面板上暂停后，对话里 `/loop list` 看到的也是 `paused`。任务到点后怎么跑、输出回到哪里，由执行器决定（4.4；L0 下由骨架接管，见第 3 章），与任务是哪种时态创建的无关。
+两种时态操作的是**同一张任务表**：对话里 `/loop` 或 `loop_add` 建的任务会出现在面板里；面板上暂停后，对话里 `/loop list` 看到的也是 `paused`。到点统一向引擎收件箱投递，输出去向取决于宿主是否认领，与任务从哪里创建无关。
 
-### 4.4 执行器：到点的一轮怎么跑、输出回到哪
+### 4.4 到点轮次：引擎派发与输出
 
-```java
-// 按注册顺序认领，先于缺省执行器；谓词为 null 表示认领全部
-loop.addExecutor("cli", "cli"::equals, (sid, prompt, locale) -> {
-    if (!terminalIdle()) {
-        return LoopOutcome.skip("terminal busy");            // 本轮跳过，不计错误
-    }
-    return LoopOutcome.done(runRound(sid, prompt, locale));  // 抛异常 = 失败（计错误、退避、达阈值停用）
-});
+Loop 自己构造带语言的程序输入，在 `ProgramRound` 中指定 `DROP` 和 `RUN_HEADLESS`。不接宿主时，收件箱调用 `engine.handle` 并运行已受理的请求；Loop 更新任务记录，但不会向用户渠道推送，也不会替宿主续发用户积压。
 
-loop.addExecutor("web", id -> id.startsWith("web-"), (sid, prompt, locale) ->
-        runtimeReady() ? LoopOutcome.done(runWeb(sid, prompt, locale))
-                       : LoopOutcome.failed("runtime not ready")); // 与抛异常等价
-// locale 是本轮的语言（任务创建时记下的，没有时为引擎语言）：交给本轮输入，如
-// engine.handle(HarnessInput.ofProgram(session, prompt, "loop").locale(locale))
-```
-
-执行器不得返回 `null`，否则按失败计（`lastResult` 中可见）。缺省执行器只把结果写进 `lastResult`，不推给任何渠道；需要让用户看到每一轮的宿主必须注册自己的执行器（完整写法见 5.4），或改用 L0 骨架在 `HostSink` 里拿到每一轮（第 3 章）。
+需要推送时，在引擎构建后用 `engine.addProgramDispatcher(channel, claim, dispatcher)` 接入已有的宿主执行链（5.4），或直接用 L0（第 3 章）。`claim` 按会话 ID 匹配，传 null 表示全部；谓词抛异常视为不匹配。首个命中的派发器处理该会话的程序输入，不按 `loop` 等来源分别登记。派发回调只提交工作，不等待轮次结束，也不返回任务结论。宿主应把收到的输入原样交给 `engine.handle`，保留收件箱的票据和语言；拿到 `TASK` 后执行请求，不执行则 `discard()`。不要另建输入或另投 `ProgramRound`。
 
 ---
 
@@ -385,11 +362,11 @@ loop.addExecutor("web", id -> id.startsWith("web-"), (sid, prompt, locale) ->
 1. 用户输入 → 宿主 `engine.handle`（第 0 步受理判定：忙时可排队输入由引擎入积压并返回 `DEFERRED`）；
 2. `/loop ...`：引擎识别命令，`LoopCommand` 直接操作调度器（与门面同一张任务表；会话归属已在 `handle` 受理时校验过），结局 `REPLY`；
 3. 普通消息：结局 `TASK`，模型在这一轮里调用 `loop_add` 等工具，工具同样走 `schedule` 等门面；
-4. 到点后调度器调用执行器跑一轮，执行器把输出送回渠道。
+4. 到点后 Loop 向引擎收件箱投递一轮，宿主认领时由宿主回投渠道；无人认领则无头运行。
 
-### 5.4 宿主接入：完整示例
+### 5.4 L1 宿主接线：复用输入与终态路径
 
-`/loop` 只负责"建任务"；任务到点后由**执行器**跑一轮，执行器的输出要由宿主送回渠道。所以宿主要接两处：输入入口（让命令能执行）与执行器（让到点的那一轮有去处）。同一套「受理 → 开流 → 终态 → 续发积压」的通用写法见 [ENGINE-L1 二](../solon-ai-harness-core/docs/ENGINE-L1.md)（2.2 完整宿主、2.6 受理控制）。插件在构建期已装配：
+用户输入与收件箱派来的程序输入共用「受理 → 执行 → 回投 → 续发积压」路径。下例使用同步调用简化展示；已有推流宿主可复用自己的开流与终态回调。先在构建期挂插件：
 
 ```java
 HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
@@ -398,7 +375,7 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
         .extensionAdd(new QueueExtension())
         .extensionAdd(LoopExtension.builder()
                 .store("loop")                                     // 任务随引擎状态来源持久化（按会话分存）
-                .sessionAlive(ImLoopHost::sessionExists)           // 按会话存储判断（勿用内存会话表，重启后会误删）
+                .sessionAlive(sessions::exists)                    // 示例：查会话存储，勿查重启后未恢复的内存表
                 .build())
         .build();
 ```
@@ -406,8 +383,6 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 ```java
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.harness.HarnessEngine;
-import org.noear.solon.ai.harness.extension.loop.LoopExtension;
-import org.noear.solon.ai.harness.extension.loop.LoopOutcome;
 import org.noear.solon.ai.harness.extension.queue.QueueExtension;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOrigin;
@@ -415,42 +390,22 @@ import org.noear.solon.ai.harness.input.InputOutcome;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 
 public class ImLoopHost {
     private final HarnessEngine engine;
     private final QueueExtension queue;
-    private final LoopExtension loop;
     /** 会话最近一次的回复路由（定时轮次没有入站消息，只能回到这里） */
     private final Map<String, InputOrigin> routes = new ConcurrentHashMap<>();
 
-    /** engine 已在构建期挂好 queue 与 loop（见上）；执行器在 build() 返回后注册 */
-    public ImLoopHost(HarnessEngine engine) {
+    /** engine 已挂好 queue 与 loop；workers 应异步执行，且拒绝提交时抛异常 */
+    public ImLoopHost(HarnessEngine engine, Executor workers) {
         this.engine = engine;
         this.queue = engine.getExtension(QueueExtension.class)
                 .orElseThrow(() -> new IllegalStateException("queue extension not attached"));
-        this.loop = engine.getExtension(LoopExtension.class)
-                .orElseThrow(() -> new IllegalStateException("loop extension not attached"));
 
-        // 执行器：认领 IM 会话（谓词应互斥），把到点的一轮跑完并送回渠道
-        loop.addExecutor("im", id -> id.startsWith("im-"), (sid, prompt, locale) -> {
-            AgentSession session = engine.getSessionOrNull(sid);
-            InputOrigin route = routes.get(sid);
-            if (session == null || route == null) {
-                return LoopOutcome.skip("no session or reply route");  // 不计错误
-            }
-            try {
-                // 程序输入：不识别命令与 @提及，来源标记为 loop；忙时 REJECTED("busy")，不进积压
-                InputOutcome outcome = engine.handle(HarnessInput.ofProgram(session, prompt, "loop").locale(locale));
-                if (outcome.getKind() != InputOutcome.Kind.TASK) {
-                    return LoopOutcome.skip("not runnable: " + outcome.getRejectReason());  // 不计错误
-                }
-                String text = outcome.getRequest().call().getContent();
-                reply(route, text);
-                return LoopOutcome.done(text);
-            } finally {
-                drain(session);   // 这一轮占用期间用户发来的消息被延后了：轮次结束立即续发
-            }
-        });
+        engine.addProgramDispatcher("im", sid -> sid.startsWith("im-"),
+                input -> workers.execute(() -> dispatch(input.getSession(), input)));
     }
 
     /** 输入入口：/loop 命令与普通消息共用 */
@@ -460,18 +415,26 @@ public class ImLoopHost {
 
     /** 受理与执行：入站消息与积压续发共用同一个 handle 入口 */
     private void dispatch(AgentSession session, HarnessInput input) {
-        InputOutcome outcome = engine.handle(input);   // 第 0 步受理判定：忙时可排队输入由引擎入积压
+        String sid = session.getSessionId();
+        boolean program = input.isProgram();
+        InputOutcome outcome = engine.handle(input);   // 程序输入必须保留原票据
         InputOrigin origin = outcome.isDispatched() ? outcome.getDispatchOrigin() : input.getOrigin();
+        if (program) {
+            origin = routes.get(sid);   // 程序来源 loop 不是 IM 回复地址
+        }
         switch (outcome.getKind()) {
             case TASK:
-                routes.put(session.getSessionId(), origin);   // 记下回复路由，供定时轮次使用
                 try {
-                    reply(origin, outcome.getRequest().call().getContent()); // 模型可能在这一轮里调用了 loop_add
+                    if (!program && origin != null) routes.put(sid, origin);
+                    String text = outcome.call().getContent();
+                    if (origin != null && text != null && !text.trim().isEmpty()) reply(origin, text);
                 } catch (Throwable e) {
-                    outcome.discard();   // 幂等；开流前失败时确保占位释放
-                    reply(origin, "处理失败：" + e.getMessage());
+                    // 这里仅处理宿主呈现；不替引擎报告程序轮结局。
+                    if (origin != null) reply(origin, "处理失败");
+                } finally {
+                    outcome.discard();   // 未开流时兜底释放占位；已结算时无影响
+                    drain(session);
                 }
-                drain(session);
                 break;
             case REPLY:
                 routes.put(session.getSessionId(), origin);
@@ -483,7 +446,7 @@ public class ImLoopHost {
                 drain(session);
                 break;
             case REJECTED:
-                reply(origin, outcome.getRejectDetail());
+                if (!program) reply(origin, outcome.getRejectDetail());
                 break;
             case HITL:
             case IGNORED:
@@ -506,27 +469,28 @@ public class ImLoopHost {
         // ... 移出内存、删除存储
     }
 
-    static boolean sessionExists(String sessionId) { /* 查会话存储 */ return true; }
     private void reply(InputOrigin origin, String text) { /* 按 origin 回投渠道 */ }
 }
 ```
 
+示例的回复路由只在内存中；需要重启后继续推送时，请按会话 ID 从宿主存储查找。没有回复路由仍可执行轮次，只不推送。示例省略鉴权、失败呈现和渠道发送重试；这些不应替代引擎对程序轮次的结算。
+
 ### 5.5 使用态要点
 
-1. **命令建任务，执行器跑任务**：`/loop`、`loop_add` 与管理态的 `loop.schedule(...)` 建出的是同一种任务；到点后统一经执行器执行，命令本身从不开流。
-2. **执行器决定输出去向**：缺省执行器只把结果写进 `lastResult`，不会推给任何渠道。需要把每一轮推给用户的宿主必须注册自己的通道执行器，并自行保存会话到渠道的回复路由。
-3. **会话忙由插件判**：到点时插件先判 `engine.isIdle(session)`，忙（含有积压）则本轮放弃、不计错误；执行器只回答"本通道此刻能不能跑"，不能就返回 `skip`。判空闲与开轮之间仍有窗口：`ofProgram` 的程序轮次忙时返回 `REJECTED("busy")`、不进积压，执行器在非 `TASK` 时返回 `skip`（缺省执行器即如此；它用 `engine.getSessionOrNull(sessionId)` 取会话，会话不存在时也 skip）。
-4. **轮次结束要续发队列**：loop 的一轮会占用会话，期间用户发来的消息由 `handle` 入积压并返回 `DEFERRED`；执行器结束时必须 `drain`，否则这些消息要等下一次用户输入才会发出。
+1. **命令改任务表，调度器投递程序轮**：`/loop`、`loop_add` 与管理态的 `loop.schedule(...)` 共用任务表；命令本身不在本次受理里开流。
+2. **程序来源不是回复地址**：L1 要推送结果时在引擎登记派发器，并按会话 ID 查找渠道路由。未认领的轮次会无头运行，而不是跳过。
+3. **程序轮不排队**：Loop 先查已有会话并判忙，再以 `DROP` 投递，收件箱与受理入口处理竞态。会话不存在不新建，忙时跳过不计错误。
+4. **宿主负责续发用户积压**：Loop 占用会话期间，可排队的用户输入仍可得到 `DEFERRED`。L1 宿主应在已受理轮次终态续发积压，L0 自动处理。别把这条用户队列与 Loop 的 `DROP` 混淆。
 5. **`/loop` 在忙时被延后**：它不是忙态旁路命令。任务（包括 loop 自己的一轮）运行中输入的 `/loop remove <id>` 会排队，等这一轮结束后才执行，此时任务已不在运行，命令只删除任务。要立刻停掉正在跑的一轮，宿主先 `engine.interrupt(session, InterruptMode.CANCEL_STREAM)`（程序级取消，不清排队），再 `loop.remove(sid, taskId)`；用户要连排队一起清掉时才用 `InterruptMode.INTERRUPT_ALL` 或 `/interrupt`。命令里"正在执行就停流"的分支只是防御性兜底。
 6. **中断不删任务**：`INTERRUPT_ALL` / `CANCEL_STREAM` 只停当前一轮，定时任务照常保留，下次到点继续。
-7. **删除会话要先调 `engine.removeSession`**：它回调 `onSessionRemove`，删除该会话的全部任务并注销 job；顺序颠倒时，定时任务可能在删除过程中触发并把会话重新建出来。
+7. **删除会话要先调 `engine.removeSession`**：它回调 `onSessionRemove`，删除该会话的全部任务并注销 job，再由宿主删会话存储。只删存储不会触发任务清理；到点时查不到会话只会跳过，不会重建。
 8. **一次性任务不能用命令建**：`/loop` 只支持间隔与 cron；一次性提醒让模型用 `loop_add` 的 `at` 参数，或走管理态 `LoopSpec.at(...)`。
 
 ---
 
 ## 6. 自己接线（L1）：管理态，用户在界面上操作
 
-用 L0 时，管理接口改为先鉴权、再 `host.admin(tenant).call(sid, LoopExtension.class, 操作)`（3.2 第 4 条），会话存在性与归属由骨架检查；本章的门面语义、结果码、`LoopSpec` / `LoopPatch` / `extra` 的写法照样适用。
+用 L0 时，管理接口改为先鉴权、再 `host.admin(tenant).call(sid, LoopExtension.class, 操作)`（3.2 第 5 条），会话存在性与归属由骨架检查；本章的门面语义、结果码、`LoopSpec` / `LoopPatch` / `extra` 的写法照样适用。
 
 管理态不经过 `handle`：面板上的每个按钮对应一个宿主接口，接口直接调用 `LoopExtension` 门面。loop 门面只按 `sessionId` 字符串寻址，不需要会话对象。
 
@@ -554,6 +518,7 @@ public class ImLoopHost {
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessResult;
+import org.noear.solon.ai.harness.InterruptMode;
 import org.noear.solon.ai.harness.extension.loop.LoopExtension;
 import org.noear.solon.ai.harness.extension.loop.LoopPatch;
 import org.noear.solon.ai.harness.extension.loop.LoopSpec;
@@ -577,7 +542,7 @@ public class LoopAdminController {
                 .orElseThrow(() -> new IllegalStateException("loop extension not attached"));
     }
 
-    /** 缺省执行器到点时会按 sessionId 取会话：给不存在的会话建任务会把会话建出来，先校验（再加上宿主自己的归属校验） */
+    /** 避免创建无效任务：会话不存在时到点只会跳过，不会新建；宿主还须另做鉴权 */
     private boolean sessionExists(String sessionId) {
         return sessionId != null && engine.getSessionOrNull(sessionId) != null;
     }
@@ -705,7 +670,7 @@ loop.schedule(sid, LoopSpec.of("check the build").everyMinutes(10).locale(Locale
 // cron：6 或 7 位（秒 分 时 日 月 周 [年]），日与周必须有一个为 ?
 loop.schedule(sid, LoopSpec.of("daily report").cron("0 0 22 * * ?"));
 
-// cron + 一次性：首次触发执行一轮后自动删除
+// cron + 一次性：到点触发通过前置守卫并取得运行标记后，结算即删除（见 1.2）
 loop.schedule(sid, LoopSpec.of("年终提醒").cron("0 0 9 31 12 ? 2026").oneShot(true));
 
 // 一次性时刻（服务器本地时间），自动转为带年份的 7 位 cron 并标记 oneShot
@@ -737,9 +702,11 @@ loop.update(sid, taskId, LoopPatch.create().cron("").everyMinutes(30));
 ```java
 import org.noear.snack4.ONode;
 
-LoopTask t = loop.schedule(sid, LoopSpec.of("日报")      // 写操作返回 HarnessResult，此处按 OK 取值
+HarnessResult<LoopTask> scheduled = loop.schedule(sid, LoopSpec.of("日报")
         .cron("0 0 18 * * ?")
         .extra("automation", new ONode().set("id", "a1").set("name", "日报")));
+// 以下假定 scheduled.isOk() 为 true。
+LoopTask t = scheduled.getValue();
 
 String name = t.getExtra("automation").get("name").getString();
 
@@ -762,9 +729,9 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 
 ### 6.7 管理态要点
 
-1. **先校验会话、先鉴权**：门面不经 `handle` 受理、不校验作用域，只做多节点归属检查（`NOT_OWNER`，宿主按 `getOwner()` 转发），也不检查会话是否存在，给任意 sessionId 都能建任务。多租户的管理接口要先自行鉴权（引擎侧的隔离、作用域与会话归属见 [SAAS.md](../solon-ai-harness-core/docs/SAAS.md)；L0 下见第 3 章）。缺省执行器到点时用 `engine.getSessionOrNull(sessionId)` 取会话，不存在就 skip，任务会一直空转。管理接口应先确认会话存在，并校验宿主自己的用户归属。
+1. **先校验会话、先鉴权**：门面不经 `handle` 受理，不校验作用域或会话是否存在；写操作检查多节点归属（`NOT_OWNER`，宿主按 `getOwner()` 转发）。多租户管理接口应先自行鉴权并确认会话存在（L0 见第 3 章）。给不存在的会话建任务不会新建会话，触发时查不到会话就跳过。
 2. **不需要判忙**：管理接口随时可调。会话忙时到点的一轮会被放弃（不计错误），等下一次到点。
-3. **立即执行可能被放弃**：`trigger` 是异步的，仍经守卫：任务已暂停或会话正忙时，这一轮直接放弃；返回 `OK` 只表示任务存在。
+3. **立即执行可能被放弃**：`trigger` 返回 `OK` 只表示已发起异步尝试，不保证开轮。任务暂停、会话不存在或正忙等情况仍会跳过。
 4. **删除不会中断正在跑的一轮**：`remove` 只删任务；需要"停止并删除"时，先 `engine.interrupt(session, InterruptMode.CANCEL_STREAM)` 再 `remove`（示例的 `stopRunning`）。不要用 `InterruptMode.INTERRUPT_ALL`：它会清空该会话 queue 里的排队消息，并在历史里写「用户已取消」。
 5. **自动停用后需手动恢复**：连续失败达阈值后任务 `enabled = false`，面板上应显示为"已停用"，`resume` 会清零计数并重新调度。
 6. **修改不会立即执行**：`LoopPatch.runNow` 只更新记录上的标志，立即首轮只在创建时生效；想立刻跑一轮用 `trigger`。
@@ -785,8 +752,7 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 | `maxErrors(supplier)` | `IntSupplier` | `() -> 3`（`DEFAULT_MAX_ERRORS`） | 任务级连续失败阈值，每次实时读取，实际取值不小于 1；传 null 忽略 |
 | `maxTasks(max)` | `int` | `200`（`DEFAULT_MAX_TASKS`） | 本扩展实例任务总量上限（跨全部会话），小于 1 时取 1 |
 | `triggerWrapper(wrapper)` | `UnaryOperator<Runnable>` | 无（原样执行） | 包装每一轮执行（调度线程无宿主上下文时用于打标）；包装结果为 null 时退回原 Runnable |
-| `defaultExecutor(enabled)` | `boolean` | `true` | 是否启用缺省执行器：`engine.handle(HarnessInput.ofProgram(session, prompt, "loop")).call()`，取最终文本 |
-| `jobManager(jobManager)` | `IJobManager` | `JobManager.getInstance()` | 自备调度器；显式传 null = 关闭调度（任务仅作元数据，不告警） |
+| `jobManager(jobManager)` | `IJobManager` | `JobManager.getInstance()` | 自备调度器；显式传 null 不注册 job、不告警，不禁用手动 `trigger` |
 
 ### 7.2 LoopSpec（创建参数）
 
@@ -800,7 +766,7 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 | `at(at)` | `LocalDateTime` | 不用 | 服务器本地时间，须为未来时刻；转为 `0 分 时 日 月 ? 年`，自动 oneShot |
 | `oneShot(oneShot)` | `Boolean` | false | 为 true 时必须有 at 或 cron |
 | `runNow(runNow)` | `Boolean` | false | 创建后立即执行首轮（仅固定间隔生效）；与一次性互斥 |
-| `locale(locale)` | `Locale` | 不用（跟随引擎） | 任务的语言：之后每一轮都按它执行（见 4.4）；随任务持久化，`update` 不改变 |
+| `locale(locale)` | `Locale` | 不指定（跟随引擎） | 每轮写入程序输入；随任务持久化，可用 `LoopPatch.locale` 修改 |
 | `extra(key, value)` | `String`, `ONode` | 无 | 宿主扩展字段；value 为 null 表示不写；键非法抛异常 |
 
 `schedule` 时统一校验，失败返回 `INVALID`（`getDetail()` 为原因）：prompt 为空、间隔越界、at 不是未来时刻、一次性却没有 at/cron、一次性又要求 runNow、cron 无法解析或已无未来触发时刻、sessionId 为空。扩展字段键非法在调用 `extra` 时即抛出。
@@ -816,7 +782,7 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 | `cron(cron)` | `String` | 保持 | 空串 = 清除 cron、回到固定间隔；新 cron 无法解析或不可触发时 `update` 返回 `INVALID` |
 | `runNow(runNow)` | `Boolean` | 保持 | 只更新记录上的标志；修改不会触发立即执行（立即首轮只在创建时生效） |
 | `extra(key, value)` | `String`, `ONode` | value 为 null = 删除该键 | 只改列出的键；键非法抛异常 |
-| `locale(locale)` | `Locale` | 保持 | 任务的语言：之后每轮提示词与交给执行器的语言都按它走；不调用或传 null 都表示保持现有语言（语言只增不改，回到跟随引擎只能重建任务） |
+| `locale(locale)` | `Locale` | 保持 | 修改后各轮使用新语言；不调用或传 null 保持旧值，不能用 null 清除已指定的语言 |
 
 保留不变：任务 ID、创建时间、启停状态、迭代数、最近结果、一次性属性、未列出的扩展字段。修改后若任务为启用状态，会以新定义重新注册 job；cron 在注册时已不可触发则任务被自动停用并记 WARN。
 
@@ -838,8 +804,9 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 | `isCancelled()` | `boolean` | 是否已删除 |
 | `isRunning()` | `boolean` | 是否正在执行（瞬态） |
 | `getCurrentIteration()` | `int` | 成功轮次数 |
-| `getLastResult()` | `String` | 最近一轮结果；失败时为 `error [类型]: 信息` |
-| `getLastExecutedAt()` | `Instant` | 最近执行时间 |
+| `getLocale()` | `Locale` | 任务指定的语言；null 表示跟随引擎 |
+| `getLastResult()` | `String` | 最近一次成功或失败的结果；失败时为 `error [类型]: 信息` |
+| `getLastExecutedAt()` | `Instant` | 最近一次记入结果的时间；跳过不更新 |
 | `getExtra(key)` | `ONode` | 宿主扩展字段，不存在为 null |
 | `toMap()` | `Map<String, Object>` | 标准展示视图 |
 | `toONode()` / `fromONode(node)` | `ONode` | 序列化 / 反序列化（不含 sessionId） |
@@ -858,19 +825,17 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 | `lastResult` | 有值时 | 最近结果 |
 | `lastExecutedAt` | 有值时 | ISO-8601 字符串 |
 
-### 7.5 LoopOutcome（执行结论）
+### 7.5 程序轮结算
 
-| 构造 | 判定方法 | 调度器处理 |
-|---|---|---|
-| `LoopOutcome.done(finalText)` | `isDone()` | 记成功：迭代 +1、`lastResult` = 文本（null 记为空串）、清零错误计数 |
-| `LoopOutcome.skip(reason)` | `isSkipped()` | 本轮放弃：不计错误、不再尝试其它执行器，只记日志 |
-| `LoopOutcome.failed(error)` | `isFailed()` | 记失败：与抛异常等价，错误计数 +1、退避重试、达到阈值自动停用 |
+`LoopOutcome` 是包内实现（非公开 API），只把引擎的 `RoundResult` 映射为调度器所需的结论。无头执行与宿主认领使用同一套映射，宿主不构造或返回 `LoopOutcome`。
 
-`getText()`：done 时为最终文本，skip/failed 时为原因。无执行器认领时等同 skip（`no executor claimed`），绝不记成成功。
+| 引擎结局 | Loop 如何记账 |
+|---|---|
+| `COMPLETED` | 成功：迭代 +1，更新 `lastResult` 和 `lastExecutedAt`，清零错误计数。最终文本为 null 时记空串，空白文本不作为跳过依据 |
+| `FAILED` 且 `isStarted()` 为 true | 失败：记录 `error [类型]: 信息`，计入连续失败并按 1.2 退避或停用 |
+| 其余（包括未开始的 `FAILED`、`DROPPED`、`CANCELLED`、`SUSPENDED`、`MAX_TURNS`） | 跳过：不改最近结果和迭代，不增加或清零错误计数 |
 
-`LoopExecutor` 签名：`LoopOutcome handle(String sessionId, String prompt, @Nullable Locale locale) throws Exception`。
-
-`locale` 是本轮的语言：任务创建时记下的（`LoopSpec.locale`；`/loop` 取命令上下文的语言，`loop_add` 取工具参数 `__locale`），没有时为 `engine.getLocale()`。后台轮次没有输入可取语言，执行器应把它写进本轮输入，否则协议指令与工具文案会和用户创建任务时的语言不一致。
+Loop 在构造 `HarnessInput.ofProgram` 时写入本轮语言。`/loop` 从命令上下文取语言，`loop_add` 从 `__locale` 取，门面可用 `LoopSpec.locale` 设置；任务未指定时用引擎语言，再回退到全局默认语言。宿主无需重设。
 
 ### 7.6 状态键
 
@@ -959,7 +924,6 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 | 方法 | 返回 | 时态 | 说明 |
 |---|---|---|---|
 | `LoopExtension.builder()` | `Builder` | 装配 | 构建入口 |
-| `addExecutor(channel, claim, handler)` | `LoopExtension` | 装配（自己接线；L0 由骨架登记） | 注册通道执行器（可链式）；挂接后调用；handler 为 null 时忽略；谓词为 null 认领全部，谓词抛异常按不命中计 |
 | `schedule(sessionId, LoopSpec)` | `HarnessResult<LoopTask>` | 管理（`/loop`、`loop_add` 同一张表） | 新建并调度；`INVALID` / `FULL` / `NOT_OWNER` |
 | `update(sessionId, taskId, LoopPatch)` | `HarnessResult<LoopTask>` | 管理 | 按补丁修改；`NOT_FOUND` / `INVALID` |
 | `pause(sessionId, taskId)` | `HarnessResult<Void>` | 管理（对应 `/loop pause`） | 暂停；`NOT_FOUND` |
@@ -980,17 +944,16 @@ boolean active = loop.hasActiveTasks();                             // 是否有
 
 ## 10. 注意事项
 
-1. **构建期用 `Builder.extensionAdd(...)` 装配**：STANDALONE / SERVER 通用；同一实例重复 `extensionAdd` / `addExtension` 只算一次。运行期写法 `engine.addExtensionIfAbsent(...)`（按类型幂等）仅 `runtimeMutable` 时可用（STANDALONE 缺省），**SERVER 模式 build 之后调用抛 `IllegalStateException`**。用 L0 时必须在构建期挂上，骨架才会为它登记执行器（第 3 章）。
-2. **会话忙时本轮直接放弃**：不计错误、不重试、也不消耗一次性配额，等下一次到点。执行器无需自行判断会话忙。
-3. **同一任务不会并发**：上一轮未结束时到点的触发被丢弃。
-4. **一次性任务**：由调度触发且通过守卫后，无论 done / skip / failed 都会被删除；`trigger` 手动执行不消耗配额。
+1. **推荐构建期用 `Builder.extensionAdd(...)` 装配**：STANDALONE / SERVER 通用；运行期装配限制见 4.1。L0 的派发器在 Host 首次取到引擎时登记，不依赖 Loop 插件是否已挂接（第 3 章）。
+2. **会话忙时本轮直接放弃**：不排队、不计错误、不因忙重试。一次性任务是否删除取决于跳过发生在投递前还是投递后（见 1.2）。
+3. **同一任务不会并发**：上一轮未结算时，重叠触发不会再开一轮。
+4. **一次性任务**：到点轮取得运行标记后，无论结算结果如何都清理触发它的版本；手动触发和重试不消耗配额（见 1.2）。
 5. **`runNow` 只在创建时生效**：加载恢复、恢复启用、修改后重新注册时都按完整间隔延迟首轮；cron 模式下 `runNow` 不起作用。
 6. **cron 在恢复路径不会拒绝**：加载、修改、恢复启用时若 cron 已无未来触发时刻，任务被自动停用并记 WARN；创建入口则直接拒绝（`schedule` 返回 `INVALID`，`/loop` 与 `loop_add` 回报错误）。
 7. **自动停用后需手动恢复**：连续失败达阈值后任务 `enabled=false`，调用 `resume` 会清零计数并重新调度。
 8. **时间为服务器本地时区**：`at`、cron、`loop_add` 的 `serverNow` 均基于 JVM 默认时区。
 9. **删除会话**：经 `engine.removeSession(sessionId)` 触发 `onSessionRemove`，自动删除该会话全部任务；L0 下用 `host.closeSession(...)`（见 [host README §7.2](../solon-ai-harness-host/README.md#72-会话的开通与删除)）。
-10. **无 JobManager**：未显式关闭却取不到时只告警，任务只存不跑；测试中请显式 `jobManager(null)`。
+10. **无 JobManager**：不自动触发；测试可显式 `jobManager(null)`，需要试跑时仍可手动 `trigger`。
 11. **`setEnabled(false)` 不停任务，也没有「只关命令」的开关**：只关闭 `loop_*` 工具，`/loop`、门面与已有任务继续运行；要停任务请 `pause` / `remove`。Builder 没有 `commandEnabled` 之类的选项，`onAttach` 里总会注册 `/loop`（幂等）；不想提供 loop 能力就不装配本插件。`engine.setExtensionEnabled(loop, false)` 对本插件的效果与 `loop.setEnabled(false)` 相同（另外会重建主代理），但它同样受 `runtimeMutable` 限制（SERVER 模式 build 之后抛 `IllegalStateException`），且未加入引擎的扩展会先被加入再直接返回；初始就停用工具时，在装配前调 `loop.setEnabled(false)`。
-12. **缺省执行器**：以程序输入（`HarnessInput.ofProgram`，来源 `loop`）进入引擎，提示词不解析命令与 @提及；执行失败抛给调度器计错误。
+12. **程序输入**：来源为 `loop`，提示词不解析命令与 @提及；无人认领时由引擎无头执行。任务记账统一依据 `RoundResult`（7.5）。
 13. **只有 builder**：`LoopExtension` 没有公开构造器，统一 `LoopExtension.builder()...build()`；job 名前缀按实例自动生成，无需传标识（1.2）。
-14. **L0 下的后台轮次**：被中断或没有最终回答的一轮按 `skip` 计（不计错误、不增加迭代），只有出错才参与退避与自动停用；一次性任务在任何结论下都会被删除（第 4 条）。

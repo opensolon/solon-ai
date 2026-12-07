@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * 定时任务的语言：创建时记下（/loop 取命令上下文的语言，loop_add 取工具参数 {@code __locale}，宿主经 {@link LoopSpec#locale}），
- * 随任务持久化；每一轮交给执行器（进而写进本轮输入）的语言都取它，没有时用引擎语言。
+ * 随任务持久化；每一轮写进程序输入，没有时用引擎语言。
  *
  * <p>回归：Web 界面选英文后创建定时任务，引擎未配置语言（缺省中文），后台轮次的协议指令与工具文案全是中文。</p>
  */
@@ -93,30 +93,30 @@ public class LoopLocaleTest {
     }
 
     @Test
-    public void executorReceivesTheTaskLocale() {
+    public void dispatcherReceivesTheTaskLocale() {
         LoopExtension ext = loopExt();
-        engine(null, ext); // 引擎未配置语言：缺省中文
+        HarnessEngine engine = engine(null, ext); // 引擎未配置语言：缺省中文
         List<Locale> locales = new CopyOnWriteArrayList<>();
-        ext.addExecutor("t", null, (sid, prompt, locale) -> {
-            locales.add(locale);
-            return LoopOutcome.done("ok");
+        engine.addProgramDispatcher("test-host", null, in -> {
+            locales.add(in.getLocale());
+            engine.handle(in).discard();
         });
 
         session("s1");
         LoopTask task = ext.schedule("s1", LoopSpec.of("check the build").locale(Locale.ENGLISH)).getValue();
         ext.scheduler().doTrigger("s1", task, false);
-        assertEquals(Arrays.asList(Locale.ENGLISH), locales, "执行器拿到任务的语言");
-        assertEquals(1, ext.get("s1", task.getId()).getCurrentIteration());
+        assertEquals(Arrays.asList(Locale.ENGLISH), locales, "统一派发器拿到任务的语言");
+        engine.shutdown();
     }
 
     @Test
     public void taskWithoutLocaleFollowsTheEngine() {
         LoopExtension ext = loopExt();
-        engine(Locale.ENGLISH, ext);
+        HarnessEngine engine = engine(Locale.ENGLISH, ext);
         List<Locale> locales = new CopyOnWriteArrayList<>();
-        ext.addExecutor("t", null, (sid, prompt, locale) -> {
-            locales.add(locale);
-            return LoopOutcome.done("ok");
+        engine.addProgramDispatcher("test-host", null, in -> {
+            locales.add(in.getLocale());
+            engine.handle(in).discard();
         });
 
         session("s1");
@@ -124,10 +124,11 @@ public class LoopLocaleTest {
         assertNull(task.getLocale(), "未指定：不冻结引擎语言");
         ext.scheduler().doTrigger("s1", task, false);
         assertEquals(Arrays.asList(Locale.ENGLISH), locales);
+        engine.shutdown();
     }
 
     @Test
-    public void defaultExecutorPutsTheLocaleOnTheInput() {
+    public void headlessProgramPutsTheLocaleOnTheInput() {
         List<Locale> seen = new CopyOnWriteArrayList<>();
         AbsHarnessExtension probe = new AbsHarnessExtension() {
             @Override
@@ -139,12 +140,13 @@ public class LoopLocaleTest {
             }
         };
         LoopExtension ext = loopExt();
-        engine(null, probe, ext);
+        HarnessEngine engine = engine(null, probe, ext);
 
         session("s1");
         LoopTask task = ext.schedule("s1", LoopSpec.of("check the build").locale(Locale.ENGLISH)).getValue();
         ext.scheduler().doTrigger("s1", task, false);
-        assertEquals(Arrays.asList(Locale.ENGLISH), seen, "缺省执行器把语言写进本轮输入");
+        assertEquals(Arrays.asList(Locale.ENGLISH), seen, "无头程序轮把语言写进本轮输入");
+        engine.shutdown();
     }
 
     @Test

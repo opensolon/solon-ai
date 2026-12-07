@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <pre>
  * spi        → input, session          只放插件能力接口（可带静态槽位访问方法）
  * input      → command, hitl, scope     输入值对象；带着命令输出工厂 / 解析结果、审批卡、作用域
+ * inbox      → input                   仅公开投递参数、派发器和结果
  * command    → input, scope, session, util  CommandInput 是 HarnessInput 的只读包装，同样暴露本轮作用域
  * agent      → permission, scope, session
  * scope      → agent                   只用 agent.ToolName（4.0.4 起已发布在 agent 包）
@@ -75,6 +76,7 @@ class HarnessPackageBoundaryTest {
     static {
         ALLOWED.put("spi", set("input", "session"));
         ALLOWED.put("input", set("command", "hitl", "scope"));
+        ALLOWED.put("inbox", set("input"));
         ALLOWED.put("command", set("input", "scope", "session", "util"));
         // agent -> util：子任务续跑与 /continue 共用 TraceUtil.reopen（util 只依赖 session，不成环）
         ALLOWED.put("agent", set("permission", "scope", "session", "util"));

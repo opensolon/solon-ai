@@ -35,7 +35,7 @@ import org.noear.solon.core.util.Assert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+
 
 /**
  * 会话控制面（包内）：受理判定、运行态快照、空闲判定与中断第一段的实现。
@@ -53,7 +53,8 @@ final class SessionControl {
     private final HarnessOptions options;
     private final CommandRegistry commandRegistry;
     /** 本引擎认领过的会话（shutdown 时释放；LOCAL 不登记） */
-    private final Set<String> ownedSessions = ConcurrentHashMap.newKeySet();
+    // 只串行化本地登记与摘除，租约操作始终在锁外。
+    private final Set<String> ownedSessions = new HashSet<>();
 
     SessionControl(HarnessEngine engine, HarnessOptions options, CommandRegistry commandRegistry) {
         this.engine = engine;
@@ -70,11 +71,21 @@ final class SessionControl {
         if (ownership == SessionOwnership.LOCAL || sessionId == null) {
             return OwnerCheck.owned();
         }
+        if (engine.programInbox().unavailable(sessionId) != null) {
+            return OwnerCheck.notOwned(null);
+        }
         if (ownership.tryAcquire(sessionId) == false) {
             return OwnerCheck.notOwned(ownership.ownerOf(sessionId));
         }
-        ownedSessions.add(sessionId);
-        return OwnerCheck.owned();
+        synchronized (ownedSessions) {
+            if (engine.programInbox().unavailable(sessionId) == null) {
+                ownedSessions.add(sessionId);
+                return OwnerCheck.owned();
+            }
+        }
+        // remove/shutdown 已接管；迟到的成功可能在清理之后才真正获得租约。
+        releaseOwnership(sessionId);
+        return OwnerCheck.notOwned(null);
     }
 
     InterruptPlan prepareInterrupt(AgentSession session) {
@@ -98,6 +109,7 @@ final class SessionControl {
         }
 
         // ② 兜底清除受理占位：宿主看到本轮已取消就不再订阅，占位不能一直留着
+        engine.programInbox().cancelPending(session, "interrupted", true);
         AdmissionGate.clear(session);
 
         // ③ 核心：原子认领运行句柄（停流与补收尾在 plan.commit）
@@ -163,16 +175,20 @@ final class SessionControl {
             }
         }
 
-        ownedSessions.remove(sessionId);
+        synchronized (ownedSessions) {
+            ownedSessions.remove(sessionId);
+        }
         releaseOwnership(sessionId);
     }
 
     /** 引擎关闭：释放认领过的全部会话租约，让其它节点可以接管 */
     void releaseAllOwnership() {
-        for (String sessionId : new ArrayList<>(ownedSessions)) {
-            ownedSessions.remove(sessionId);
-            releaseOwnership(sessionId);
+        List<String> acquired;
+        synchronized (ownedSessions) {
+            acquired = new ArrayList<>(ownedSessions);
+            ownedSessions.clear();
         }
+        acquired.forEach(this::releaseOwnership);
     }
 
     private void releaseOwnership(String sessionId) {
@@ -188,8 +204,14 @@ final class SessionControl {
             return false;
         }
         synchronized (session.attrs()) {
-            return SessionStatus.of(session).isOccupied() == false && hasPendingBacklog(session) == false;
+            return engine.programInbox().hasWork(session) == false
+                    && !SessionStatus.of(session).isOccupied() && !hasPendingBacklog(session);
         }
+    }
+
+    /** 锁内快照：只使用核心事实和已有的锁内积压 SPI，不执行状态贡献回调。 */
+    boolean programDispatchable(AgentSession session) {
+        return !SessionStatus.of(session).isOccupied() && RunDispatch.current(session) == null && !hasPendingBacklog(session);
     }
 
     /** 是否有任一积压能力报告待执行输入（先进先出与空闲判定共用；逐个隔离异常）。 */
@@ -221,6 +243,10 @@ final class SessionControl {
      * 忙时也可执行（{@code terminalOnly} 的命令仅在终端输入时算）。</p>
      */
     AdmissionDecision admit(HarnessInput input) {
+        return admit(input, null);
+    }
+
+    AdmissionDecision admit(HarnessInput input, ProgramInbox.Attempt attempt) {
         final AgentSession session = input.getSession();
         if (session == null) {
             return AdmissionDecision.free();
@@ -228,6 +254,25 @@ final class SessionControl {
 
         // 会话归属与作用域预检已在锁外完成（见 InputPipeline#handle 的 0a / 0b 步）
         synchronized (session.attrs()) {
+            if (attempt != null) {
+                if (!attempt.mayAdmit()) {
+                    return AdmissionDecision.outcome(InputOutcome.ignored());
+                }
+                // Inbox 不走用户积压事务，不继承旁路或待审批豁免。
+                SessionStatus status = SessionStatus.of(session);
+                if (status.hasPendingHitl()) {
+                    return AdmissionDecision.outcome(InputOutcome.rejected(RejectReason.HITL_PENDING, null));
+                }
+                if (status.isOccupied() || RunDispatch.current(session) != null || hasPendingBacklog(session)) {
+                    return AdmissionDecision.outcome(InputOutcome.rejected(RejectReason.BUSY, null));
+                }
+                AdmissionGate.Hold hold = AdmissionGate.tryAcquire(session, options.getAdmissionTimeoutMs());
+                if (!hold.isAcquired()) {
+                    return AdmissionDecision.outcome(InputOutcome.rejected(RejectReason.BUSY, null));
+                }
+                attempt.bindHold(hold);
+                return AdmissionDecision.admitted(hold, false, null);
+            }
             RunDispatch dispatch = RunDispatch.current(session);
             boolean onDispatchThread = dispatch != null && dispatch.isOnDispatchThread();
             boolean busyCommand = isBusyRunnable(input);

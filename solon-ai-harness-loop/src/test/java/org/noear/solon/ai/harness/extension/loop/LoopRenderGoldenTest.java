@@ -54,7 +54,7 @@ public class LoopRenderGoldenTest {
 
     static Map<String, String> renderOf(Locale locale, String suffix, Path dir) throws Throwable {
         Map<String, String> out = new LinkedHashMap<>();
-        LoopScheduler scheduler = LoopExtension.builder().jobManager(null).defaultExecutor(false).build().scheduler();
+        LoopScheduler scheduler = LoopExtension.builder().jobManager(null).build().scheduler();
         LoopTalent talent = new LoopTalent(scheduler);
 
         Prompt prompt = Prompt.of("hi");
@@ -131,7 +131,7 @@ public class LoopRenderGoldenTest {
      * 暂停、恢复、删除、清空，以及用法与参数错误。任务 id 归一化。
      */
     static String commandReceipts(Locale locale, Path dir) throws Throwable {
-        LoopScheduler scheduler = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        LoopScheduler scheduler = LoopExtension.builder().jobManager(null)
                 .store(FileMountSource.of(dir, true), "loop")
                 .build().scheduler();
         LoopCommand command = new LoopCommand(scheduler);
@@ -186,7 +186,7 @@ public class LoopRenderGoldenTest {
                 executedTask(locale, "yearly report", 1, "0 0 0 1 1 ? 2099", now.minusSeconds(7200))));
         new LoopStore(FileMountSource.of(dir, true), "loop", null).save(seeded);
 
-        LoopScheduler scheduler = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        LoopScheduler scheduler = LoopExtension.builder().jobManager(null)
                 .store(FileMountSource.of(dir, true), "loop")
                 .build().scheduler();
         scheduler.load();

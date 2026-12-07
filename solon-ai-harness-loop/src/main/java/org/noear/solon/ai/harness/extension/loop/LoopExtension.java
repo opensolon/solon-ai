@@ -22,8 +22,6 @@ import org.noear.solon.ai.harness.AbsHarnessExtension;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessResult;
 import org.noear.solon.ai.harness.session.OwnerCheck;
-import org.noear.solon.ai.harness.input.HarnessInput;
-import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.harness.session.SessionStatus;
 import org.noear.solon.lang.Nullable;
 import org.noear.solon.scheduling.scheduled.manager.IJobManager;
@@ -45,7 +43,7 @@ import java.util.function.UnaryOperator;
  * <p><b>注意</b>：本模块是 harness 的「会话定时任务」（/loop、loop_* 工具），与会话目标（goal 插件）无关。</p>
  *
  * <pre>{@code
- * // 最简：构建期一行装配（存到引擎状态来源的 loop/ 目录），缺省执行器经 engine.handle(...) 同步跑一轮
+ * // 最简：构建期一行装配（存到引擎状态来源的 loop/ 目录），定时轮次交给引擎的程序收件箱
  * HarnessEngine.of(ws, ".solon/") ... .extensionAdd(LoopExtension.builder().store("loop").build()).build();
  *
  * // 完整：
@@ -56,7 +54,7 @@ import java.util.function.UnaryOperator;
  *         .maxErrors(() -> 3)                                      // 任务级连续失败阈值；每次实时读
  *         .triggerWrapper(r -> withLogScope(r))                    // 调度线程包装；缺省原样执行
  *         .build());                                               // onAttach 内注册 /loop 并加载任务
- * loop.addExecutor("web", id -> id.startsWith("web-"), (sid, prompt, locale) -> LoopOutcome.done(runRound(sid, prompt, locale)));
+ *
  *
  * // 宿主的增删改查（请求参数原样传入，null = 未设置/保持）：
  * LoopTask t = loop.schedule(sid, LoopSpec.of(prompt).everyMinutes(interval).cron(cron).runNow(runNow).locale(uiLocale)).getValue();
@@ -74,14 +72,12 @@ import java.util.function.UnaryOperator;
  * <p><b>开关语义</b>：{@link #setEnabled} 只关模型工具（引擎对停用扩展不回调 {@code onRequestAssemble}）；
  * /loop 命令与已有定时任务照常运行。</p>
  *
- * <p><b>执行器</b>：按注册顺序取首个认领者（谓词命中即认领，结论不穿透）；全部不认领时走缺省执行器
- * （{@code engine.handle(...).call()}，来源 {@code channel("loop")}；可 {@link Builder#defaultExecutor(boolean)} 关闭）；
- * 仍无认领则只记日志跳过本轮。结论语义见 {@link LoopOutcome}：done 记成功、skip 不计错误、
- * failed/抛异常记失败（退避重试，连续达到阈值自动停用）。会话忙由插件在调用执行器之前统一判定
- * （{@code engine.isIdle}），执行器只管「我这个通道此刻能不能跑」（如终端是否空闲）。</p>
+ * <p><b>程序轮次</b>：经 {@code engine.submitProgram(...)} 投递，来源为 {@code loop}。
+ * 会话不存在或忙时跳过，不新建、不排队。宿主可通过引擎统一认领；无人认领时由引擎无头执行。
+ * 失败按任务退避重试，连续达到阈值自动停用。</p>
  *
  * <p><b>语言</b>：任务记下创建时的语言（{@link LoopSpec#locale}；{@code /loop} 取命令上下文的语言，{@code loop_add} 取
- * 工具参数 {@code __locale}），每一轮把它（没有时用引擎实例的语言）交给执行器；缺省执行器写进本轮输入。</p>
+ * 工具参数 {@code __locale}），每一轮把它（没有时用引擎实例的语言）写进程序输入。</p>
  *
  * @author noear
  * @since 4.2.0
@@ -103,7 +99,6 @@ public class LoopExtension extends AbsHarnessExtension {
     private final LoopScheduler scheduler;
     private final LoopTalent loopTalent;
     private final LoopCommand loopCommand;
-    private final boolean defaultExecutorEnabled;
     /** {@code store(dir)} 形式：挂接时在引擎状态来源的这个目录里存（可空） */
     private final String engineStateDir;
 
@@ -121,7 +116,6 @@ public class LoopExtension extends AbsHarnessExtension {
                 b.maxTasks, b.quota, b.maxErrors, b.sessionAlive, b.triggerWrapper);
         this.loopTalent = new LoopTalent(scheduler);
         this.loopCommand = new LoopCommand(scheduler);
-        this.defaultExecutorEnabled = b.defaultExecutor;
         this.engineStateDir = b.engineStateDir;
     }
 
@@ -146,24 +140,18 @@ public class LoopExtension extends AbsHarnessExtension {
     /**
      * 挂到引擎上：绑定调度器、注册命令、加载存储里的任务。
      *
-     * <p>一个实例同一时刻只服务一个未关闭的引擎：前一个引擎已关闭时换绑——为前一个引擎登记的执行器
-     * 捕获的是旧引擎，一并丢弃（旧 job 已在 {@link #onDetach} 里卸掉）；前一个引擎未关闭时抛 {@link IllegalStateException}。</p>
+     * <p>一个实例同一时刻只服务一个未关闭的引擎；前一个引擎关闭后可换绑（旧 job 已在
+     * {@link #onDetach} 里卸掉），否则抛 {@link IllegalStateException}。</p>
      */
     @Override
     public void onAttach(HarnessEngine engine) {
-        HarnessEngine previous = bindEngine(engine);
-        if (previous != null && previous != engine) {
-            // 换绑到新引擎：为前一个引擎登记的执行器捕获的是旧引擎，一并丢弃
-            scheduler.clearExecutors();
-        }
+        bindEngine(engine);
         this.engine = engine;
         scheduler.bindEngine(engine);
         if (engineStateDir != null && engine.getStateSource() != null) {
             scheduler.useStore(new LoopStore(engine.getStateSource(), engineStateDir, null));
         }
-        if (defaultExecutorEnabled) {
-            scheduler.setDefaultExecutor(defaultExecutor(engine));
-        }
+
         engine.getCommandRegistry().register(loopCommand);
         scheduler.load();
     }
@@ -226,34 +214,6 @@ public class LoopExtension extends AbsHarnessExtension {
         if (isBoundTo(engine)) {
             scheduler.unloadAll();
         }
-    }
-
-    /**
-     * 缺省执行器：经唯一输入入口同步取回最终文本（程序发起的 prompt 不解析命令与 @提及）。
-     * 本轮的语言写进输入：协议指令、工具文案与工具参数 {@code __locale} 随之一致。
-     */
-    private static LoopExecutor defaultExecutor(HarnessEngine engine) {
-        return (sessionId, prompt, locale) -> {
-            // 只取已存在的会话：定时轮次不得把已删除的会话重新建出来
-            AgentSession session = engine.getSessionOrNull(sessionId);
-            if (session == null) {
-                return LoopOutcome.skip("session not found");
-            }
-            InputOutcome outcome = engine.handle(HarnessInput.ofProgram(session, prompt, "loop").locale(locale));
-            if (outcome.getKind() != InputOutcome.Kind.TASK) {
-                // 忙 / 待审批（REJECTED）等未受理结局：本轮跳过，不计错误
-                return LoopOutcome.skip(outcome.getRejectReason() != null
-                        ? outcome.getRejectReason().code() : "input not admitted: " + outcome.getKind());
-            }
-            try {
-                return LoopOutcome.done(outcome.call().getContent());
-            } catch (RuntimeException | Error e) {
-                throw e;
-            } catch (Throwable e) {
-                // 失败必须抛给调度器（任务级错误计数 + 退避重试），不得吞掉或记成成功
-                throw new IllegalStateException(e.getMessage() != null ? e.getMessage() : e.toString(), e);
-            }
-        };
     }
 
     // ==================== 运行期门面 ====================
@@ -376,18 +336,6 @@ public class LoopExtension extends AbsHarnessExtension {
         return scheduler.hasActiveTasks();
     }
 
-    /**
-     * 注册通道化执行器（按注册顺序认领，先于缺省执行器）。
-     *
-     * @param channel 通道名（日志用，如 "cli" / "web"）
-     * @param claim   认领谓词（sessionId → 是否本通道的会话）；null = 认领全部。谓词抛异常按不命中计
-     * @param handler 执行器；通道此刻不能跑（如终端被占）返回 {@link LoopOutcome#skip}，失败抛异常即可
-     */
-    public LoopExtension addExecutor(String channel, Predicate<String> claim, LoopExecutor handler) {
-        scheduler.addExecutor(channel, claim, handler);
-        return this;
-    }
-
     /** 包内测试口。 */
     LoopScheduler scheduler() {
         return scheduler;
@@ -410,7 +358,6 @@ public class LoopExtension extends AbsHarnessExtension {
         private IntSupplier maxErrors = () -> DEFAULT_MAX_ERRORS;
         private int maxTasks = DEFAULT_MAX_TASKS;
         private UnaryOperator<Runnable> triggerWrapper;
-        private boolean defaultExecutor = true;
         private IJobManager jobManager;
         private boolean jobManagerSet;
 
@@ -497,12 +444,6 @@ public class LoopExtension extends AbsHarnessExtension {
         /** 触发线程包装（如给日志打归属标记）；缺省原样执行。 */
         public Builder triggerWrapper(UnaryOperator<Runnable> wrapper) {
             this.triggerWrapper = wrapper;
-            return this;
-        }
-
-        /** 是否启用缺省执行器（engine.handle 同步回合）；缺省 true。 */
-        public Builder defaultExecutor(boolean enabled) {
-            this.defaultExecutor = enabled;
             return this;
         }
 

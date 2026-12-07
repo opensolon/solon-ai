@@ -17,7 +17,6 @@ package org.noear.solon.ai.harness.extension.goal;
 
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.react.ReActOptionsAmend;
-import org.noear.solon.ai.agent.react.ReActResponse;
 import org.noear.solon.ai.harness.AbsHarnessExtension;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.extension.goal.i18n.GoalI18n;
@@ -30,8 +29,6 @@ import org.noear.solon.ai.harness.DeployMode;
 import org.noear.solon.ai.harness.extension.goal.validate.ValidatorPolicy;
 import org.noear.solon.ai.harness.extension.goal.validate.ConditionMatcher;
 import org.noear.solon.ai.harness.extension.goal.validate.GoalValidator;
-import org.noear.solon.ai.harness.input.HarnessInput;
-import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.harness.session.SessionStatus;
 import org.noear.solon.core.util.RunUtil;
 import org.noear.solon.scheduling.scheduled.manager.IJobManager;
@@ -53,7 +50,6 @@ import java.util.function.Predicate;
  * GoalExtension goal = engine.addExtensionIfAbsent(GoalExtension.builder()
  *         .budget(70, 85)             // 预算提示阈值（验证器在本轮会话工作目录下执行）
  *         .build());                  // onAttach 内注册 /goal 命令
- * goal.addExecutor("web", id -> id.startsWith("web-"), (sid, prompt, locale) -> runRound(sid, prompt, locale));
  *
  * // SERVER 模式（runtimeMutable=false）下 build 之后不能再挂扩展，改在构建期挂：
  * GoalExtension goal = GoalExtension.builder().build();
@@ -69,12 +65,10 @@ import java.util.function.Predicate;
  * <p><b>单槽</b>：每个会话永远只有一个 goal；已有非终态 goal 时 {@code create} 返回 CONFLICT。
  * 状态以投影存放于会话快照，随对话持久化；对外只交只读快照 {@link GoalSnapshot}。</p>
  *
- * <p><b>执行器</b>：按注册顺序取首个认领者（谓词命中即认领，结论不穿透）；全部不认领时走缺省执行器
- * （{@code engine.handle(HarnessInput.ofProgram(..., "goal").locale(locale)).call()}）。结论语义见 {@link GoalOutcome}。
- * 会话忙由插件在调用执行器之前统一判定（{@code engine.isIdle}），宿主不提供忙判定。</p>
+ * <p><b>轮次</b>：经引擎的程序收件箱派发；忙时跳过，无宿主认领时由引擎无头执行。</p>
  *
  * <p><b>语言</b>：目标创建时记下用户的语言（{@link GoalSpec#locale}；{@code /goal} 命令取命令上下文的语言），
- * 随会话快照持久化。每轮提示词按它输出，并交给执行器写进本轮输入；没有时用引擎实例的语言。</p>
+ * 随会话快照持久化。每轮提示词按它输出，并把语言写进本轮输入；没有时用引擎实例的语言。</p>
  *
  * <p><b>开关语义</b>：{@link #setEnabled} 关闭时同时关闭模型工具与 /goal 命令，并停止全部调度
  * （goal 依赖 {@code goal_update} 声明完成，工具关了还继续跑只会空耗预算直到熔断）。</p>
@@ -184,7 +178,6 @@ public class GoalExtension extends AbsHarnessExtension {
         goalRuntime = new GoalRuntime(engine, budgetThresholds, stagnationThreshold,
                 maxConsecutiveErrors, validatorEnabled, registerDefaults);
         goalRuntime.configureValidation(policy, validatorTimeoutMs);
-        goalRuntime.setDefaultExecutor(defaultExecutor(engine));
         if (listener != null) {
             goalRuntime.addListener(listener);
         }
@@ -293,53 +286,7 @@ public class GoalExtension extends AbsHarnessExtension {
         }
     }
 
-    /**
-     * 缺省执行器：经唯一输入入口同步跑一轮（程序生成的 prompt 不解析命令与 @提及）。
-     *
-     * <p>本轮输入带上提示词的语言：协议指令、工具文案与提示词一致。</p>
-     *
-     * <p>token 与工具证据直接取自本次响应；失败抛给 goal（参与错误分级熔断），不吞掉。</p>
-     */
-    private static GoalExecutor defaultExecutor(HarnessEngine engine) {
-        return (sessionId, prompt, locale) -> {
-            AgentSession session = engine.getSessionOrNull(sessionId);
-            if (session == null) {
-                return GoalOutcome.skip("session not found");
-            }
-            InputOutcome outcome = engine.handle(HarnessInput.ofProgram(session, prompt, "goal").locale(locale));
-            if (outcome.getKind() != InputOutcome.Kind.TASK) {
-                // 忙 / 待审批（REJECTED）等未受理结局：本轮跳过，不计失败（goal 自己有重试节奏）
-                return GoalOutcome.skip(outcome.getRejectReason() != null
-                        ? outcome.getRejectReason().code() : "input not admitted: " + outcome.getKind());
-            }
-            ReActResponse response;
-            try {
-                response = outcome.call();
-            } catch (Exception | Error e) {
-                throw e;
-            } catch (Throwable e) {
-                throw new IllegalStateException(e.getMessage() != null ? e.getMessage() : e.toString(), e);
-            }
-            return GoalOutcome.done(response);
-        };
-    }
-
     // ==================== 装配期扩展点 ====================
-
-    /**
-     * 注册通道化执行器（按注册顺序认领，先于缺省执行器）。
-     *
-     * <p>谓词必须互斥（宿主应集中在单一所有权类，如 {@code SessionIdOwnership}）；多个谓词同时命中时
-     * 按注册顺序取首个并告警（每个命中组合一次）。</p>
-     *
-     * @param channel  通道名（日志与互斥告警用，如 "cli" / "web" / "desktop"）
-     * @param claim    认领谓词（sessionId → 是否本通道的会话）；null = 认领全部
-     * @param executor 执行器；通道此刻不能跑返回 {@link GoalOutcome#skip}，失败抛异常即可
-     */
-    public GoalExtension addExecutor(String channel, Predicate<String> claim, GoalExecutor executor) {
-        requireAttached().addExecutor(channel, claim, executor);
-        return this;
-    }
 
     /** 注册生命周期观察者（每次状态变更收到只读快照）。 */
     public GoalExtension addListener(GoalListener listener) {

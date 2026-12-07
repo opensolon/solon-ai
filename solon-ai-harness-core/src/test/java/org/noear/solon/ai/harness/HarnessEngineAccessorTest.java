@@ -118,6 +118,15 @@ class HarnessEngineAccessorTest {
         e.setSubagentDefaultConcurrency(2);
         assertEquals(2, e.getSubagentDefaultConcurrency());
 
+        // 后台任务连续自动唤醒上限：缺省 0（不限），运行期可改
+        assertEquals(0, e.getTaskTalent().getMaxConsecutiveWakes());
+        e.setTaskMaxConsecutiveWakes(3);
+        assertEquals(3, e.getTaskTalent().getMaxConsecutiveWakes());
+        e.setTaskMaxConsecutiveWakes(0);
+        assertEquals(0, e.getTaskTalent().getMaxConsecutiveWakes());
+        assertThrows(IllegalArgumentException.class, () -> e.setTaskMaxConsecutiveWakes(-1));
+        e.setTaskMaxConsecutiveWakes(3);
+
         // 旧名 @Deprecated 桥接：必须与新名同效
         e.setSubagentDefaultConcurrency(3);
         assertEquals(3, e.getSubagentDefaultConcurrency());
@@ -600,7 +609,9 @@ class HarnessEngineAccessorTest {
         List<String> delegated = Arrays.asList(
                 "addMcpServer", "getMcpServer", "refreshMcpServer", "removeMcpServer",
                 "addApiServer", "getApiServer", "refreshApiServer", "removeApiServer",
-                "addLspServer", "removeLspServer");
+                "addLspServer", "removeLspServer",
+                // 程序派发器由 ProgramInboxTest / HarnessHostContractTest 覆盖
+                "addProgramDispatcher");
 
         List<String> missing = expected.stream()
                 .filter(n -> !delegated.contains(n))
@@ -613,6 +624,7 @@ class HarnessEngineAccessorTest {
     /** 本类用例已覆盖的公开配置方法（用于上面的巡检比对） */
     private static final List<String> SWEEP_COVERED = Arrays.asList(
             "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setSubagentDefaultConcurrency",
+            "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
             "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount", "setMemorySummaryLength",
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
             "setHitlEnabled", "setSubagentEnabled", "setBashAsyncEnabled", "setSessionWindowSize",

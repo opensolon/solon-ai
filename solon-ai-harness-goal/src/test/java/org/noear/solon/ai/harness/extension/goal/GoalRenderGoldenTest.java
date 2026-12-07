@@ -6,6 +6,10 @@ import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.FunctionTool;
+import org.noear.solon.ai.agent.react.ReActInterceptor;
+import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.react.ReActOptionsAmend;
+import org.noear.solon.ai.harness.AbsHarnessExtension;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.command.Command;
 import org.noear.solon.ai.harness.command.builtin.Fakes;
@@ -82,9 +86,9 @@ public class GoalRenderGoldenTest {
         HarnessEngine engine = engine(ws, sessions, locale, null);
         List<String> prompts = new ArrayList<>();
         GoalRuntime rt = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
-        rt.addExecutor("t", null, (sid, p, roundLocale) -> {
-            prompts.add(p);
-            return GoalOutcome.done("ok", true, 0);
+        engine.addProgramDispatcher("t", null, input -> {
+            prompts.add(input.getText());
+            throw new IllegalStateException("probe: stop before admission");
         });
 
         out.put("prompt_full_first" + suffix, round(rt, sessions, prompts, "p1", "修复登录缺陷", gs -> {
@@ -117,10 +121,6 @@ public class GoalRenderGoldenTest {
 
         // 完整模式下的「紧急」提示：只有紧急阈值低于 70% 时才会出现（默认 85% 时已进入精简模式）
         GoalRuntime urgentRt = new GoalRuntime(engine, new BudgetThresholds(50, 60), 3, 3, false);
-        urgentRt.addExecutor("t", null, (sid, p, roundLocale) -> {
-            prompts.add(p);
-            return GoalOutcome.done("ok", true, 0);
-        });
         out.put("prompt_full_urgent" + suffix, round(urgentRt, sessions, prompts, "p3u", "修复登录缺陷", gs -> {
             gs.setMaxTokens(100_000);
             gs.addTokens(65_000);
@@ -175,29 +175,35 @@ public class GoalRenderGoldenTest {
 
     private void renderRoundRecords(Map<String, String> out, Path ws, Locale locale, String suffix) throws Throwable {
         Map<String, AgentSession> sessions = new ConcurrentHashMap<>();
-        HarnessEngine engine = engine(ws, sessions, locale, null);
-
-        // 有执行器但都不认领
-        GoalRuntime unclaimed = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
-        unclaimed.addExecutor("t", sid -> false, (sid, p, roundLocale) -> GoalOutcome.done("ok", true, 0));
-        AgentSession s1 = sessions.computeIfAbsent("r1", InMemoryAgentSession::of);
-        unclaimed.attach(s1, "修复登录缺陷", 0, 0, 0);
-        unclaimed.runRound(s1);
-        out.put("record_unclaimed" + suffix, unclaimed.state(s1).getLastResult());
-
-        // 声明完成但本轮没有工具证据
-        GoalRuntime[] holder = new GoalRuntime[1];
-        AgentSession s2 = sessions.computeIfAbsent("r2", InMemoryAgentSession::of);
-        holder[0] = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
-        holder[0].addExecutor("t", null, (sid, p, roundLocale) -> {
-            Goal gs = holder[0].state(s2);
-            gs.achieve();
-            holder[0].commit(s2, gs);
-            return GoalOutcome.done("done", false, 0);
-        });
-        holder[0].attach(s2, "创建 hello.txt 文件", 0, 0, 0);
-        holder[0].runRound(s2);
-        out.put("record_completion_rejected" + suffix, holder[0].state(s2).getLastResult());
+        try (GoalInboxFixture model = new GoalInboxFixture()) {
+            GoalRuntime[] holder = new GoalRuntime[1];
+            HarnessEngine engine = HarnessEngine.of(ws.toString(), ws.resolve("home").toString())
+                    .sessionProvider((id, parent, create) -> create
+                            ? sessions.computeIfAbsent(id, InMemoryAgentSession::of) : sessions.get(id))
+                    .locale(locale).modelAdd(model.model()).extensionAdd(new AbsHarnessExtension() {
+                        @Override
+                        public void onRequestAssemble(HarnessEngine engine, String name, boolean delegated,
+                                                      ReActOptionsAmend options) {
+                            options.interceptorAdd(new ReActInterceptor() {
+                                @Override
+                                public void onAgentEnd(ReActTrace trace) {
+                                    Goal gs = holder[0].state(trace.getSession());
+                                    gs.achieve();
+                                    holder[0].commit(trace.getSession(), gs);
+                                }
+                            });
+                        }
+                    }).build();
+            try {
+                AgentSession session = engine.getSession("r2");
+                holder[0] = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
+                holder[0].attach(session, "创建 hello.txt 文件", 0, 0, 0);
+                holder[0].runRound(session);
+                out.put("record_completion_rejected" + suffix, holder[0].state(session).getLastResult());
+            } finally {
+                engine.shutdown();
+            }
+        }
     }
 
     // ==================== 工具（请求语言 / __locale） ====================

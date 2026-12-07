@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.harness;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,11 +41,13 @@ import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.harness.agent.*;
+import org.noear.solon.ai.harness.agent.TaskCompletionDelivery;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.command.Command;
 import org.noear.solon.ai.harness.command.CommandRegistry;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOutcome;
+import org.noear.solon.ai.harness.input.RejectReason;
 import org.noear.solon.ai.harness.hitl.BashToolStrategy;
 import org.noear.solon.ai.harness.hitl.RememberedApprovals;
 import org.noear.solon.ai.harness.permission.PermissionContext;
@@ -87,6 +90,10 @@ import org.noear.solon.ai.talents.web.WebfetchTalent;
 import org.noear.solon.ai.talents.web.WebsearchTalent;
 import org.noear.solon.core.util.Assert;
 import org.noear.solon.lang.Nullable;
+import org.noear.solon.ai.harness.inbox.ProgramDispatcher;
+import org.noear.solon.ai.harness.inbox.ProgramRound;
+import org.noear.solon.ai.harness.inbox.RoundResult;
+import org.noear.solon.lang.Internal;
 import org.noear.solon.lang.Preview;
 import org.noear.solon.net.http.HttpUtils;
 import org.slf4j.Logger;
@@ -158,6 +165,7 @@ public class HarnessEngine {
     private final InputPipeline inputPipeline;
     /** 会话控制面（admit/status/isIdle/中断第一段的实现）。 */
     private final SessionControl sessionControl;
+    private final ProgramInbox programInbox;
 
     private final AgentManager agentManager;
 
@@ -363,7 +371,7 @@ public class HarnessEngine {
      * @since 4.2.0
      */
     public boolean isQuiescent() {
-        if (activeRuns.get() > 0 || hasLiveAdmission() || taskTalent.hasRunningSubtasks()) {
+        if (activeRuns.get() > 0 || hasLiveAdmission() || programInbox.hasWork() || taskTalent.hasRunningSubtasks()) {
             return false;
         }
 
@@ -429,6 +437,8 @@ public class HarnessEngine {
         if (closed.compareAndSet(false, true) == false) {
             return; // 幂等
         }
+
+        quietly("program inbox", programInbox::close);
 
         // 不判 isEnabled()：清理不得被开关阻止（与 removeExtension 同口径）
         for (HarnessExtension extension : attached) {
@@ -1319,6 +1329,22 @@ public class HarnessEngine {
         }
     }
 
+    /**
+     * 设置后台任务结果连续自动开通知轮的上限。
+     *
+     * <p>计数在用户输入时清零；达到上限后不再自动开轮，结果留在队列里，
+     * 下一次用户输入推理前送达。运行期修改对下一次开轮判断生效。</p>
+     *
+     * @param value 0 = 不限；null = 不修改；负数报错
+     * @since 4.2.1
+     */
+    public void setTaskMaxConsecutiveWakes(Integer value) {
+        assertMutable("setTaskMaxConsecutiveWakes");
+        if (value != null) {
+            taskTalent.setMaxConsecutiveWakes(value);
+        }
+    }
+
     public void setBashAsyncEnabled(Boolean bashAsyncEnabled) {
         assertMutable("setBashAsyncEnabled");
         options.setBashAsyncEnabled(bashAsyncEnabled);
@@ -1862,10 +1888,12 @@ public class HarnessEngine {
         return null;
     }
 
-    private HarnessEngine(HarnessOptions options) {
+    private HarnessEngine(HarnessOptions options, Builder builder) {
         this.options = options;
         this.sessionControl = new SessionControl(this, options, options.commandRegistry);
         this.inputPipeline = new InputPipeline(this, options, sessionControl);
+        this.programInbox = new ProgramInbox(this, sessionControl, builder.programDispatchTimeoutMs,
+                builder.programSweepIntervalMs, builder.programMaxQueuedPerSession, builder.programHeadlessMaxThreads);
 
         //上下文压缩拦截器默认处理
         if (options.getCompressionInterceptor() == null) {
@@ -1924,7 +1952,8 @@ public class HarnessEngine {
         //经工作区来源读取（可以是本地目录，也可以是数据库等实现），每次运行现读进系统提示词，运行中途的变更由拦截器以消息追加
         this.projectRulesTalent = new ProjectRulesTalent(getWorkspaceSource(), options.getWorkspace());
         this.projectRulesTalent.setEnabled(options.isProjectRulesEnabled());
-        this.taskTalent = new TaskTalent(this, options.getTaskExecutor());
+        this.taskTalent = new TaskTalent(this, options.getTaskExecutor(), builder.taskCrossRound,
+                builder.taskCompletionDelivery, builder.taskMaxConsecutiveWakes);
         // 将配置面的默认并发推送到执行者（yaml / Builder / setter 三种入口都只写 options）
         this.taskTalent.setDefaultConcurrency(options.getSubagentDefaultConcurrency());
 
@@ -2082,6 +2111,7 @@ public class HarnessEngine {
         if (sessionId == null || sessionId.isEmpty()) {
             return;
         }
+        programInbox.remove(sessionId);
         sessionControl.removeSession(sessionId);
     }
 
@@ -2282,7 +2312,7 @@ public class HarnessEngine {
 
         // 与 targetAgent.prompt(prompt) 等价（ReActAgent 内部即 new ReActRequest(agent, prompt)），
         // 换成能携带受理占位的子类：handle 受理的 TASK 由请求自己在开流时释放占位。
-        return new AdmittedRequest(targetAgent, prompt, activeRuns, admissions, taskTalent)
+        return new AdmittedRequest(targetAgent, prompt, activeRuns, admissions, taskTalent, programInbox)
                 .options(o -> {
                     o.retryConfig(options.getModelRetries());
                     o.maxTurns(options.getMaxTurns());
@@ -2371,7 +2401,49 @@ public class HarnessEngine {
      * @param input 输入上下文（含命令上下文工厂，为空时使用缓冲式默认实现）
      */
     public InputOutcome handle(HarnessInput input) {
-        return inputPipeline.handle(input);
+        InputOutcome outcome = inputPipeline.handle(input);
+        if (outcome.getKind() == InputOutcome.Kind.TASK && !input.isProgram() && !input.isResume()
+                && !input.isHitlDecision() && !outcome.isCommand() && !outcome.isBesideRunning()
+                && outcome.getRequest() instanceof AdmittedRequest
+                && ((AdmittedRequest) outcome.getRequest()).hasAdmission()) {
+            // 占位尚未交给调用方：命令内部重入没有独立占位，积压中的真实用户消息则会在续发时受理。
+            taskTalent.onUserAdmitted(input.getSession());
+        }
+        return outcome;
+    }
+
+    /** 投递一轮程序输入；同一会话的待派发条目按 FIFO 处理。 */
+    @Preview("4.2")
+    public CompletableFuture<RoundResult> submitProgram(AgentSession session, ProgramRound round) {
+        return programInbox.offer(session, round);
+    }
+
+    /** 按注册顺序选择首个认领 sessionId 的宿主。channel 是宿主标识，不是输入来源过滤器。 */
+    @Preview("4.2")
+    public void addProgramDispatcher(String channel, @Nullable Predicate<String> claim, ProgramDispatcher dispatcher) {
+        programInbox.addDispatcher(channel, claim, dispatcher);
+    }
+
+    /** 宿主在调用 handle 前拒绝输入；无票据或票据不再等待受理时不处理。 */
+    @Internal
+    public void rejectProgramBeforeHandle(HarnessInput input, RejectReason reason) {
+        programInbox.finishBeforeHandle(input, ProgramInbox.result(RoundResult.Reason.DROPPED, "rejected:" + reason.code()));
+    }
+
+    /** 宿主在调用 handle 前遇到异常；不重派这次输入。 */
+    @Internal
+    public void failProgramBeforeHandle(HarnessInput input, Throwable error) {
+        programInbox.finishBeforeHandle(input, ProgramInbox.failed("not_started", error));
+    }
+
+    ProgramInbox programInbox() {
+        return programInbox;
+    }
+
+    /** 清空对话的命令在清除历史前撤回尚未运行的程序轮。 */
+    @Internal
+    public void clearPendingPrograms(AgentSession session) {
+        programInbox.cancelPending(session, "cleared", false);
     }
 
 
@@ -2516,6 +2588,70 @@ public class HarnessEngine {
     }
 
     public static class Builder {
+        private long programDispatchTimeoutMs = 30_000L;
+        private long programSweepIntervalMs = 2_000L;
+        private int programMaxQueuedPerSession = 32;
+        private int programHeadlessMaxThreads = 64;
+        private boolean taskCrossRound = true;
+        private TaskCompletionDelivery taskCompletionDelivery = TaskCompletionDelivery.WAKEUP;
+        private int taskMaxConsecutiveWakes;
+
+        /** 后台任务能否活过父代理本轮，默认开启。 */
+        public Builder taskCrossRound(boolean value) {
+            taskCrossRound = value;
+            return this;
+        }
+
+        /** 完成后尝试开程序轮，或仅留给下一次推理。 */
+        public Builder taskCompletionDelivery(TaskCompletionDelivery value) {
+            if (value == null) {
+                throw new IllegalArgumentException("taskCompletionDelivery is required");
+            }
+            taskCompletionDelivery = value;
+            return this;
+        }
+
+        /** 连续任务通知轮上限，0 表示不限。 */
+        public Builder taskMaxConsecutiveWakes(int value) {
+            if (value < 0) {
+                throw new IllegalArgumentException("taskMaxConsecutiveWakes must be >= 0");
+            }
+            taskMaxConsecutiveWakes = value;
+            return this;
+        }
+
+        public Builder programDispatchTimeoutMs(long value) {
+            if (value <= 0) {
+                throw new IllegalArgumentException("programDispatchTimeoutMs must be > 0");
+            }
+            programDispatchTimeoutMs = value;
+            return this;
+        }
+
+        public Builder programSweepIntervalMs(long value) {
+            if (value < 0) {
+                throw new IllegalArgumentException("programSweepIntervalMs must be >= 0");
+            }
+            programSweepIntervalMs = value;
+            return this;
+        }
+
+        public Builder programMaxQueuedPerSession(int value) {
+            if (value <= 0) {
+                throw new IllegalArgumentException("programMaxQueuedPerSession must be > 0");
+            }
+            programMaxQueuedPerSession = value;
+            return this;
+        }
+
+        /** 程序派发与无头执行共用的工作线程上限。 */
+        public Builder programHeadlessMaxThreads(int value) {
+            if (value <= 0) {
+                throw new IllegalArgumentException("programHeadlessMaxThreads must be > 0");
+            }
+            programHeadlessMaxThreads = value;
+            return this;
+        }
         private final HarnessOptions options;
         /** 部署模式预设在 build() 时合成；显式设过的字段不被预设覆盖 */
         private DeployMode deployMode;
@@ -3065,7 +3201,7 @@ public class HarnessEngine {
             }
             warnHitlMisconfigured(options);
 
-            HarnessEngine engine = new HarnessEngine(options);
+            HarnessEngine engine = new HarnessEngine(options, this);
 
             List<HarnessExtension> attached = new ArrayList<>();
             try {

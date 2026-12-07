@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 目标的语言：创建时记下（/goal 取命令上下文的语言），随快照持久化；
- * 每轮提示词、写入 lastResult 的系统说明、交给执行器（进而写进本轮输入）的语言都取它，没有时用引擎语言。
+ * 每轮提示词、写入 lastResult 的系统说明、写进本轮输入的语言都取它，没有时用引擎语言。
  *
  * <p>回归：Web 界面选英文后提交 {@code /goal ...}，引擎未配置语言（缺省中文），后台轮次却全是中文。</p>
  */
@@ -74,22 +74,22 @@ public class GoalLocaleTest {
     }
 
     @Test
-    public void roundPromptAndExecutorFollowTheGoalLocale() {
+    public void roundPromptAndInputFollowTheGoalLocale() {
         GoalExtension ext = goalExt();
-        engine(null, ext); // 引擎未配置语言：缺省中文
+        HarnessEngine engine = engine(null, ext); // 引擎未配置语言：缺省中文
         List<String> prompts = new CopyOnWriteArrayList<>();
         List<Locale> locales = new CopyOnWriteArrayList<>();
-        ext.addExecutor("t", null, (sid, prompt, locale) -> {
-            prompts.add(prompt);
-            locales.add(locale);
-            return GoalOutcome.done("ok", true, 0);
+        engine.addProgramDispatcher("t", null, input -> {
+            prompts.add(input.getText());
+            locales.add(input.getLocale());
+            throw new IllegalStateException("probe: stop before admission");
         });
 
         AgentSession s = session("s1");
         assertTrue(ext.create("s1", GoalSpec.of("Prepare a business plan").locale(Locale.ENGLISH).runNow(false)).isOk());
         ext.getGoalRuntime().runRound(s);
 
-        assertEquals(Arrays.asList(Locale.ENGLISH), locales, "执行器拿到目标的语言");
+        assertEquals(Arrays.asList(Locale.ENGLISH), locales, "程序轮输入带有目标的语言");
         String prompt = prompts.get(0);
         assertTrue(prompt.contains(GoalI18n.fmt(Locale.ENGLISH, GoalI18nKeys.GOAL_PROMPT_FULL_CONTINUATION,
                 "objective", "Prepare a business plan")), prompt);
@@ -99,11 +99,11 @@ public class GoalLocaleTest {
     @Test
     public void goalWithoutLocaleFollowsTheEngine() {
         GoalExtension ext = goalExt();
-        engine(Locale.ENGLISH, ext);
+        HarnessEngine engine = engine(Locale.ENGLISH, ext);
         List<Locale> locales = new CopyOnWriteArrayList<>();
-        ext.addExecutor("t", null, (sid, prompt, locale) -> {
-            locales.add(locale);
-            return GoalOutcome.done("ok", true, 0);
+        engine.addProgramDispatcher("t", null, input -> {
+            locales.add(input.getLocale());
+            throw new IllegalStateException("probe: stop before admission");
         });
 
         AgentSession s = session("s1");
@@ -114,20 +114,7 @@ public class GoalLocaleTest {
     }
 
     @Test
-    public void roundRecordsFollowTheGoalLocale() {
-        HarnessEngine engine = engine(null);
-        GoalRuntime rt = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
-        rt.addExecutor("t", sid -> false, (sid, p, locale) -> GoalOutcome.done("ok", true, 0));
-
-        AgentSession s = session("r1");
-        rt.attach(s, "Fix the login bug", null, 0, 0, 0, Locale.ENGLISH);
-        rt.runRound(s);
-        assertEquals("error [no-executor]: " + GoalI18n.get(Locale.ENGLISH, GoalI18nKeys.GOAL_ROUND_UNCLAIMED),
-                rt.state(s).getLastResult());
-    }
-
-    @Test
-    public void defaultExecutorPutsTheLocaleOnTheInput() {
+    public void headlessRoundPutsTheLocaleOnTheInput() {
         List<Locale> seen = new CopyOnWriteArrayList<>();
         AbsHarnessExtension probe = new AbsHarnessExtension() {
             @Override
@@ -144,7 +131,7 @@ public class GoalLocaleTest {
         AgentSession s = session("s1");
         assertTrue(ext.create("s1", GoalSpec.of("Prepare a business plan").locale(Locale.ENGLISH).runNow(false)).isOk());
         ext.getGoalRuntime().runRound(s);
-        assertEquals(Arrays.asList(Locale.ENGLISH), seen, "缺省执行器把语言写进本轮输入");
+        assertEquals(Arrays.asList(Locale.ENGLISH), seen, "无头轮次把语言写进本轮输入");
     }
 
     @Test
@@ -185,17 +172,17 @@ public class GoalLocaleTest {
         GoalRuntime rt = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
         List<Locale> locales = new CopyOnWriteArrayList<>();
         List<String> prompts = new CopyOnWriteArrayList<>();
-        rt.addExecutor("t", null, (sid, prompt, locale) -> {
-            prompts.add(prompt);
-            locales.add(locale);
-            return GoalOutcome.done("ok", true, 0);
+        engine.addProgramDispatcher("t", null, input -> {
+            prompts.add(input.getText());
+            locales.add(input.getLocale());
+            throw new IllegalStateException("probe: stop before admission");
         });
 
         AgentSession s = session("p1");
         rt.attach(s, "Fix the login bug", null, 0, 0, 0, Locale.CHINA);
         rt.runRound(s);
 
-        // 补丁指定语言：改成它，下一轮的提示词与执行器语言都跟着变
+        // 补丁指定语言：改成它，下一轮的提示词与输入语言都跟着变
         rt.apply(s, rt.state(s), GoalPatch.create().locale(Locale.ENGLISH));
         assertEquals(Locale.ENGLISH, rt.state(s).getLocale());
         rt.runRound(s);
@@ -221,9 +208,9 @@ public class GoalLocaleTest {
         HarnessEngine engine = engine(Locale.ENGLISH);
         GoalRuntime rt = new GoalRuntime(engine, BudgetThresholds.defaults(), 3, 3, false);
         List<Locale> locales = new CopyOnWriteArrayList<>();
-        rt.addExecutor("t", null, (sid, prompt, locale) -> {
-            locales.add(locale);
-            return GoalOutcome.done("ok", true, 0);
+        engine.addProgramDispatcher("t", null, input -> {
+            locales.add(input.getLocale());
+            throw new IllegalStateException("probe: stop before admission");
         });
 
         AgentSession s = session("p3");

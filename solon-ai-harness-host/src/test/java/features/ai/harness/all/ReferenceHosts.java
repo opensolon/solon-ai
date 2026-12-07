@@ -172,6 +172,14 @@ final class ReferenceHosts {
         }
 
         @Override
+        public void taskHeld(String tenant, String sessionId, List<Map<String, Object>> report) {
+            // 无状态文本宿主：按受理时记住的回复路由，发一句「结果待送达」，不累积状态
+            String chat = replyRoute.get(sessionId);
+            outbox.add((chat == null ? sessionId : chat) + ": background task finished"
+                    + " (" + report.size() + "), result delivered on your next message");
+        }
+
+        @Override
         public RunSink open(HostRun run) {
             typing.add(run.getSessionId());                                 // 打开「正在输入」提示
             return HostSink.super.open(run);

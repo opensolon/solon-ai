@@ -49,6 +49,9 @@ import org.noear.solon.ai.talents.cli.*;
 import org.noear.solon.ai.talents.gateway.McpGatewayTalent;
 import org.noear.solon.core.util.Assert;
 import org.noear.solon.lang.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.*;
 
 /**
@@ -62,7 +65,7 @@ import java.util.*;
  * @since 4.2.0
  */
 final class InputPipeline {
-    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(InputPipeline.class);
+    private static final Logger LOG = LoggerFactory.getLogger(InputPipeline.class);
 
     /**
      * 本线程上已受理（正在装配）的会话：命令内部再次调用 {@code handle} 时继承外层占位，
@@ -86,6 +89,35 @@ final class InputPipeline {
      */
     InputOutcome handle(HarnessInput input) {
         final AgentSession session = input.getSession();
+        ProgramInbox inbox = engine.programInbox();
+        Object ticket = input.getProgramTicket();
+        ProgramInbox.Attempt attempt = ticket == null ? null : inbox.claim(session, ticket);
+        if (ticket != null && attempt == null) {
+            return engine.isClosed() ? InputOutcome.rejected(RejectReason.ENGINE_CLOSED, null) : InputOutcome.ignored();
+        }
+
+        boolean task = false;
+        try {
+            InputOutcome outcome = handleDo(input, attempt);
+            task = outcome.getKind() == InputOutcome.Kind.TASK;
+            if (attempt != null && !task) {
+                inbox.notAdmitted(attempt, outcome);
+            }
+            return outcome;
+        } catch (RuntimeException | Error e) {
+            if (attempt != null) {
+                inbox.admissionFailed(attempt, e);
+            }
+            throw e;
+        } finally {
+            if (!task) {
+                inbox.pump(session);
+            }
+        }
+    }
+
+    private InputOutcome handleDo(HarnessInput input, ProgramInbox.Attempt attempt) {
+        final AgentSession session = input.getSession();
         final Map<AgentSession, Boolean> admittedOnThread = ADMITTED_ON_THREAD.get();
 
         if (engine.isClosed()) {
@@ -93,13 +125,16 @@ final class InputPipeline {
             return InputOutcome.rejected(RejectReason.ENGINE_CLOSED, null);
         }
 
+        if (attempt != null && admittedOnThread.containsKey(session)) {
+            return InputOutcome.rejected(RejectReason.BUSY, null);
+        }
         if (session == null || admittedOnThread.containsKey(session)) {
             // 无会话（如一次性摘要）或命令内部重入：不判定、不占位（afterRun 仍可用）
             InputOutcome scopeReject = precheckScope(input);
             if (scopeReject != null) {
                 return scopeReject;
             }
-            InputOutcome outcome = assemble(input);
+            InputOutcome outcome = assemble(input, null, null);
             AdmittedRequest admitted = admittedOf(outcome);
             return admitted == null ? outcome : outcome.admitted(false, null, null, admitted::addAfterRun);
         }
@@ -125,16 +160,31 @@ final class InputPipeline {
         }
 
         // ========== 0c. 受理判定（判定、占位、入积压同一把会话锁）==========
-        AdmissionDecision admission = sessionControl.admit(input);
+        AdmissionDecision admission = sessionControl.admit(input, attempt);
         if (admission.getOutcome() != null) {
             return admission.getOutcome();
         }
 
         final AdmissionGate.Hold hold = admission.getHold();
+        if (attempt != null) {
+            boolean valid;
+            try {
+                valid = attempt.canAssemble(hold) && attempt.rendered.isStillValid();
+            } catch (RuntimeException | Error e) {
+                hold.close();
+                throw e;
+            }
+            if (!valid || !attempt.canAssemble(hold)) {
+                hold.close();
+                engine.programInbox().stale(attempt);
+                return InputOutcome.ignored();
+            }
+        }
+
         InputOutcome outcome;
         admittedOnThread.put(session, Boolean.TRUE);
         try {
-            outcome = assemble(input);
+            outcome = assemble(input, attempt, hold);
         } catch (RuntimeException | Error e) {
             hold.close();
             throw e;
@@ -151,12 +201,23 @@ final class InputPipeline {
         if (hold.isAcquired()) {
             if (admitted != null) {
                 admitted.bind(hold);
-                discarder = admitted::release;
+                if (attempt != null) {
+                    admitted.bindProgram(attempt);
+                    final String agentName = outcome.getAgentName();
+                    if (!attempt.admitted(() -> rememberEffectiveAgent(session, agentName))) {
+                        admitted.release();
+                        return InputOutcome.ignored();
+                    }
+                }
+                discarder = admitted::discard;
             } else {
                 hold.close();
             }
         }
 
+        if (attempt != null && admitted == null && outcome.getKind() == InputOutcome.Kind.TASK) {
+            return InputOutcome.ignored();
+        }
         return outcome.admitted(admission.isBesideRunning(), dispatchOriginOf(admission.getDispatch()), discarder,
                 admitted == null ? null : admitted::addAfterRun);
     }
@@ -179,11 +240,15 @@ final class InputPipeline {
     /**
      * 装配（受理之后的五段处理）。
      */
-    private InputOutcome assemble(HarnessInput input) {
+    private InputOutcome assemble(HarnessInput input, ProgramInbox.Attempt attempt, AdmissionGate.Hold hold) {
         for(HarnessExtension extension: options.getExtensions()) {
             if (extension.isEnabled()) {
                 extension.onInput(engine, input);
             }
+        }
+
+        if (attempt != null && !attempt.canAssemble(hold)) {
+            return InputOutcome.ignored();
         }
 
         // 请求级作用域：受理前已预检（显式携带的原样、解析器的结果回写到输入）；
@@ -276,7 +341,9 @@ final class InputPipeline {
 
         // ========== 6. 请求装配 ==========
         String modelName = resolveSessionModelName(session, input.getSelectedModel());
-        rememberEffectiveAgent(session, agentName);
+        if (attempt == null) {
+            rememberEffectiveAgent(session, agentName);
+        }
         return InputOutcome.task(prompt, agentName, modelName,
                 assembleRequest(session, prompt, input, targetDef, scope));
     }

@@ -65,6 +65,10 @@ public class ClearCommand extends AbsCommand {
             engine.getTaskTalent().stopAll(session);
         }
 
+        if (engine != null) {
+            engine.clearPendingPrograms(session);
+        }
+
         // 上一轮的执行轨迹在会话上下文（内存）里，clear 只删消息与快照文件：不清掉的话宿主回放时会把它挂到清空后的对话上
         TraceUtil.removeCurrentTrace(session);
         session.clear();

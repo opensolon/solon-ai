@@ -183,6 +183,8 @@ class HarnessInputSubmitOptionsTest {
         Field resolved = HarnessInput.class.getDeclaredField("scopeResolved");
         resolved.setAccessible(true);
         resolved.setBoolean(src, true);
+        // @Internal 的派发票据：跨会话也必须随副本带走
+        src.programTicket(new Object());
 
         HarnessInput copy = src.copyFor(target);
         HarnessInput defaults = HarnessInput.of("hello @x");

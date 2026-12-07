@@ -51,7 +51,7 @@ class ExtensionBindingTest {
     }
 
     private static LoopExtension loop() {
-        return LoopExtension.builder().jobManager(null).defaultExecutor(false).build();
+        return LoopExtension.builder().jobManager(null).build();
     }
 
     private void assertOneEnginePerInstance(String name, HarnessExtension ext, String command) throws Exception {

@@ -48,6 +48,7 @@ import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.HarnessExtension;
+import org.noear.solon.ai.harness.TaskNoticeProgram;
 import org.noear.solon.ai.harness.i18n.HarnessI18n;
 import org.noear.solon.ai.harness.i18n.HarnessI18nKeys;
 import org.noear.solon.ai.harness.util.TraceUtil;
@@ -82,8 +83,7 @@ import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.Predicate;
+
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -101,8 +101,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>主代理自己 {@code task_wait}（不带 task_id 时等全部结束、一次返回）；</li>
  *   <li>本轮内：父代理每次推理前，把已结束、未取回的结果合成一条自动通知（user 角色，开头写明不是用户消息，
  *       metadata {@code source=}{@value #SOURCE_TASK_NOTICE}）追加到末尾；</li>
- *   <li>跨轮：宿主经 {@link #addWakeHandler} 认领了该会话时，后台任务在本轮结束后继续运行，结束时以同样的通知开一轮
- *       唤醒父代理。没有宿主认领（无头、SDK）时保持旧语义：这一轮结束（含异常退出、人工审批暂停）时未结束的一律取消（见 {@link #endRound}）。</li>
+ *   <li>跨轮：任务默认继续运行，完成后投递程序通知轮；静默模式、预算用尽或无人认领时，结果留给下一轮推理前送达。</li>
  * </ul>
  * <p>用户停止父会话时后台任务一并停下；进程重启不恢复。进度都留在子会话里，之后可带 task_id 接着做。</p>
  *
@@ -216,7 +215,7 @@ public class TaskTalent extends AbsTalent {
      * 结果不涉及任务时（找不到任务、没有可等的、等待中被停止）不带。</p>
      *
      * <p>与 {@link #META_SUBTASKS} 分开：宿主按后者展开子过程，task_wait / task_stop 不应展开。
-     * 后台任务完成通知的同一份数据交给唤醒处理器（{@link TaskWakeHandler#wake} 的 report）。</p>
+     * 后台任务完成通知的同一份数据由 {@link TaskNoticeEvent} 送出。</p>
      *
      * @since 4.2.1
      */
@@ -302,8 +301,10 @@ public class TaskTalent extends AbsTalent {
      */
     static final int RESULT_BATCH_CHARS = 24 * 1024;
 
-    /** 宿主注册的唤醒处理器（按注册顺序取首个认领者） */
-    private final List<WakeClaim> wakeHandlers = new CopyOnWriteArrayList<>();
+    private final boolean crossRound;
+    private final TaskCompletionDelivery completionDelivery;
+    /** 连续自动开通知轮的上限，0 = 不限；运行期可改，计数在用户输入时清零。 */
+    private volatile int maxConsecutiveWakes;
 
     private final HarnessEngine engine;
 
@@ -356,7 +357,16 @@ public class TaskTalent extends AbsTalent {
      * @since 4.2.0
      */
     public TaskTalent(HarnessEngine engine, ExecutorService sharedExecutor) {
+        this(engine, sharedExecutor, true, TaskCompletionDelivery.WAKEUP, 0);
+    }
+
+    @Internal
+    public TaskTalent(HarnessEngine engine, @Nullable ExecutorService sharedExecutor, boolean crossRound,
+                      TaskCompletionDelivery completionDelivery, int maxConsecutiveWakes) {
         this.engine = engine;
+        this.crossRound = crossRound;
+        this.completionDelivery = completionDelivery;
+        this.maxConsecutiveWakes = normalizeMaxConsecutiveWakes(maxConsecutiveWakes);
         if (sharedExecutor != null) {
             this.taskExecutor = sharedExecutor;
             this.ownsExecutor = false;
@@ -375,6 +385,28 @@ public class TaskTalent extends AbsTalent {
      */
     public void setDefaultConcurrency(int defaultConcurrency) {
         this.defaultConcurrency = normalizeDefaultConcurrency(defaultConcurrency);
+    }
+
+    /**
+     * 设置连续自动开通知轮的上限；下一次判断是否可以开轮时生效。
+     *
+     * @param maxConsecutiveWakes 0 = 不限；负数报错
+     * @since 4.2.1
+     */
+    public void setMaxConsecutiveWakes(int maxConsecutiveWakes) {
+        this.maxConsecutiveWakes = normalizeMaxConsecutiveWakes(maxConsecutiveWakes);
+    }
+
+    /** 连续自动开通知轮的上限，0 = 不限 */
+    public int getMaxConsecutiveWakes() {
+        return maxConsecutiveWakes;
+    }
+
+    private static int normalizeMaxConsecutiveWakes(int value) {
+        if (value < 0) {
+            throw new IllegalArgumentException("maxConsecutiveWakes must be >= 0");
+        }
+        return value;
     }
 
     /** 子代理默认并发上限（模型未配置时生效），恒为正整数 */
@@ -612,11 +644,15 @@ public class TaskTalent extends AbsTalent {
 
         final int cap = resolveConcurrency(concurrencyOf(sessionModel), defaultConcurrency);
         final boolean running = queue.submit(task, cap, taskExecutor);
-        // 结束时会话已空闲（任务跨轮存活）：唤醒父代理送达；轮次中交给推理前送达 / task_wait
-        task.result.whenComplete((v, e) -> wakeIfIdle(parentSession));
+        // 不按忙闲分流，忙时由收件箱保留，渲染时再查是否已取回。
+        task.result.whenComplete((v, e) -> {
+            if (queue.isTaken(task) && !task.ctx.isParentStopped()) {
+                offerNotice(parentSession, queue, task);
+            }
+        });
 
         ToolResult result = ToolResult.success(renderStarted(plan, running ? STATUS_RUNNING : STATUS_QUEUED,
-                wakeHandlerOf(parentSession) != null, ctx.locale));
+                crossRound, ctx.locale));
         result.metas().put(META_SUBTASKS, indexOf(plan));
         return result;
     }
@@ -798,11 +834,7 @@ public class TaskTalent extends AbsTalent {
     /**
      * 本会话的后台任务随父代理这一轮结束。重复调用无副作用。
      *
-     * <ul>
-     *   <li>没有宿主认领唤醒（{@link #addWakeHandler}）：未结束的一律停下（排队的不再启动），结果定为已取消；</li>
-     *   <li>有宿主认领：不停，任务继续跑（不再向已结束的这一轮转发事件），结束时唤醒父代理送达；
-     *       运行句柄已注销（引擎兜底那次）时，已结束、未取回的立即唤醒送达。</li>
-     * </ul>
+     * <p>默认任务继续跑，不再向已结束的流转发事件。显式关闭跨轮时停掉未结束的任务。</p>
      * <p>两种都把已结束任务的结果补回各自 task_start 的 {@link #META_SUBTASKS} 索引项并落父快照。</p>
      *
      * <p>两处调用：{@link #getInterceptor()} 在父代理运行结束时（落快照前，正常结束与人工审批暂停都走到这里）；
@@ -817,7 +849,7 @@ public class TaskTalent extends AbsTalent {
             return;
         }
 
-        if (wakeHandlerOf(parentSession) != null) {
+        if (crossRound) {
             closeRound(parentSession, queue);
         } else {
             stopAll(parentSession, false);
@@ -826,7 +858,7 @@ public class TaskTalent extends AbsTalent {
 
     /**
      * 停掉本会话全部后台任务：未结束的停下（排队的不再启动），结果定为已取消、不再唤醒；结果补回索引项并落父快照。
-     * 重复调用无副作用。轮次结束（没有宿主认领唤醒时）与清空会话（{@code /clear}：任务跨轮存活时会话空闲也可能还有任务在跑，
+     * 重复调用无副作用。轮次结束（不跨轮时）与清空会话（{@code /clear}：任务跨轮存活时会话空闲也可能还有任务在跑，
      * 不停的话结束时会把结果送进刚清空的对话、并把子会话写回来）都走这里。
      *
      * <p>本方法（供清空会话等宿主操作用）停下后还会等子代理线程退出（合计最多 {@link #SETTLE_WAIT_MS}）：
@@ -925,14 +957,6 @@ public class TaskTalent extends AbsTalent {
 
     private final ReActInterceptor roundInterceptor = new AbsReActInterceptor() {
         @Override
-        public void onAgentStart(ReActTrace trace) {
-            SubTaskQueue<AsyncTask> queue = SubTaskQueue.of(trace.getSession(), false);
-            if (queue != null) {
-                queue.openRound();
-            }
-        }
-
-        @Override
         public void onReasonStart(ReActTrace trace, StringBuilder systemPromptBuf) {
             deliverFinished(trace);
         }
@@ -944,8 +968,7 @@ public class TaskTalent extends AbsTalent {
     };
 
     /**
-     * 任务跨轮存活时的轮次结束：不停任务，还在跑的不再向这一轮转发事件；已结束的补索引；
-     * 会话已空闲（引擎兜底那次）时把已结束、未取回的唤醒送达。
+     * 任务跨轮存活时的轮次结束：不停任务，还在跑的不再向这一轮转发事件；已结束的补索引。
      */
     private void closeRound(AgentSession parentSession, SubTaskQueue<AsyncTask> queue) {
         final List<AsyncTask> tasks = queue.closeRound();
@@ -975,63 +998,26 @@ public class TaskTalent extends AbsTalent {
                 Thread.currentThread().interrupt();
             }
         }
-
-        wakeIfIdle(parentSession);
     }
 
     // ========== 完成通知与唤醒 ==========
 
-    /**
-     * 注册唤醒处理器：认领的会话里，后台任务在父代理本轮结束后继续运行，结束时以一条自动通知开一轮唤醒父代理
-     * （对齐 Claude Code 的后台子代理）。没有处理器认领的会话（无头、SDK）保持「本轮结束即取消」。
-     *
-     * <p>按注册顺序取首个认领者。同一引擎上挂了多个宿主时（Web、桌面、CLI），各自用认领谓词划分会话。
-     * L0 宿主 {@code HarnessHost} 开了后台轮次（{@code programRuns}）时自动注册。</p>
-     *
-     * @param channel 通道名（用于日志）
-     * @param claim   认领谓词（sessionId → 是否本通道的会话）；null = 认领全部。谓词抛异常按不命中计
-     * @param handler 唤醒处理器
-     * @since 4.2
-     */
-    public void addWakeHandler(String channel, @Nullable Predicate<String> claim, TaskWakeHandler handler) {
-        if (handler == null) {
-            return;
-        }
-        if (channel == null || channel.trim().isEmpty()) {
-            throw new IllegalArgumentException("channel must not be empty");
-        }
-        wakeHandlers.add(new WakeClaim(channel.trim(), claim, handler));
-    }
-
-    /** 认领该会话的唤醒处理器（null = 没有，后台任务随本轮结束取消） */
-    private @Nullable TaskWakeHandler wakeHandlerOf(@Nullable AgentSession session) {
-        if (session == null || wakeHandlers.isEmpty()) {
-            return null;
-        }
-        final String sessionId = session.getSessionId();
-        for (WakeClaim c : wakeHandlers) {
-            try {
-                if (c.claim == null || c.claim.test(sessionId)) {
-                    return c.handler;
-                }
-            } catch (Throwable e) {
-                LOG.debug("wake claim failed: channel={}, session={}", c.channel, sessionId, e);
+    /** 只有新用户任务真正受理才恢复预算；程序轮、审批及续流不清零。 */
+    @Internal
+    public void onUserAdmitted(@Nullable AgentSession session) {
+        SubTaskQueue<AsyncTask> queue = SubTaskQueue.of(session, false);
+        if (queue != null) {
+            synchronized (queue) {
+                queue.consecutiveWakes = 0;
             }
         }
-        return null;
     }
 
-    /** 唤醒处理器注册项（谓词可空 = 认领全部） */
-    private static final class WakeClaim {
-        final String channel;
-        final Predicate<String> claim;
-        final TaskWakeHandler handler;
-
-        WakeClaim(String channel, Predicate<String> claim, TaskWakeHandler handler) {
-            this.channel = channel;
-            this.claim = claim;
-            this.handler = handler;
-        }
+    /** 供调度器判断本会话是否还有跨轮任务（含排队）。 */
+    @Internal
+    public boolean hasRunningSubtasks(AgentSession session) {
+        SubTaskQueue<AsyncTask> queue = SubTaskQueue.of(session, false);
+        return getRunningSubtaskCount(session.getSessionId()) > 0 || (queue != null && queue.hasPending());
     }
 
     /**
@@ -1041,20 +1027,30 @@ public class TaskTalent extends AbsTalent {
      */
     private void deliverFinished(ReActTrace trace) {
         final SubTaskQueue<AsyncTask> queue = SubTaskQueue.of(trace.getSession(), false);
-        if (queue == null || trace.getWorkingMemory() == null || hasOpenToolCalls(trace)) {
+        if (queue == null || trace.getWorkingMemory() == null || hasOpenToolCalls(trace)
+                || (trace.getOptions() != null && trace.getOptions().isDeferredPromptPending())) {
             return;
         }
 
-        final List<AsyncTask> done = queue.collectDone(this::sizeOf, RESULT_BATCH_CHARS);
+        final List<AsyncTask> done = queue.collectDone(this::sizeOf, RESULT_BATCH_CHARS, TaskTalent::canNotify, true);
         if (done.isEmpty()) {
             return;
         }
 
-        final List<AsyncTask> rest = queue.uncollected();
-        final ChatMessage message = ChatMessage.ofUser(noticeText(queue, done, rest, HarnessI18n.localeOf(trace)));
-        message.addMetadata("source", SOURCE_TASK_NOTICE);
-        trace.getWorkingMemory().addMessage(message);
-        trace.pushAgentEvent(new TaskNoticeEvent(trace, noticeReport(queue, done, rest)));
+        final List<Map<String, Object>> report;
+        boolean appended = false;
+        try {
+            final List<AsyncTask> rest = queue.uncollected();
+            final ChatMessage message = ChatMessage.ofUser(noticeText(queue, done, rest, HarnessI18n.localeOf(trace)));
+            message.addMetadata("source", SOURCE_TASK_NOTICE);
+            report = noticeReport(queue, done, rest);
+            trace.getWorkingMemory().addMessage(message);
+            appended = true;
+        } finally {
+            // 正文未进入工作记忆时，把暂领的结果还给后续推理或主动取回。
+            queue.settleNotice(done, appended);
+        }
+        trace.pushAgentEvent(new TaskNoticeEvent(trace, report));
     }
 
     private int sizeOf(AsyncTask task) {
@@ -1095,52 +1091,119 @@ public class TaskTalent extends AbsTalent {
         return report;
     }
 
-    /**
-     * 会话空闲（父代理没有一轮在跑）时把已结束、未取回的结果唤醒送达。调用时机：任务结束（worker 线程）、
-     * 轮次结束且运行句柄已注销（引擎兜底）。会话有运行流（{@link SessionRuns#isBusy}）、已有唤醒在途时不动（留给推理前送达）；
-     * 处理器没受理（如待审批）时退回未取回，同样留给下一轮。
-     */
-    private void wakeIfIdle(AgentSession session) {
-        final TaskWakeHandler handler = wakeHandlerOf(session);
-        final SubTaskQueue<AsyncTask> queue = SubTaskQueue.of(session, false);
-        if (handler == null || queue == null || SessionRuns.isBusy(session)) {
+    /** 留待用户轮送达的报告：已完成未取回的按结果标记，其余按运行状态；不领取任何结果（调用方持有队列锁）。 */
+    private static List<Map<String, Object>> heldReport(SubTaskQueue<AsyncTask> queue) {
+        List<Map<String, Object>> report = new ArrayList<>();
+        List<AsyncTask> rest = new ArrayList<>();
+        for (AsyncTask task : queue.uncollected()) {
+            if (task.result.isDone()) {
+                if (canNotify(task)) {
+                    report.add(collectedItemOf(task));
+                }
+            } else {
+                rest.add(task);
+            }
+        }
+        if (report.isEmpty()) {
+            return report;
+        }
+        addPendingItems(report, queue, rest);
+        return report;
+    }
+
+    private static boolean canNotify(AsyncTask task) {
+        return !task.ctx.aborted && !isStopKind(task.plan.endFailureKind);
+    }
+
+    private boolean canWake(SubTaskQueue<AsyncTask> queue) {
+        return completionDelivery == TaskCompletionDelivery.WAKEUP && !engine.isClosed() && !wakeBudgetSpent(queue);
+    }
+
+    private boolean wakeBudgetSpent(SubTaskQueue<AsyncTask> queue) {
+        int limit = maxConsecutiveWakes;
+        return limit > 0 && queue.consecutiveWakes >= limit;
+    }
+
+    /** 仅入队，不等宿主受理；旧代的迟到投递不能领走新一轮的结果。 */
+    private void offerNotice(AgentSession session, SubTaskQueue<AsyncTask> queue, AsyncTask trigger) {
+        final long generation;
+        final int stopGen = trigger.ctx.stopGen;
+        List<Map<String, Object>> held = null;
+        synchronized (queue) {
+            if (queue.generation != trigger.queueGeneration || SessionRuns.isCancelledSince(session, stopGen)
+                    || !queue.uncollected().stream().anyMatch(t -> t.result.isDone() && t.ctx.stopGen == stopGen && canNotify(t))) {
+                return;
+            }
+            if (!canWake(queue)) {
+                // 只有「连续自动唤醒用完」才提示；QUIET 是宿主主动选择不开轮，引擎关闭时也不再通知。
+                if (completionDelivery == TaskCompletionDelivery.WAKEUP && !engine.isClosed() && wakeBudgetSpent(queue)) {
+                    held = heldReport(queue);
+                }
+                generation = -1;
+            } else {
+                generation = queue.generation;
+            }
+        }
+        if (generation < 0) {
+            if (held != null && held.isEmpty() == false) {
+                TaskNoticeProgram.held(engine, session, held);
+            }
             return;
         }
+        TaskNoticeProgram.offer(engine, session, SOURCE_TASK_NOTICE + ':' + generation + ':' + stopGen,
+                () -> renderNotice(session, queue, generation, stopGen));
+    }
 
-        final List<AsyncTask> done;
+    private TaskNoticeProgram.@Nullable Notice renderNotice(AgentSession session, SubTaskQueue<AsyncTask> queue,
+                                                          long generation, int stopGen) {
         synchronized (queue) {
-            if (queue.wakePending) {
-                return;
+            if (!canWake(queue) || !noticeIsCurrent(session, queue, generation, stopGen)) {
+                return null;
             }
-            // 随用户停止一起停下的不唤醒：用户刚按了停止，不能再自己开一轮来报「已取消」
-            for (AsyncTask task : queue.uncollected()) {
-                if (task.ctx.aborted && task.result.isDone()) {
-                    queue.collect(task);
-                }
-            }
-            done = queue.collectDone(this::sizeOf, RESULT_BATCH_CHARS);
+            List<AsyncTask> done = queue.collectDone(this::sizeOf, RESULT_BATCH_CHARS,
+                    t -> t.ctx.stopGen == stopGen && canNotify(t), true);
             if (done.isEmpty()) {
-                return;
+                return null;
             }
-            queue.wakePending = true;
-        }
-
-        final Locale locale = done.get(0).ctx.locale;
-        final List<AsyncTask> rest = queue.uncollected();
-        boolean accepted;
-        try {
-            accepted = handler.wake(session, noticeText(queue, done, rest, locale), noticeReport(queue, done, rest), locale);
-        } catch (Throwable e) {
-            LOG.warn("后台子任务完成通知唤醒失败: session={}, 原因: {}", session.getSessionId(), e.getMessage());
-            accepted = false;
-        }
-
-        if (accepted == false) {
-            synchronized (queue) {
-                queue.uncollect(done);
-                queue.wakePending = false;
+            try {
+                Locale locale = done.get(0).ctx.locale;
+                List<AsyncTask> rest = queue.uncollected();
+                List<Map<String, Object>> report = noticeReport(queue, done, rest);
+                return new TaskNoticeProgram.Notice(noticeText(queue, done, rest, locale), locale,
+                        () -> {
+                            synchronized (queue) {
+                                return noticeIsCurrent(session, queue, generation, stopGen)
+                                        && done.stream().noneMatch(t -> t.collected);
+                            }
+                        },
+                        () -> queue.settleNotice(done, false),
+                        trace -> {
+                            synchronized (queue) {
+                                // 正文已写入历史，不能再因停止而退回，否则后续推理会重复看到结果。
+                                queue.settleNotice(done, true);
+                                // 不限时也计数：运行期改成有限后立即按已发生的连续次数生效。
+                                if (queue.consecutiveWakes < Integer.MAX_VALUE) {
+                                    queue.consecutiveWakes++;
+                                }
+                            }
+                            try {
+                                trace.pushAgentEvent(new TaskNoticeEvent(trace, report));
+                                // 剩余批次可能早已结束，不会再有 worker 回调。
+                                offerNotice(session, queue, done.get(0));
+                            } catch (RuntimeException e) {
+                                LOG.warn("任务通知结算后的展示或续发失败: session={}", session.getSessionId(), e);
+                            }
+                        });
+            } catch (RuntimeException | Error e) {
+                queue.settleNotice(done, false);
+                throw e;
             }
         }
+    }
+
+    /** 队列锁内检查，阻止 clear 或停止之后的旧领取。 */
+    private static boolean noticeIsCurrent(AgentSession session, SubTaskQueue<AsyncTask> queue, long generation, int stopGen) {
+        return queue.generation == generation && !SessionRuns.isCancelledSince(session, stopGen);
     }
 
     /** 要续跑的任务正在后台排队或执行（新任务的 ID 是新生成的，不会撞上） */
@@ -1262,7 +1325,7 @@ public class TaskTalent extends AbsTalent {
     /**
      * task_start 的结果：任务标识与状态（运行中 / 排队中），加一句怎么取结果与本轮结束后怎么办
      *
-     * @param outlives 本轮结束后任务是否继续跑（有宿主认领唤醒）
+     * @param outlives 本轮结束后任务是否继续跑
      */
     private static String renderStarted(TaskPlan plan, String status, boolean outlives, Locale locale) {
         final String hint = STATUS_QUEUED.equals(status)

@@ -77,7 +77,6 @@ public final class GoalI18nKeys {
     public static final String GOAL_PROMPT_TRUNCATED = "goal.prompt.truncated";
 
     // ---- 轮次结果记录（引擎语言，写入 lastResult） ----
-    public static final String GOAL_ROUND_UNCLAIMED = "goal.round.unclaimed";
     public static final String GOAL_ROUND_COMPLETION_REJECTED = "goal.round.completion_rejected";
 
     // ---- 执行型目标关键词（识别时合并所有语言） ----

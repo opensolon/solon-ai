@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class LoopStoreMountTest {
     private static LoopExtension loaded(InMemoryMountSource source) {
-        LoopExtension ext = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        LoopExtension ext = LoopExtension.builder().jobManager(null)
                 .store(source, "loop").build();
         ext.scheduler().load();
         return ext;

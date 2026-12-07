@@ -75,6 +75,8 @@ class GoalScheduler {
     private final Map<String, Long> dueAt = new ConcurrentHashMap<>();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final AtomicInteger inflight = new AtomicInteger();
+    // 与 stopAll 串行登记等待线程，避免中断已被线程池复用的线程。
+    private final Set<Thread> workers = new HashSet<>();
     private final Object tickLock = new Object();
     private volatile boolean tickRegistered;
     private volatile ExecutorService roundPool;
@@ -232,10 +234,15 @@ class GoalScheduler {
         return !dueAt.isEmpty();
     }
 
-    /** 停止全部 goal 调度（扩展停用 / 摘除时）；线程池保留，可再次登记 */
+    /** 停止调度并取消等待中的投递；已经开流的轮次仍由引擎管理。 */
     void stopAll() {
-        dueAt.clear();
-        removeTickIfIdle();
+        synchronized (tickLock) {
+            dueAt.clear();
+            for (Thread worker : workers) {
+                worker.interrupt();
+            }
+            removeTickIfIdle();
+        }
     }
 
     /** 释放线程池（扩展摘除 / 引擎关闭时） */
@@ -348,7 +355,14 @@ class GoalScheduler {
     }
 
     private void runOnce(String sessionId, AgentSession session) {
+        Thread worker = Thread.currentThread();
         try {
+            synchronized (tickLock) {
+                if (!Long.valueOf(Long.MAX_VALUE).equals(dueAt.get(sessionId))) {
+                    return;
+                }
+                workers.add(worker);
+            }
             boolean canContinue = goalRuntime.runRound(session);
             if (!canContinue) {
                 Goal latest = goalRuntime.state(session);
@@ -359,6 +373,9 @@ class GoalScheduler {
         } catch (Throwable e) {
             LOG.error("Goal round '{}' failed: {}", sessionId, e.getMessage());
         } finally {
+            synchronized (tickLock) {
+                workers.remove(worker);
+            }
             running.remove(sessionId);
             inflight.decrementAndGet();
             // 仍登记（未被注销）时排下一轮

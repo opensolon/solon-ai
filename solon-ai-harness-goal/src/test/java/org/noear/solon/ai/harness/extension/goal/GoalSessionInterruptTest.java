@@ -136,8 +136,8 @@ class GoalSessionInterruptTest {
         HarnessEngine engine = engine(ext);
         String sid = createGoal(ext, "s1");
         AgentSession session = sessions.get(sid);
-        // 执行器内模拟：轮次进行中用户点了停止，随后这一轮以异常结束（直接用引擎时被中断的 call() 会这样）
-        ext.addExecutor("test", null, (id, prompt, locale) -> {
+        // 已投递、尚未受理时用户点停止。
+        engine.addProgramDispatcher("test", null, input -> {
             engine.interrupt(session, InterruptMode.INTERRUPT_ALL);
             throw new IllegalStateException("interrupted");
         });
@@ -151,22 +151,4 @@ class GoalSessionInterruptTest {
         assertTrue(last == null || last.startsWith("error") == false, "不得用错误覆盖上一轮结果: " + last);
     }
 
-    @Test
-    void roundFailingWithoutInterruptIsStillCountedAsError() {
-        // 对照：未被暂停时，异常照常参与熔断计数
-        GoalExtension ext = GoalExtension.builder().jobManager(jobManager()).build();
-        engine(ext);
-        String sid = createGoal(ext, "s1");
-        AgentSession session = sessions.get(sid);
-        ext.addExecutor("test", null, (id, prompt, locale) -> {
-            throw new IllegalStateException("boom");
-        });
-
-        ext.getGoalRuntime().runRound(session);
-
-        Goal gs = ext.getGoalRuntime().state(session);
-        assertEquals(GoalStatus.PURSUING, gs.getStatus());
-        assertEquals(1, gs.getConsecutiveErrors());
-        assertTrue(gs.getLastResult().startsWith("error"), gs.getLastResult());
-    }
 }

@@ -1,5 +1,17 @@
 package org.noear.solon.ai.harness.extension.goal;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.noear.solon.ai.harness.HarnessEngine;
+import org.noear.solon.ai.harness.AbsHarnessExtension;
+import org.noear.solon.ai.harness.input.HarnessInput;
+import org.noear.solon.ai.agent.react.ReActOptionsAmend;
+import org.noear.solon.ai.agent.react.ReActInterceptor;
+import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.chat.message.ChatMessage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.session.InMemoryAgentSession;
@@ -19,43 +31,68 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * GoalRuntime 轮次执行与验证器链。
  *
- * <p>用真实执行通道（{@link GoalRuntime#addExecutor}）+ 内存会话驱动 runRound，覆盖守卫、预算收尾、
+ * <p>用真实执行通道（ProgramInbox）+ 内存会话驱动 runRound，覆盖守卫、预算收尾、
  * 完成复核、异常分级熔断与验证器链，不依赖 JobManager。</p>
  */
 class GoalRoundExecutionTest {
 
-    /** 记录每轮 prompt 并返回可编排结果的执行者。 */
-    private static class FakeBridge {
+    @TempDir Path workspace;
+    private GoalInboxFixture model;
+    private HarnessEngine harness;
+    private final AgentSession session = InMemoryAgentSession.of("sess-round");
+
+    @AfterEach
+    void close() {
+        if (harness != null) harness.shutdown();
+        if (model != null) model.close();
+    }
+
+    private class FakeBridge {
         final List<String> prompts = new ArrayList<>();
         GoalOutcome next = TestOutcomes.ofText("ok");
         Exception failure;
-        /** 轮次内回调：模拟 goal_update(complete) 在工具执行中把状态置为 ACHIEVED。 */
         Runnable duringRound;
-
-        final GoalExecutor handler = (sessionId, prompt, locale) -> {
-            prompts.add(prompt);
-            if (duringRound != null) {
-                duringRound.run();
-            }
-            if (failure != null) {
-                // 执行通道允许抛出任意异常，引擎按 ErrorClassifier 分级
-                throw new RuntimeException(failure);
-            }
-            return next;
-        };
     }
 
-    private static GoalRuntime engine(GoalExecutor handler, int maxErrors) {
-        GoalRuntime e = new GoalRuntime((org.noear.solon.ai.harness.HarnessEngine) null,
-                BudgetThresholds.defaults(), 3, maxErrors, false);
-        if (handler != null) {
-            e.addExecutor("test", null, handler);
+    private GoalRuntime engine(FakeBridge bridge, int maxErrors) {
+        if (bridge == null) {
+            return new GoalRuntime(null, BudgetThresholds.defaults(), 3, maxErrors, false);
         }
-        return e;
+        try {
+            model = new GoalInboxFixture();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        harness = HarnessEngine.of(workspace.toString(), workspace.resolve("home").toString())
+                .sessionProvider((id, parent, create) -> session)
+                .modelAdd(model.model()).extensionAdd(new AbsHarnessExtension() {
+                    @Override
+                    public void onInput(HarnessEngine engine, HarnessInput input) {
+                        bridge.prompts.add(input.getText());
+                        model.text = bridge.next.getText();
+                        model.tokens = bridge.next.getTokensUsed();
+                    }
+
+                    @Override
+                    public void onRequestAssemble(HarnessEngine engine, String name, boolean delegated,
+                                                  ReActOptionsAmend options) {
+                        options.interceptorAdd(new ReActInterceptor() {
+                            @Override
+                            public void onAgentEnd(ReActTrace trace) {
+                                if (bridge.duringRound != null) bridge.duringRound.run();
+                                if (bridge.failure != null) throw new IllegalStateException(bridge.failure);
+                                if (bridge.next.hasToolCalls()) {
+                                    trace.getWorkingMemory().addMessage(ChatMessage.ofTool("ok", "write", "stub"));
+                                }
+                            }
+                        });
+                    }
+                }).build();
+        return new GoalRuntime(harness, BudgetThresholds.defaults(), 3, maxErrors, false);
     }
 
-    private static AgentSession session() {
-        return InMemoryAgentSession.of("sess-round");
+    private AgentSession session() {
+        return session;
     }
 
     // ========== 守卫 ==========
@@ -63,36 +100,14 @@ class GoalRoundExecutionTest {
     @Test
     void runRoundReturnsFalseWithoutGoal() {
         FakeBridge fb = new FakeBridge();
-        assertFalse(engine(fb.handler, 3).runRound(session()));
+        assertFalse(engine(fb, 3).runRound(session()));
         assertTrue(fb.prompts.isEmpty());
-    }
-
-    @Test
-    void runRoundSkipsWhenNoHandlerRegistered() {
-        GoalRuntime e = engine(null, 3);
-        AgentSession s = session();
-        e.attach(s, "目标", 0, 0, 0);
-        assertFalse(e.runRound(s));
-    }
-
-    @Test
-    void runRoundDelegatesBusyCheckToSessionStatus() {
-        // 忙判定不再由宿主编个谓词注入，而是从会话快照派生（SessionStatus.isOccupied）。
-        // 引擎未注入时无法读取快照，因此不跳过——这是「委派」而非「缺省放行」：
-        // 真实宿主（GoalExtension）总是带着 engine，故生产路径恒走快照判定。
-        FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
-        AgentSession s = session();
-        e.attach(s, "目标", 0, 0, 0);
-
-        e.runRound(s);
-        assertEquals(1, fb.prompts.size(), "无 engine 时不拦截，说明判定确已委派给会话快照");
     }
 
     @Test
     void runRoundRejectsReentrantCall() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         e.attach(s, "目标", 0, 0, 0);
         // 模拟「上一轮仍在跑」的运行态标记
@@ -108,14 +123,14 @@ class GoalRoundExecutionTest {
     void runRoundExecutesAndIncrementsIteration() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.ofText("完成了第一步");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "目标", 0, 0, 0);
 
         assertTrue(e.runRound(s));
         assertEquals(1, gs.getCurrentIteration());
         // 执行者返回真实 GoalOutcome，token 直接来自结果（不再靠文本长度估算）
-        assertTrue(gs.getConsumedTokens() > 0);
+        assertEquals(fb.next.getTokensUsed(), gs.getConsumedTokens());
         assertEquals("完成了第一步", gs.getLastResult());
         assertEquals(1, fb.prompts.size());
         // 运行态标记必须清理，否则后续轮次永远被判重入
@@ -125,7 +140,7 @@ class GoalRoundExecutionTest {
     @Test
     void runRoundAccumulatesTokensAcrossRounds() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "目标", 0, 0, 0);
 
@@ -150,7 +165,7 @@ class GoalRoundExecutionTest {
     void runRoundRecordsStagnationOnRepeatedFingerprint() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.ofText(text(60));
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "目标", 0, 0, 0);
 
@@ -163,7 +178,7 @@ class GoalRoundExecutionTest {
     @Test
     void runRoundResetsStagnationWhenFingerprintChanges() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "目标", 0, 0, 0);
 
@@ -181,7 +196,7 @@ class GoalRoundExecutionTest {
     @Test
     void achievedGoalStopsRounds() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 0, 0, 0);
         gs.achieve();
@@ -194,7 +209,7 @@ class GoalRoundExecutionTest {
         FakeBridge fb = new FakeBridge();
         // 执行型目标 + 本轮无工具调用 → 完成声明被拒
         fb.next = TestOutcomes.ofText("我做完了");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "创建一份文件", 0, 0, 0);
         // 模拟模型在工具执行中调用 goal_update(complete)
@@ -209,10 +224,10 @@ class GoalRoundExecutionTest {
     void completionAcceptedWithToolEvidenceForActionGoal() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.of(true, 10, "已创建文件");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "创建一份文件", 0, 0, 0);
-        gs.achieve();
+        fb.duringRound = gs::achieve;
 
         assertFalse(e.runRound(s));
         assertEquals(GoalStatus.ACHIEVED, gs.getStatus());
@@ -222,7 +237,7 @@ class GoalRoundExecutionTest {
     void nonActionGoalNeedsNoEvidence() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.ofText("分析完毕");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 0, 0, 0);
         fb.duringRound = gs::achieve;
@@ -240,10 +255,10 @@ class GoalRoundExecutionTest {
      * 现在四个入口都必须显式提供，证据随返回值回流。</p>
      */
     @Test
-    void actionEvidenceComesFromHandlerResultNotSessionAttrs() {
+    void actionEvidenceComesFromRoundResultNotSessionAttrs() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.of(true, 7, "已写入");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         e.attach(s, "创建一份文件", 0, 0, 0);
 
@@ -265,7 +280,7 @@ class GoalRoundExecutionTest {
     void previousRoundEvidenceMustNotLeakIntoCurrentRound() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.of(true, 5, "第一轮确实执行了工具");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         e.attach(s, "创建一份文件", 0, 0, 0);
 
@@ -289,7 +304,7 @@ class GoalRoundExecutionTest {
     void absentToolEvidenceYieldsFalseNotNull() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.ofText("我只说了说");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         e.attach(s, "创建一份文件", 0, 0, 0);
 
@@ -305,7 +320,7 @@ class GoalRoundExecutionTest {
     void tokenBudgetExceededTriggersWrapUpAndStops() {
         FakeBridge fb = new FakeBridge();
         fb.next = TestOutcomes.ofText("最终总结");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 100, 0, 0);
         gs.addTokens(200); // 已超预算
@@ -320,7 +335,7 @@ class GoalRoundExecutionTest {
     @Test
     void iterationLimitStopsRounds() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 0, 0, 1);
         gs.setCurrentIteration(1);
@@ -334,7 +349,7 @@ class GoalRoundExecutionTest {
     @Test
     void durationBudgetExceededTriggersWrapUp() throws Exception {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         // maxDurationMs=1：attach 后已必然超时，无需改内部时间戳
         Goal gs = e.attach(s, "分析现状", 0, 1, 0);
@@ -348,99 +363,10 @@ class GoalRoundExecutionTest {
 
     // ========== 异常分级熔断 ==========
 
-    /**
-     * 无执行器认领时不得记 ok、不得清零熔断计数。
-     *
-     * <p>与 loop 侧「无认领不记 ok」同口径。若不拦住：目标看起来一直在跑（lastResult 有值、
-     * 时间戳在更新），实际什么都没做；更阴的是 {@code resetConsecutiveErrors()} 每轮把熔断计数清零，
-     * 于是异常分级熔断永远不触发。</p>
-     */
-    @Test
-    void unclaimedRoundMustNotRecordOkNorResetErrorCounter() {
-        // 先让一次真实失败把连续错误计数抬起来
-        FakeBridge fb = new FakeBridge();
-        fb.failure = new IllegalStateException("boom");
-        GoalRuntime e = engine(fb.handler, 99);
-        AgentSession s = session();
-        Goal gs = e.attach(s, "分析现状", 0, 0, 0);
-        e.runRound(s);
-        int errorsAfterFailure = gs.getConsecutiveErrors();
-        assertTrue(errorsAfterFailure > 0, "前置失败应抬升连续错误计数");
-
-        // 换成「不认领」的执行器：谓词不命中本会话，且没有内置兜底
-        GoalRuntime noClaim = new GoalRuntime((org.noear.solon.ai.harness.HarnessEngine) null,
-                BudgetThresholds.defaults(), 3, 99, false);
-        noClaim.addExecutor("web", id -> false, (sessionId, prompt, locale) -> TestOutcomes.ofText("不应执行"));
-        AgentSession s2 = session();
-        Goal gs2 = noClaim.attach(s2, "分析现状", 0, 0, 0);
-
-        assertNull(gs2.getLastResult(), "本轮不得产出结果文本");
-        noClaim.runRound(s2);
-
-        String last = gs2.getLastResult();
-        assertNotNull(last, "无认领必须给出可见说明，不能无交代");
-        assertFalse("ok".equals(last),
-                "无认领时不得记 ok：否则表现为「目标在跑、实际什么都没做」");
-        assertTrue(last.contains("no-executor"),
-                "应当把「无执行器认领」这一事实写进 lastResult，实际：" + last);
-        assertEquals(0, gs2.getConsecutiveErrors(), "未发生真实执行，不应有错误计数变化");
-        assertEquals(0, gs2.getCurrentIteration(), "无认领的一轮不得计入迭代");
-    }
-
-    /** skip：本通道认领但此刻不宜执行——不计错误、不推进、不改结果文本，目标保持活跃。 */
-    @Test
-    void skippedRoundKeepsStateUntouched() {
-        GoalRuntime e = engine((sessionId, prompt, locale) -> GoalOutcome.skip("terminal busy"), 3);
-        AgentSession s = session();
-        Goal gs = e.attach(s, "分析现状", 0, 0, 0);
-
-        assertTrue(e.runRound(s), "skip 后仍可继续下一轮");
-        assertNull(gs.getLastResult(), "skip 不写结果文本");
-        assertEquals(0, gs.getCurrentIteration(), "skip 不计入迭代");
-        assertEquals(0, gs.getConsecutiveErrors(), "skip 不计错误");
-        assertEquals(GoalStatus.PURSUING, gs.getStatus());
-    }
-
-    /** failed 与执行器返回 null 都按失败计（参与错误熔断），不再有「null = 穿透」。 */
-    @Test
-    void failedOrNullOutcomeCountsAsError() {
-        GoalRuntime e = engine((sessionId, prompt, locale) -> GoalOutcome.failed("upstream 500"), 99);
-        AgentSession s = session();
-        Goal gs = e.attach(s, "分析现状", 0, 0, 0);
-        e.runRound(s);
-        assertEquals(1, gs.getConsecutiveErrors());
-        assertTrue(gs.getLastResult().contains("upstream 500"), gs.getLastResult());
-
-        GoalRuntime n = engine((sessionId, prompt, locale) -> null, 99);
-        AgentSession s2 = session();
-        Goal gs2 = n.attach(s2, "分析现状", 0, 0, 0);
-        n.runRound(s2);
-        assertEquals(1, gs2.getConsecutiveErrors(), "返回 null 是编程错误，按失败处理");
-    }
-
-    /** 命中的首个执行器即本轮执行者：其 skip 不会被转交给后注册的执行器。 */
-    @Test
-    void firstClaimingExecutorIsFinalNoPassThrough() {
-        GoalRuntime e = engine(null, 3);
-        List<String> calls = new ArrayList<>();
-        e.addExecutor("a", id -> true, (sid, p, locale) -> {
-            calls.add("a");
-            return GoalOutcome.skip("busy");
-        });
-        e.addExecutor("b", id -> true, (sid, p, locale) -> {
-            calls.add("b");
-            return TestOutcomes.ofText("from-b");
-        });
-        AgentSession s = session();
-        e.attach(s, "分析现状", 0, 0, 0);
-        e.runRound(s);
-        assertEquals(java.util.Collections.singletonList("a"), calls);
-    }
-
     @Test
     void sameErrorTypeThreeTimesBlocks() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 99);
+        GoalRuntime e = engine(fb, 99);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 0, 0, 0);
 
@@ -455,7 +381,7 @@ class GoalRoundExecutionTest {
     @Test
     void nonRecoverableErrorBlocksAfterTwo() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 99);
+        GoalRuntime e = engine(fb, 99);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 0, 0, 0);
 
@@ -470,7 +396,7 @@ class GoalRoundExecutionTest {
     @Test
     void consecutiveErrorsThresholdBlocks() {
         FakeBridge fb = new FakeBridge();
-        GoalRuntime e = engine(fb.handler, 2);
+        GoalRuntime e = engine(fb, 2);
         AgentSession s = session();
         Goal gs = e.attach(s, "分析现状", 0, 0, 0);
 
@@ -487,7 +413,7 @@ class GoalRoundExecutionTest {
     void failedRoundClearsRunningFlag() {
         FakeBridge fb = new FakeBridge();
         fb.failure = new IllegalStateException("boom");
-        GoalRuntime e = engine(fb.handler, 3);
+        GoalRuntime e = engine(fb, 3);
         AgentSession s = session();
         e.attach(s, "分析现状", 0, 0, 0);
 

@@ -251,7 +251,8 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
             }
         } else {
             // 新任务（重置相关数据）
-            trace.reset(prompt);
+            // 尚未结算的程序正文既不写对话历史，也不进可续流的快照。
+            trace.reset(options.hasDeferredPromptMessages() ? prompt.copy().replaceMessages(null) : prompt);
             prompt.attrs().computeIfAbsent(ChatSession.ATTR_SESSIONID, (k) -> session.getSessionId());
 
             // 本轮记录到什么程度（团队成员不写会话，只记结论）
@@ -265,15 +266,8 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
                     && trace.getWorkingMemory().isEmpty()
                     && options.getSessionWindowSize() > 0;
 
-            //新的问题
-            for (ChatMessage message : prompt.getMessages()) {
-                message.addMetadata(AgentTrace.META_RUN_ID, trace.getRunId());
-                if (parentTeamTrace == null) {
-                    session.addMessage(message);
-                }
-
-                message.addMetadata(AgentTrace.META_FIRST, 1); //初心
-                trace.getWorkingMemory().addMessage(message);
+            if (!options.hasDeferredPromptMessages()) {
+                appendPromptMessages(trace, session, prompt, parentTeamTrace == null);
             }
 
             //更新下快照（记录上面的数据）
@@ -416,6 +410,17 @@ public class ReActAgent implements Agent<ReActRequest, ReActResponse> {
         }
 
         return assistantMessage;
+    }
+
+    static void appendPromptMessages(ReActTrace trace, AgentSession session, Prompt prompt, boolean record) {
+        for (ChatMessage message : prompt.getMessages()) {
+            message.addMetadata(AgentTrace.META_RUN_ID, trace.getRunId());
+            if (record) {
+                session.addMessage(message);
+            }
+            message.addMetadata(AgentTrace.META_FIRST, 1);
+            trace.getWorkingMemory().addMessage(message);
+        }
     }
 
     /**

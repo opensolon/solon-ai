@@ -66,7 +66,7 @@ class LoopStoreTest {
     }
 
     private LoopExtension loaded(java.util.function.Predicate<String> alive) {
-        LoopExtension ext = LoopExtension.builder().jobManager(null).defaultExecutor(false)
+        LoopExtension ext = LoopExtension.builder().jobManager(null)
                 .store(FileMountSource.of(dir), "loop").sessionAlive(alive).build();
         ext.scheduler().load();
         return ext;
