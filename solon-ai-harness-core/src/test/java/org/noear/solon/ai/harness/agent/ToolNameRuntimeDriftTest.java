@@ -51,7 +51,6 @@ class ToolNameRuntimeDriftTest {
         talents.put("webfetch", engine.getWebfetchTalent());
         talents.put("websearch", engine.getWebsearchTalent());
         talents.put("codesearch", engine.getCodeSearchTalent());
-        talents.put("memory", engine.getMemoryTalent());
         talents.put("task", engine.getTaskTalent());
         talents.put("mcp", engine.getMcpGatewayTalent());
         talents.put("openapi", engine.getOpenApiGatewayTalent());

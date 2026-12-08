@@ -1,0 +1,3 @@
+Tidy up long-term memory: merge duplicates, drop stale entries, repair the index and report
+/memory
+/memory <extra instructions>

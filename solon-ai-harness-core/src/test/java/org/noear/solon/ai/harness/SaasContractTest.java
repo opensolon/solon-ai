@@ -16,6 +16,9 @@ import org.noear.solon.ai.harness.input.RejectReason;
 import org.noear.solon.ai.harness.scope.InputScope;
 import org.noear.solon.ai.talents.cli.CommandResult;
 import org.noear.solon.ai.harness.spi.InputBacklog;
+import org.noear.solon.ai.mount.Mount;
+import org.noear.solon.ai.mount.MountType;
+import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.noear.solon.ai.harness.session.NotOwnerException;
 import org.noear.solon.ai.harness.session.SessionOwnership;
 import org.noear.solon.lang.Nullable;
@@ -332,7 +335,9 @@ class SaasContractTest {
         assertThrows(IllegalStateException.class, () -> engine.getAgentManager().addAgent(AgentDefinition.builder().name("z").build()));
         assertThrows(IllegalStateException.class, () -> engine.getAgentManager().addAgentIfAbsent(AgentDefinition.builder().name("z2").build()));
         assertThrows(IllegalStateException.class, () -> engine.toolPermissionReset(Collections.emptyList(), Collections.emptyList()));
-        assertThrows(IllegalStateException.class, () -> engine.setMemoryEnabled(true));
+        assertThrows(IllegalStateException.class, () -> engine.addMount(Mount.builder().alias("@late")
+                .type(MountType.FILES).source(new InMemoryMountSource()).build()));
+        assertFalse(engine.hasMount("@late"), "被锁拒绝时不得挂上");
         assertThrows(IllegalStateException.class, () -> engine.setSubagentDefaultConcurrency(2));
         assertThrows(IllegalStateException.class, () -> engine.setSkillDiscoveryEnabled(false));
         assertTrue(engine.getSkillTalent().isDiscoveryEnabled(), "被锁拒绝时不得改动");

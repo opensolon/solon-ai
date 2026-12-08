@@ -111,9 +111,6 @@ public class AgentFactory {
 
             for (String toolName : metadata.getTools()) {
                 for (String t1 : ToolName.expand(toolName)) {
-                    if (ToolName.isImplicitOnlyForMain(toolName, t1, isMain)) {
-                        continue;
-                    }
                     toolAddDo(engine, builder, terminalTalentProxy, metadata, t1, isMain);
                 }
             }
@@ -255,18 +252,6 @@ public class AgentFactory {
             //-------
 
 
-            case "memory": {
-                //未配置记忆来源时为 null（见 HarnessEngine 构建），跳过而不是挂空
-                //记忆没有专用工具：挂才能（规则 + 索引）与拦截器，读写靠通用文件工具（edit 连带 read / write，另加 rm）
-                HarnessMemory memory = engine.getMemory();
-                if (memory != null) {
-                    builder.defaultTalentAdd(memory.getTalent());
-                    builder.defaultInterceptorAdd(memory.getInterceptor(isMain));
-                    toolAddDo(engine, builder, terminalTalentProxy, metadata, "edit", isMain);
-                    toolAddDo(engine, builder, terminalTalentProxy, metadata, "rm", isMain);
-                }
-                break;
-            }
             case "code": {
                 builder.defaultTalentAdd(engine.getCodeTalent());
                 break;

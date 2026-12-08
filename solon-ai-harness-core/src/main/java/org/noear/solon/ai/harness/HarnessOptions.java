@@ -35,7 +35,6 @@ import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
 import org.noear.solon.ai.talents.lsp.LspServerParameters;
-import org.noear.solon.ai.talents.memory.MemoryScope;
 import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.talents.gateway.openapi.ApiSource;
@@ -95,15 +94,6 @@ class HarnessOptions implements NonSerializable {
     private volatile HistoryPolicy historyPolicy;
     private volatile double compressionMaxContextRatio = 0.8D;
     private volatile long compressionDefaultContextLength = 128_000L; //128k
-
-    // ========== 记忆 ==========
-    private volatile boolean memoryEnabled = true;
-    /** 每轮结束后的后台记忆提取（缺省关：每轮多一次模型调用） */
-    private volatile boolean memoryExtractEnabled = false;
-    /** 后台提取用的模型（为空时用本轮模型） */
-    private volatile String memoryExtractModel;
-    /** 后台提取的回合上限 */
-    private volatile int memoryExtractMaxTurns = 5;
 
     // ========== 安全与模式 ==========
     private volatile boolean sandboxEnabled = true;
@@ -191,12 +181,6 @@ class HarnessOptions implements NonSerializable {
     private ContextCompressionInterceptor compressionInterceptor;
     private StopLoopInterceptor stopLoopInterceptor;
     private HITLInterceptor hitlInterceptor;
-    /** 本工作区（项目）记忆来源（{@code @workspace-memory}）；与 memoryUserSource 都为 null 时不启用记忆 */
-    private MountSource memoryWorkspaceSource;
-    /** 跨项目的用户记忆来源（{@code @user-memory}） */
-    private MountSource memoryUserSource;
-    /** 各作用域索引加载上限（未设置的用 {@link MemoryScope} 缺省值） */
-    private final Map<MemoryScope, int[]> memoryIndexLimits = new EnumMap<>(MemoryScope.class);
     /** harness 状态数据来源（TODO 清单等会话级状态）；null = 工作区下的 harnessHome 目录。 */
     private volatile MountSource stateSource;
 
@@ -386,40 +370,6 @@ class HarnessOptions implements NonSerializable {
         if (compressionDefaultContextLength != null) {
             this.compressionDefaultContextLength = compressionDefaultContextLength;
         }
-    }
-
-    boolean isMemoryEnabled() {
-        return memoryEnabled;
-    }
-
-    void setMemoryEnabled(Boolean memoryEnabled) {
-        if (memoryEnabled != null) {
-            this.memoryEnabled = memoryEnabled;
-        }
-    }
-
-    boolean isMemoryExtractEnabled() {
-        return memoryExtractEnabled;
-    }
-
-    void setMemoryExtractEnabled(boolean memoryExtractEnabled) {
-        this.memoryExtractEnabled = memoryExtractEnabled;
-    }
-
-    String getMemoryExtractModel() {
-        return memoryExtractModel;
-    }
-
-    void setMemoryExtractModel(String memoryExtractModel) {
-        this.memoryExtractModel = memoryExtractModel;
-    }
-
-    int getMemoryExtractMaxTurns() {
-        return memoryExtractMaxTurns;
-    }
-
-    void setMemoryExtractMaxTurns(int n) {
-        this.memoryExtractMaxTurns = Math.max(1, n);
     }
 
     boolean isSandboxEnabled() {
@@ -875,30 +825,5 @@ class HarnessOptions implements NonSerializable {
 
     void setHitlInterceptor(HITLInterceptor hitlInterceptor) {
         this.hitlInterceptor = hitlInterceptor;
-    }
-
-    MountSource getMemoryWorkspaceSource() {
-        return memoryWorkspaceSource;
-    }
-
-    void setMemoryWorkspaceSource(MountSource memoryWorkspaceSource) {
-        this.memoryWorkspaceSource = memoryWorkspaceSource;
-    }
-
-    /** 各作用域索引加载上限（值为 {行数, 字符数}） */
-    Map<MemoryScope, int[]> getMemoryIndexLimits() {
-        return memoryIndexLimits;
-    }
-
-    void setMemoryIndexLimit(MemoryScope scope, int maxLines, int maxChars) {
-        memoryIndexLimits.put(scope, new int[]{maxLines, maxChars});
-    }
-
-    MountSource getMemoryUserSource() {
-        return memoryUserSource;
-    }
-
-    void setMemoryUserSource(MountSource memoryUserSource) {
-        this.memoryUserSource = memoryUserSource;
     }
 }

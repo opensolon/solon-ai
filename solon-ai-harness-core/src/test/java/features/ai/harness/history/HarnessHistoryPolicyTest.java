@@ -117,7 +117,6 @@ public class HarnessHistoryPolicyTest {
 
         return HarnessEngine.of(workspace.toString(), workspace.resolve("home").toString())
                 .sessionProvider((id, parentId, c) -> InMemoryAgentSession.of(id))
-                .memoryEnabled(false)
                 .toolsAdd(ToolName.TOOL_LS)
                 .modelAdd(model)
                 .defaultModel("fake");

@@ -1,6 +1,5 @@
 package org.noear.solon.ai.harness;
 
-import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,11 +49,10 @@ class HarnessEngineAccessorTest {
     @TempDir
     Path workspace;
 
-    /** 带模型 + 记忆方案的完整引擎：多数 setter 会连带操作 talent / 重建主代理，缺任一会 NPE */
+    /** 带模型的完整引擎：多数 setter 会连带操作 talent / 重建主代理，缺模型会 NPE */
     private HarnessEngine engine() {
         return HarnessEngine.of(workspace.toString(), null)
                 .sessionProvider((id, parentId, c) -> InMemoryAgentSession.of(id))
-                .memoryWorkspaceSource(new InMemoryMountSource())
                 .modelAdd(withEndpoint("acc"))
                 .defaultModel("acc")
                 .build();
@@ -135,13 +133,6 @@ class HarnessEngineAccessorTest {
         // 桥梁必须同步推送到执行者，否则只写 options 不生效
         assertEquals(3, e.getTaskTalent().getDefaultConcurrency());
 
-        e.setMemoryEnabled(false);
-        assertFalse(e.isMemoryEnabled());
-        e.setMemoryExtractEnabled(true);
-        assertTrue(e.isMemoryExtractEnabled());
-        e.setMemoryExtractModel("m");
-        assertEquals("m", e.getMemoryExtractModel());
-
         e.setSandboxEnabled(false);
         assertFalse(e.isSandboxEnabled());
         e.setSandboxAllowUserHome(false);
@@ -216,7 +207,6 @@ class HarnessEngineAccessorTest {
         assertEquals(12, e.getSessionWindowSize());
         assertEquals(0.75d, e.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(128_000L, e.getCompressionDefaultContextLength());
-        assertTrue(e.isMemoryEnabled());
         assertTrue(e.isSandboxEnabled());
         assertFalse(e.isHitlEnabled());
         assertTrue(e.isSubagentEnabled());
@@ -276,17 +266,6 @@ class HarnessEngineAccessorTest {
 
         e.removeModel("b");
         assertFalse(e.hasModel("b"));
-    }
-
-    @Test
-    void setMemoryEnabledToleratesMissingMemoryProvider() {
-        // 未配置记忆来源时 memoryTalent 为 null；开关只写配置，不抛 NPE
-        HarnessEngine e = bareEngine();
-
-        e.setMemoryEnabled(true);
-        assertTrue(e.isMemoryEnabled());
-        e.setMemoryEnabled(false);
-        assertFalse(e.isMemoryEnabled());
     }
 
     @Test
@@ -696,7 +675,6 @@ class HarnessEngineAccessorTest {
     private static final List<String> SWEEP_COVERED = Arrays.asList(
             "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setSubagentDefaultConcurrency",
             "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
-            "setMemoryEnabled", "setMemoryExtractEnabled", "setMemoryExtractModel",
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
             "setHitlEnabled", "setSubagentEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",

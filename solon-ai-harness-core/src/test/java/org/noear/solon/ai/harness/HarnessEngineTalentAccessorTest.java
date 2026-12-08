@@ -1,6 +1,5 @@
 package org.noear.solon.ai.harness;
 
-import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.AgentSession;
@@ -12,7 +11,6 @@ import org.noear.solon.ai.harness.input.HarnessInput;
 import java.nio.file.Path;
 import java.util.function.Predicate;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -38,7 +36,6 @@ class HarnessEngineTalentAccessorTest {
 
         return HarnessEngine.of(workspace.toString(), null)
                 .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id))
-                .memoryWorkspaceSource(new InMemoryMountSource())
                 .modelAdd(c)
                 .defaultModel("m")
                 .build();
@@ -53,7 +50,6 @@ class HarnessEngineTalentAccessorTest {
         assertNotNull(e.getTodoTalent());
         assertNotNull(e.getTaskTalent());
         assertNotNull(e.getCodeTalent());
-        assertNotNull(e.getMemoryTalent());
         assertNotNull(e.getCodeSearchTalent());
         assertNotNull(e.getClockTalent());
         assertNotNull(e.getWebsearchTalent());
@@ -66,16 +62,6 @@ class HarnessEngineTalentAccessorTest {
         assertNotNull(e.getAgentCatalog());
         assertNotNull(e.getAgentManager());
         assertNotNull(e.getCommandRegistry());
-    }
-
-    @Test
-    void memoryTalentIsNullWhenProviderAbsent() {
-        HarnessEngine e = HarnessEngine.of(workspace.toString(), null)
-                .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id))
-                .build();
-
-        // 未配置记忆来源时，记忆 talent 不装配（访问器返回 null）
-        assertNull(e.getMemoryTalent());
     }
 
     @Test

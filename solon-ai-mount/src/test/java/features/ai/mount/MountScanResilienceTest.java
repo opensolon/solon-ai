@@ -98,7 +98,7 @@ public class MountScanResilienceTest {
 
     /**
      * 构造真实布局的挂载根：root 下每个技能一个子目录，各自带 SKILL.md
-     * （发现阶段按 **\/SKILL.md 扫描，至少一层子目录才命中，与 /Users/noear/.agents/skills 形态一致）。
+     * （发现阶段按 **\/SKILL.md 扫描，至少一层子目录才命中，与 ~/.agents/skills 形态一致）。
      */
     private Path newSkillsRoot(String rootName, String skillName, String description) throws Exception {
         Path root = Files.createDirectories(tempDir.resolve(rootName));

@@ -22,7 +22,6 @@ import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOutcome;
-import org.noear.solon.ai.mount.source.InMemoryMountSource;
 
 import java.nio.file.Path;
 
@@ -54,7 +53,6 @@ class EffectiveAgentMemoryTest {
 
         return HarnessEngine.of(workspace.toString(), null)
                 .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id))
-                .memoryWorkspaceSource(new InMemoryMountSource())
                 .modelAdd(c)
                 .defaultModel("m")
                 .build();

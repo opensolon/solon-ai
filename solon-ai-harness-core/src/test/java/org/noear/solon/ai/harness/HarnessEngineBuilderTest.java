@@ -1,6 +1,5 @@
 package org.noear.solon.ai.harness;
 
-import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.react.ReActAgent;
@@ -33,7 +32,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -78,10 +76,6 @@ class HarnessEngineBuilderTest {
                 .compressionThreshold(0.4d)
                 .compressionDefaultContextLength(9_000L)
                 .cacheControl(new CacheControl())
-                .memoryEnabled(false)
-                .memoryExtractEnabled(true)
-                .memoryExtractModel("m2")
-                .memoryExtractMaxTurns(3)
                 .sandboxEnabled(false)
                 .sandboxAllowUserHome(false)
                 .sandboxSystemRestrict(true)
@@ -103,10 +97,6 @@ class HarnessEngineBuilderTest {
         assertEquals(0.4d, e.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(9_000L, e.getCompressionDefaultContextLength());
         assertNotNull(e.getCacheControl());
-        assertFalse(e.isMemoryEnabled());
-        assertTrue(e.isMemoryExtractEnabled());
-        assertEquals("m2", e.getMemoryExtractModel());
-        assertEquals(3, e.getMemoryExtractMaxTurns());
         assertFalse(e.isSandboxEnabled());
         assertTrue(e.isSandboxSystemRestrict());
         assertTrue(e.isHitlEnabled());
@@ -161,13 +151,11 @@ class HarnessEngineBuilderTest {
                 .hitlInterceptor(hitl)
                 .compressionInterceptor(compress)
                 .stopLoopInterceptor(stop)
-                .memoryWorkspaceSource(new InMemoryMountSource())
                 .build();
 
         assertSame(hitl, e.getHitlInterceptor());
         assertSame(compress, e.getCompressionInterceptor());
         assertSame(stop, e.getStopLoopInterceptor());
-        assertNotNull(e.getMemory());
         // 自定义的循环拦截器不替用户加排除项
         assertTrue(loopDetected(stop, TaskTalent.TOOL_TASK_WAIT));
     }

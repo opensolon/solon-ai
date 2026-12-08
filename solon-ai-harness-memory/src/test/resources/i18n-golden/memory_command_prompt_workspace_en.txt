@@ -1,0 +1,12 @@
+Tidy up the long-term memory (directories and file format are described in the Long-term Memory section), one directory at a time: `@workspace-memory/`
+
+- Use glob to list every `*.md` in the directory and compare it with that directory's `MEMORY.md`: find files missing from the index and index lines pointing to files that no longer exist; read the memory files as needed and review them one by one.
+- Merge duplicate or conflicting entries: keep one file and rewrite it with edit as the merged content, and rm the others (when old and new conflict, the newer wins).
+- Delete content that is stale or has no lasting value (records of completed work, information the repository already holds, things that only mattered to that conversation); convert relative dates to absolute dates.
+- Where a memory conflicts with AGENTS.md or CODE.md, those files win; do not modify them, only fix or delete the memory.
+- Finally rewrite each directory's `MEMORY.md`: one line per file, `- [Title](file.md) — hook`, no content; keep it within the load limit.
+- When done, report what you merged, deleted and which index lines you fixed, and why.
+
+No need to plan; just do it.
+
+Additional instructions: 删掉关于 JDK 的记忆

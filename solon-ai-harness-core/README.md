@@ -3,7 +3,7 @@
 `solon-ai-harness-core` 是 Solon AI 的 **Agent 运行时与编排容器**：把「ReAct 引擎 + 一组 Talent 能力 + 子代理体系 + 命令系统 + 安全策略」装配成一个可直接跑起来的 Agent（默认能力面向编码场景）。
 
 - 包名：`org.noear.solon.ai.harness`
-- 本模块**不依赖任何会话插件**；goal / queue / steer / loop 是独立模块，按需引入、构建期装配（§1.4）
+- 本模块**不依赖任何插件**；goal / queue / steer / loop / memory 是独立模块，按需引入、构建期装配（§1.4）
 
 本文只讲**引擎本身**：怎么构建、`HarnessInput` 怎么装配一份输入、`handle` 的两段式怎么用、以及各类场景的完整示例；命令、子代理、工具权限、扩展点、安全、模块结构与常见坑放在后几章。
 
@@ -16,7 +16,7 @@
 | [docs/SAAS.md](docs/SAAS.md) | 服务端（多租户）的引擎侧约定：隔离模型、`DeployMode.SERVER`、作用域、会话归属、存储、容量与上线清单 |
 | [docs/hitl.md](docs/hitl.md) | HITL 人工介入：权限规则、干预策略、决策 API |
 | [docs/I18n.md](docs/I18n.md) | 国际化：引擎与输入的语言、后台轮次与续流用什么语言、资源包、内置子代理多语言、测试 |
-| 插件 README | [goal](../solon-ai-harness-goal/README.md) · [queue](../solon-ai-harness-queue/README.md) · [steer](../solon-ai-harness-steer/README.md) · [loop](../solon-ai-harness-loop/README.md)（每份都有命令用法、门面 API 与注意事项） |
+| 插件 README | [goal](../solon-ai-harness-goal/README.md) · [queue](../solon-ai-harness-queue/README.md) · [steer](../solon-ai-harness-steer/README.md) · [loop](../solon-ai-harness-loop/README.md) · [memory](../solon-ai-harness-memory/README.md)（每份都有命令用法、门面 API 与注意事项） |
 
 ### 怎么读这份文档
 
@@ -47,8 +47,8 @@
 | 坐标 | 内容 | 适用 |
 |---|---|---|
 | `solon-ai-harness-core` | 引擎、输入、命令、权限、作用域、SPI | 只用引擎，或自己写插件 |
-| `solon-ai-harness-goal` / `-queue` / `-steer` / `-loop` | 单个插件（各自只依赖 core） | 按需挑选会话插件 |
-| `solon-ai-harness` | **聚合包**：只做引用（没有源码），一次引齐核心与四个会话插件 | 想要「一次引全」的应用 |
+| `solon-ai-harness-goal` / `-queue` / `-steer` / `-loop` / `-memory` | 单个插件（各自只依赖 core） | 按需挑选插件 |
+| `solon-ai-harness` | **聚合包**：只做引用（没有源码），一次引齐核心与全部插件 | 想要「一次引全」的应用 |
 
 ```xml
 <dependency>
@@ -100,12 +100,6 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 历史 | `compressionDefaultContextLength(Long)` | `128000` | 未知上下文长度时按此估算 |
 | 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor`：单一 `HierarchicalCompressionStrategy` 滚动摘要（摘要上限 2500 Token），压缩后总量目标为阈值 × `tokenTargetRatio`（默认 `0.3`），单条消息自动上限封顶 32K Token；要组合策略或改这些参数时自行装配 |
 | 历史 | `cacheControl(CacheControl)` | `null` | 提示词缓存控制（如 Anthropic 式缓存） |
-| 记忆 | `memoryWorkspaceSource(MountSource)` | — | 本工作区（项目）记忆来源，挂载为隐藏的 `@workspace-memory`；与 `memoryUserSource` 都不配置时没有记忆。索引上限用 `memoryIndexLimit(scope, 行数, 字符数)` |
-| 记忆 | `memoryUserSource(MountSource)` | — | 跨项目的用户记忆来源，挂载为隐藏的 `@user-memory` |
-| 记忆 | `memoryEnabled(Boolean)` | `true` | 长期记忆开关 |
-| 记忆 | `memoryExtractEnabled(boolean)` | `false` | 每轮结束后在后台自动提取记忆（每轮多一次模型调用） |
-| 记忆 | `memoryExtractModel(String)` | — | 后台提取用的模型（为空时用缺省模型） |
-| 记忆 | `memoryExtractMaxTurns(int)` | `5` | 后台提取的回合上限 |
 | 沙箱 | `sandboxEnabled(Boolean)` | `true` | 文件系统沙箱 |
 | 沙箱 | `sandboxAllowUserHome(Boolean)` | `false` | 允许访问用户主目录 |
 | 沙箱 | `sandboxSystemRestrict(Boolean)` | `true` | 禁止访问系统路径 |
@@ -122,7 +116,7 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 工具 | `bashAsyncEnabled(Boolean)` | `false` | Bash 异步执行 |
 | 重试 | `apiRetries` / `mcpRetries` / `modelRetries` | 各 `3` | OpenAPI / MCP / 模型调用重试次数 |
 | 资源 | `modelAdd(ChatConfig)` / `defaultModel(String)` | 空 | 模型与默认模型 |
-| 资源 | `extensionAdd(HarnessExtension)` | 空 | 扩展（§1.4 的四个插件也从这里装，§8） |
+| 资源 | `extensionAdd(HarnessExtension)` | 空 | 扩展（§1.4 的插件也从这里装，§8；长期记忆是插件 `MemoryExtension`，§1.6.1） |
 | 资源 | `mountAdd(Mount)` | — | 挂载（`@harness-agents` 内置挂载不可替换，会抛 `IllegalArgumentException`） |
 | 资源 | `mcpServerAdd(name, params)` | 空 | MCP 服务器 |
 | 资源 | `apiServerAdd(ApiSource)` | 空 | OpenAPI 来源（键为 `getDocUrl()`） |
@@ -196,10 +190,11 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/").stateSource(stateSrc) /* 
         .extensionAdd(new SteerExtension())                               // 运行中插话
         .extensionAdd(GoalExtension.builder().roundConcurrency(2).build()) // 按需
         .extensionAdd(LoopExtension.builder().store("loop").quota(sid -> 20).build())  // 按需；挂接时取引擎状态来源
+        .extensionAdd(MemoryExtension.builder().workspaceSource(memorySrc).build())     // 按需；长期记忆（§1.6.1）
         .build();
 ```
 
-插件自带的命令（`/goal`、`/queue`、`/steer`、`/loop`）在 `onAttach` 时注册；`/queue`、`/steer` 忙时旁路执行，`/goal`、`/loop` 忙时进积压或被拒绝。运行期 `engine.addExtensionIfAbsent(...)` 只在 `runtimeMutable` 时可用（STANDALONE 缺省；SERVER 下抛 `IllegalStateException`）。
+插件自带的命令（`/goal`、`/queue`、`/steer`、`/loop`、`/memory`）在 `onAttach` 时注册；`/queue`、`/steer` 忙时旁路执行，`/goal`、`/loop` 忙时进积压或被拒绝。运行期 `engine.addExtensionIfAbsent(...)` 只在 `runtimeMutable` 时可用（STANDALONE 缺省；SERVER 下抛 `IllegalStateException`）。
 
 装配之后，核心里能读到的公共事实（宿主配置面板常用的那几项）：
 
@@ -268,28 +263,20 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 - **只管项目各层这一通用约定**：用户级规范（如 `~/.xxx/AGENTS.md`）、工具专属目录里的规范、配置里的 instructions 等位置因产品而异，框架不读，由宿主自行读取后并入 `systemPrompt`。
 - 这里的「规范」指项目说明（Project rules），与权限规则（`permissionRuleAdd`）无关，关闭它不影响权限判定。
 
-### 1.6.1 长期记忆（文件型，参照 ZCode）
+### 1.6.1 长期记忆（插件）
 
-记忆是挂载来源上的 md 文件：每条记忆一个文件（frontmatter：`name` / `description` / `metadata.type`，类型为 user / feedback / project / reference），另有一份由模型维护的 `MEMORY.md` 索引。没有专用工具：模型用通用文件工具读写删。
+长期记忆是独立插件 `solon-ai-harness-memory`（文件型记忆，参照 ZCode）：每条记忆一个 md 文件加一份由模型维护的 `MEMORY.md` 索引，没有专用工具，模型用通用文件工具读写隐藏挂载 `@workspace-memory` / `@user-memory`；只挂主代理；可选每轮结束后的后台提取；自带 `/memory` 整理命令。来源是任意 `MountSource`（本地目录或数据库等）。
 
 ```java
 HarnessEngine.of(workspace, ".soloncode/")
-        .memoryWorkspaceSource(FileMountSource.of(Paths.get(workspace, ".soloncode/memory")))   // @workspace-memory
-        .memoryUserSource(FileMountSource.of(Paths.get(userHome, ".soloncode/memory")))       // @user-memory
-        .memoryExtractEnabled(false)   // 每轮结束后的后台提取，缺省关
+        .extensionAdd(MemoryExtension.builder()
+                .workspaceSource(FileMountSource.of(Paths.get(workspace, ".soloncode/memory")))   // @workspace-memory
+                .userSource(FileMountSource.of(Paths.get(userHome, ".soloncode/memory")))       // @user-memory
+                .build())
         .build();
 ```
 
-| 项 | 说明 |
-|---|---|
-| 挂载 | 两个来源包成纯虚拟视图（`VirtualMountSource`）后注册为隐藏挂载：文件工具一律走 `MountSource` 接口，本地目录与数据库等来源同一条路径；不进 shell，模型无法用 bash 绕过 |
-| 加载 | 系统提示词里放固定规则与各作用域的 `MEMORY.md` 索引（去 frontmatter 与 HTML 注释，工作区 200 行 / 25000 字符、用户 100 行 / 12000 字符，超出截断并提示；上限可用 `memoryIndexLimit(scope, 行数, 字符数)` 改）；只随记忆文件变化，与用户输入无关。记忆正文不自动加载，由模型按索引 `read` |
-| 索引对账 | 索引由模型维护、可能漏写。每次加载时顺带比一次索引与实际文件：没进索引的文件（最多列 20 个，超出报总数）、索引里指向的已删文件，都作为提示附在索引块里，模型会顺手补齐；只改记忆正文不影响版本（不会触发指令变化） |
-| 别名 | `@workspace-memory` / `@user-memory` 保留给记忆：构建前已有同名挂载直接报错，运行期 `addMount` / `removeMount` 也拒绝（未启用的作用域不保留别名） |
-| 子代理 | 记忆只挂主代理。分组（`*` / `**`）展开出的 `memory` 不会给子代理；子代理要用须在定义里显式写 `memory`（如内置的 `memory-extract`） |
-| 运行中途 | 记忆在后台被改（提取完成、宿主调用 `getMemory().notifyChanged()`）时，下一步推理前追加一条索引更新消息；代理自己写的不通知 |
-| 后台提取 | `memoryExtractEnabled(true)` 时，主代理一轮正常结束后把本轮新消息交给隐藏的内置代理 `memory-extract`（工具只限读写记忆目录，最多 5 回合）；同一会话同时只跑一个，运行期间的新轮次合并；本轮已直接写过记忆或没有像样的用户发言时跳过；失败时积压留到下一轮 |
-| 旧数据 | 4.2 及以前的 `shared__<key>.md` 用 `MemoryMigrator.migrateIfNeeded(source, type)`（`org.noear.solon.ai.talents.memory.legacy`）原地转换（原文件备份到 `.legacy-<日期>/`），由宿主在构建前调用；同一目录的并发调用串行执行 |
+用法、加载与对账规则、后台提取、管理面板接法与旧数据迁移见 [memory README](../solon-ai-harness-memory/README.md)。
 
 ### 1.7 会话历史策略
 
@@ -336,7 +323,7 @@ if (outcome.getKind() == InputOutcome.Kind.TASK) {
 ├── skills/             # 技能（SKILL.md）
 ├── agents/             # 子代理定义（*.md）
 ├── commands/           # Markdown 自定义命令
-├── memory/             # 旧版记忆目录（4.3.0 起记忆来源由宿主经 memoryWorkspaceSource / memoryUserSource 指定）
+├── memory/             # 旧版记忆目录（4.3.0 起记忆来源由宿主经 MemoryExtension 的 workspaceSource / userSource 指定）
 └── channels/           # IM 通道配置
 ```
 
@@ -354,6 +341,9 @@ engine.addApiServer(apiSource);
 engine.addLspServer("java-lsp", lspServerParams);
 engine.addMount(Mount.builder().alias("@project-agents").type(MountType.AGENTS)
         .source(FileMountSource.of(Paths.get("project-agents"))).build());
+
+// addMount / removeMount 在构建期扩展挂接时（onAttach）总是可以调用（如记忆扩展挂 @workspace-memory）；
+// 构建完成后受 runtimeMutable 约束
 
 engine.shutdown();     // 幂等：遍历回调每个扩展的 onDetach + 关闭 LSP 进程 / MCP 连接 / 子代理执行器
 ```
@@ -1538,7 +1528,7 @@ enabled: true
 |---|---|---|
 | 核心操作 | `pi` | `read, write, edit, bash` |
 | 全部公有 | `*` | `read, write, edit, glob, grep, ls, bash, skill, todo, code, codesearch, websearch, webfetch, lsp` |
-| 全部完整 | `**` | `*` + `task, mcp, openapi, hitl, memory` |
+| 全部完整 | `**` | `*` + `task, mcp, openapi, hitl` |
 
 以上标识均定义在 `ToolName`（`@Preview("4.0.4")`），如 `ToolName.TOOL_ALL_PUBLIC`。
 
@@ -1746,8 +1736,9 @@ solon-ai-harness            聚合包（只做引用，没有源码）
 ├── solon-ai-harness-goal   ─┐
 ├── solon-ai-harness-loop    │ 各自只依赖 core；插件之间零 import，
 ├── solon-ai-harness-queue   │ 只经核心钩子 / spi / 会话槽位协作
-├── solon-ai-harness-steer  ─┘
-└── solon-ai-harness-host   宿主骨架（会话绑定 / 推送外壳），依赖 core + 四个插件（引擎池 HarnessEnginePool 在 core）
+├── solon-ai-harness-steer   │
+├── solon-ai-harness-memory ─┘
+└── solon-ai-harness-host   宿主骨架（会话绑定 / 推送外壳），依赖 core + 全部插件（引擎池 HarnessEnginePool 在 core）
 ```
 
 依赖方向（任何模块不得反向依赖 core）、聚合包无源码、插件内部类不得 public、插件主代码无废弃标记、goal / loop / queue 写门面必须返回 `HarnessResult` 等约束由模块结构守卫测试守护。
@@ -1782,7 +1773,7 @@ org.noear.solon.ai.harness
 
 子包之间只允许两个双包循环：`{input, command}` 与 `{agent, scope}`，其余依赖单向。白名单与循环检测由包边界测试守护，新建子包必须先登记。
 
-插件包为 `org.noear.solon.ai.harness.extension.{goal,loop,queue,steer}`，外部只接触各自的 `XxxExtension` 门面与只读数据类。
+插件包为 `org.noear.solon.ai.harness.extension.{goal,loop,queue,steer,memory}`，外部只接触各自的 `XxxExtension` 门面与只读数据类。
 
 ### 10.3 依赖包（能力来源）
 
@@ -1794,7 +1785,6 @@ org.noear.solon.ai.harness
 | `solon-ai-talent-todo` | `TodoTalent`（会话级任务清单，经状态来源存储） |
 | `solon-ai-talent-web` | `WebsearchTalent` / `WebfetchTalent` / `CodeSearchTalent` |
 | `solon-ai-talent-lsp` | `LspManager` / `LspTalent` |
-| `solon-ai-talent-memory` | `MemoryTalent` / `MemoryStore` / `MemoryScope`（`extract` 包为后台提取，`legacy` 包为旧数据迁移） |
 | `solon-ai-talent-gateway` | `McpGatewayTalent` / `OpenApiGatewayTalent` |
 | `solon-lib` | IoC / 配置 / 生命周期 |
 | `solon-serialization-snack4` | JSON 序列化 |

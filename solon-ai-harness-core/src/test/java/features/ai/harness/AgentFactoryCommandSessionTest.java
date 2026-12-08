@@ -35,7 +35,8 @@ public class AgentFactoryCommandSessionTest {
     @Test
     public void fullToolSetContainsPrivateTools() {
         assertTrue(toolSetContains("**", "task"));
-        assertTrue(toolSetContains("**", "memory"));
+        // 4.3.0 起记忆是扩展（solon-ai-harness-memory，只挂主代理），不在工具组里
+        assertTrue(!toolSetContains("**", "memory"));
         assertTrue(!toolSetContains("*", "task"));
     }
 }

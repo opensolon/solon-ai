@@ -11,7 +11,6 @@ import org.noear.solon.ai.harness.permission.PermissionContext;
 import org.noear.solon.ai.harness.permission.PermissionRule;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
 import org.noear.solon.ai.ignore.IgnoreRules;
-import org.noear.solon.ai.talents.memory.MemoryScope;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -19,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -80,10 +78,6 @@ class HarnessOptionsAccessorTest {
         assertEquals(12, o.getSessionWindowSize());
         assertEquals(0.75d, o.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(128_000L, o.getCompressionDefaultContextLength());
-        assertTrue(o.isMemoryEnabled());
-        assertFalse(o.isMemoryExtractEnabled(), "后台提取缺省关");
-        assertNull(o.getMemoryExtractModel());
-        assertEquals(5, o.getMemoryExtractMaxTurns());
         assertTrue(o.isSandboxEnabled());
         assertTrue(o.isSandboxAllowUserHome());
         assertFalse(o.isSandboxSystemRestrict());
@@ -136,10 +130,6 @@ class HarnessOptionsAccessorTest {
         o.setCompressionDefaultContextLength(64_000L);
         o.setCompressionDefaultContextLength(null);
         assertEquals(64_000L, o.getCompressionDefaultContextLength());
-
-        o.setMemoryEnabled(false);
-        o.setMemoryEnabled(null);
-        assertFalse(o.isMemoryEnabled());
 
         o.setSandboxEnabled(false);
         o.setSandboxEnabled(null);
@@ -376,22 +366,6 @@ class HarnessOptionsAccessorTest {
 
         o.setStopLoopInterceptor(new org.noear.solon.ai.agent.react.intercept.StopLoopInterceptor());
         assertNotNull(o.getStopLoopInterceptor());
-
-        InMemoryMountSource ws = new InMemoryMountSource();
-        InMemoryMountSource user = new InMemoryMountSource();
-        o.setMemoryWorkspaceSource(ws);
-        o.setMemoryUserSource(user);
-        assertSame(ws, o.getMemoryWorkspaceSource());
-        assertTrue(o.getMemoryIndexLimits().isEmpty());
-        o.setMemoryIndexLimit(MemoryScope.USER, 50, 6000);
-        assertArrayEquals(new int[]{50, 6000}, o.getMemoryIndexLimits().get(MemoryScope.USER));
-        assertSame(user, o.getMemoryUserSource());
-        o.setMemoryExtractEnabled(true);
-        o.setMemoryExtractModel("m");
-        o.setMemoryExtractMaxTurns(0);
-        assertTrue(o.isMemoryExtractEnabled());
-        assertEquals("m", o.getMemoryExtractModel());
-        assertEquals(1, o.getMemoryExtractMaxTurns(), "至少 1 回合");
     }
 
     // ---------- 反射巡检：确保没有遗漏的公开 setter 未被触达 ----------
@@ -474,15 +448,14 @@ class HarnessOptionsAccessorTest {
                 "setHistoryPolicy",
                 "setCompressionMaxMessages", "setCompressionMaxContextRatio",
                 "setCompressionDefaultContextLength",
-                "setMemoryEnabled", "setMemoryExtractEnabled", "setMemoryExtractModel",
-                "setMemoryExtractMaxTurns", "setSandboxEnabled", "setSandboxAllowUserHome",
+                "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
                 "setSubagentEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
                 "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",
                 "setCommandPrefix", "setAgentPrefix", "setDefaultModel", "setLocale",
                 "setSessionProvider", "setCompressionInterceptor", "setStopLoopInterceptor",
-                "setHitlInterceptor", "setMemoryWorkspaceSource", "setMemoryUserSource", "setMemoryIndexLimit", "setStateSource",
+                "setHitlInterceptor", "setStateSource",
                 "setSandboxSelfBootstrap", "setRuntimeMutable",
                 "setCwdPolicy", "setTaskExecutor", "setProtectedStatePaths", "setScopeResolver", "setScopeRequired", "setSessionOwnership",
                 "addHttpCustomize", "addTools", "addDisallowedTools", "addModel");

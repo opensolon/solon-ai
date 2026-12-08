@@ -28,7 +28,7 @@ import java.util.Set;
  *
  * <p>与 {@link AgentFactory} 装配同口径：分组名（pi / * / **）展开，去掉定义自己禁用的与引擎全局禁用的，
  * edit 带出 read / write，未知名称不装配。另按子代理的实际可用性去掉：task（子代理不能再委派）、
- * 只有指令或拦截器、没有工具的（code / hitl）、未启用的（memory 需配记忆来源）；分组（如 {@code **}）展开出的 memory 子代理不要。
+ * 只有指令或拦截器、没有工具的（code / hitl）。
  * 扩展在 onAgentBuild 里另挂的工具不在此列。</p>
  *
  * @since 4.2.0
@@ -50,9 +50,6 @@ final class AgentTools {
                     continue;
                 }
                 for (String name : ToolName.expand(raw)) {
-                    if (ToolName.isImplicitOnlyForMain(raw, name, false)) {
-                        continue;
-                    }
                     collect(engine, metadata, name, out);
                 }
             }
@@ -79,13 +76,6 @@ final class AgentTools {
             case "task":
             case "subagent":
                 // 子代理里再委派会被拒绝（最多一层）
-                return;
-            case "memory":
-                // 没有专用工具：可用时带出读写记忆要用的文件工具
-                if (engine.getMemoryTalent() != null) {
-                    collect(engine, metadata, "edit", out);
-                    collect(engine, metadata, "rm", out);
-                }
                 return;
             default:
                 break;

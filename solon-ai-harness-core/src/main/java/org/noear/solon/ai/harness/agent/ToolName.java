@@ -55,6 +55,10 @@ public enum ToolName {
     TOOL_RM("rm"),
 
     TOOL_SKILL("skill"),
+    /**
+     * @deprecated 4.3.0 记忆改为扩展 {@code solon-ai-harness-memory}（{@code MemoryExtension}，只挂主代理），此名不再装配任何东西
+     */
+    @Deprecated
     TOOL_MEMORY("memory"),
 
     /** 终端工具组（read / write / edit / bash），对应 {@code pi} 这个势力名 */
@@ -90,7 +94,7 @@ public enum ToolName {
     /** 完整工具（公有 + 私有） */
     private static final ToolName[] GROUP_FULL = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_RM, TOOL_GLOB, TOOL_GREP, TOOL_LS,
             TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH,
-            TOOL_TASK, TOOL_MCP, TOOL_OPENAPI, TOOL_HITL, TOOL_LSP, TOOL_MEMORY};
+            TOOL_TASK, TOOL_MCP, TOOL_OPENAPI, TOOL_HITL, TOOL_LSP};
 
     /**
      * 把工具名展开为具体工具名列表（分组名按固定顺序展开；其它名称原样返回单元素列表）。
@@ -128,7 +132,7 @@ public enum ToolName {
         runtime("webfetch", "webfetch");
         runtime("websearch", "websearch");
         runtime("codesearch", "codesearch");
-        runtime("memory"); // 只有指令与拦截器，读写走通用文件工具（edit / rm 随之装配）
+        runtime("memory"); // 4.3.0 起由记忆扩展负责（只挂主代理），此名不装配任何东西，仅为旧定义兼容
         runtime("task", TaskTalent.TOOL_TASK, TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP);
         runtime("subagent", TaskTalent.TOOL_TASK, TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP);
         runtime("mcp", "search_tools", "list_server_tools", "get_tool_detail", "call_tool");
@@ -142,17 +146,6 @@ public enum ToolName {
     private static void runtime(String logical, String... runtimeNames) {
         RUNTIME.put(logical, Collections.unmodifiableList(Arrays.asList(runtimeNames)));
         BUILTIN_RUNTIME.addAll(Arrays.asList(runtimeNames));
-    }
-
-    /**
-     * 分组展开出来、但只给主代理的工具：记忆（参照 ZCode 只在主会话启用）。
-     * 子代理要用记忆须在定义里显式写 {@code memory}（如内置的 memory-extract）。
-     *
-     * @param declared 定义里写的名字（可能是分组）
-     * @param expanded 展开后的名字
-     */
-    static boolean isImplicitOnlyForMain(String declared, String expanded, boolean isMain) {
-        return isMain == false && TOOL_MEMORY.name.equals(expanded) && TOOL_MEMORY.name.equals(declared) == false;
     }
 
     /** 是否已登记的逻辑名（与 AgentFactory 装配的工具名同一份；分组名不算） */

@@ -110,7 +110,7 @@ public class SaasHarness {
 loop 不想持有 `stateSrc` 变量时可写 `.store("loop")`，挂接时取引擎的状态来源。
 用 `HarnessHost`（L0）时不必自己调 `goal.recover()`：骨架首次取到引擎时先登记后台执行器再恢复，见 QUICKSTART-SAAS §七。
 
-`ToolName.TOOL_ALL_PUBLIC` 即 `*`（公有工具组，不含 `task` / `mcp` / `hitl` / `memory`）；关键是**引擎级给上限、作用域再收窄**。需要 MCP 时显式加 `ToolName.TOOL_MCP` 一类的工具。
+`ToolName.TOOL_ALL_PUBLIC` 即 `*`（公有工具组，不含 `task` / `mcp` / `hitl`）；关键是**引擎级给上限、作用域再收窄**。需要 MCP 时显式加 `ToolName.TOOL_MCP` 一类的工具。
 
 创建会话时写入会话主体（见 §三）：
 
@@ -265,7 +265,7 @@ public class RedisOwnership implements SessionOwnership {
 | 对话历史、会话快照（含 queue 投影、goal 投影、会话主体、会话 cwd） | 会话实现 | `sessionProvider` | 要能跨节点读到（共享存储），且只由持有节点写 |
 | goal 活跃索引 | `stateSource` 的 `goal/active/`（每会话一个空标记文件） | 引擎 | 多节点共用来源时不会互相覆盖 |
 | loop 任务 | `store(source, dir)` 指定，每会话一个文件 `<dir>/<encode(sid)>.json` | 宿主 | 建议传构建引擎时用的同一个 `stateSource` |
-| 长期记忆 | `memoryWorkspaceSource` / `memoryUserSource`（任意 `MountSource`） | 宿主 | 每次运行现读索引，无进程内缓存；多节点共用同一来源（如数据库实现）即可共享。记忆别名（`@workspace-memory` / `@user-memory`）保留：已有同名挂载时构建报错，运行期不可替换或移除 |
+| 长期记忆 | 插件 `MemoryExtension` 的 `workspaceSource` / `userSource`（任意 `MountSource`） | 宿主 | 每次运行现读索引，无进程内缓存；多节点共用同一来源（如数据库实现）即可共享。记忆别名（`@workspace-memory` / `@user-memory`）与宿主已有挂载同名时构建报错。后台提取的进度（积压）只在进程内存 |
 | steer 邮箱、受理占位、运行句柄、派发事务（`session.run.dispatch`） | 进程内存 | — | 不落盘；重启后未注入的插话丢失 |
 | 工作区文件 | 引擎工作区（本地目录） | 宿主 | 模型的文件工具、bash、LSP 都直接操作本地目录；远程工作区需要宿主自己做同步 |
 
@@ -427,7 +427,7 @@ public class AdminController {
 
 ## 八、运行期配置
 
-SERVER 模式下 `runtimeMutable=false`：工具权限（含 `toolPermissionReset`）、模型、MCP / OpenAPI / LSP、挂载、沙盒、HITL 开关、系统提示词、记忆开关、子代理默认并发、缓存控制、扩展增删等引擎级修改会抛 `IllegalStateException`；
+SERVER 模式下 `runtimeMutable=false`：工具权限（含 `toolPermissionReset`）、模型、MCP / OpenAPI / LSP、挂载、沙盒、HITL 开关、系统提示词、子代理默认并发、缓存控制、扩展增删等引擎级修改会抛 `IllegalStateException`；
 命令注册表与子代理注册表在 `build()` 末尾封口，`getCommandRegistry().register(...)`、`getAgentManager().addAgent(...)` 同样抛异常。差异请在**构建期**决定，按用户的差异用 `InputScope` 表达：
 
 | 运行期写法（SERVER 下抛异常） | 构建期写法 |

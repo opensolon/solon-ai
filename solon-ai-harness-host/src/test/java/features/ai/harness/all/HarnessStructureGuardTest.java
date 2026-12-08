@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * harness 跨模块结构守护（core + goal/loop/queue/steer 四插件 + 宿主骨架 host + 聚合包）。
+ * harness 跨模块结构守护（core + goal/loop/queue/steer/memory 五插件 + 宿主骨架 host + 聚合包）。
  *
  * <ol>
  *   <li>依赖方向：core 不 import 任何插件；插件之间零 import（只经 core 契约协作：钩子、spi、会话槽位）；
@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HarnessStructureGuardTest {
     private static final Path BASE = Paths.get("..").toAbsolutePath().normalize();
     private static final String PKG = "org/noear/solon/ai/harness";
-    private static final List<String> PLUGINS = Arrays.asList("goal", "loop", "queue", "steer");
+    private static final List<String> PLUGINS = Arrays.asList("goal", "loop", "queue", "steer", "memory");
 
     private static Path mainOf(String module) {
         return BASE.resolve(module).resolve("src/main/java");
@@ -91,13 +91,13 @@ class HarnessStructureGuardTest {
         // 聚合包自身没有测试：在这里确认它只引 host，而 host 引了核心与全部插件（依赖清单只维护一处）
         String pom = read(BASE.resolve("solon-ai-harness").resolve("pom.xml"));
         assertTrue(pom.contains("<artifactId>solon-ai-harness-host</artifactId>"), "聚合包 pom 必须引用 host");
-        for (String module : Arrays.asList("core", "goal", "loop", "queue", "steer")) {
+        for (String module : Arrays.asList("core", "goal", "loop", "queue", "steer", "memory")) {
             assertFalse(pom.contains("<artifactId>solon-ai-harness-" + module + "</artifactId>"),
                     "聚合包不要重复列出 host 已传递的模块：" + module);
         }
         String hostPom = read(BASE.resolve("solon-ai-harness-host").resolve("pom.xml"));
         List<String> missing = new ArrayList<>();
-        for (String module : Arrays.asList("core", "goal", "loop", "queue", "steer")) {
+        for (String module : Arrays.asList("core", "goal", "loop", "queue", "steer", "memory")) {
             if (hostPom.contains("<artifactId>solon-ai-harness-" + module + "</artifactId>") == false) {
                 missing.add(module);
             }
@@ -239,7 +239,9 @@ class HarnessStructureGuardTest {
             // 4.2.0 已发布：4.3.0 单数方法改为返回客户端的名字；API 源键统一按 docUrl
             "HarnessEngine.java#public McpClientProvider getMcpServer(",
             "HarnessEngine.java#public ApiSourceClient getApiServer(",
-            "HarnessEngine.java#public Builder apiServerAdd(String ");
+            "HarnessEngine.java#public Builder apiServerAdd(String ",
+            // 4.2.0 已发布：4.3.0 记忆改为扩展（solon-ai-harness-memory），此名保留但不装配任何东西
+            "ToolName.java#TOOL_MEMORY(");
 
     @Test
     void noDeprecatedInMainCode() throws IOException {
@@ -264,7 +266,8 @@ class HarnessStructureGuardTest {
     private static boolean isAllowedDeprecation(String fileName, String[] lines, int from) {
         for (int j = from + 1; j < lines.length; j++) {
             String t = lines[j].trim();
-            if (t.startsWith("public ") || t.startsWith("protected ")) {
+            // 声明：公开成员，或枚举常量（如 TOOL_MEMORY("memory")）
+            if (t.startsWith("public ") || t.startsWith("protected ") || t.matches("[A-Z][A-Z0-9_]*\\(.*")) {
                 for (String allowed : DEPRECATED_ALLOWED) {
                     int sep = allowed.indexOf('#');
                     if (allowed.substring(0, sep).equals(fileName) && t.startsWith(allowed.substring(sep + 1))) {

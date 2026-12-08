@@ -1,6 +1,5 @@
 package org.noear.solon.ai.harness.agent;
 
-import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import features.ai.harness.i18n.HarnessFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,13 +38,9 @@ class AgentToolsTest {
     }
 
     @Test
-    void memoryBringsFileToolsOnlyWhenEnabled() {
+    void memoryNameIsInertSinceExtension() {
+        // 4.3.0 起记忆由扩展只挂主代理：旧定义里写了 memory 不装配任何东西，也不带出文件工具
         assertEquals(Collections.emptyList(), AgentTools.availableOf(HarnessFixtures.engine(workspace), def("memory")));
-
-        HarnessEngine withMemory = HarnessFixtures.builder(workspace)
-                .memoryWorkspaceSource(new InMemoryMountSource())
-                .build();
-        assertEquals(Arrays.asList("edit", "read", "write", "rm"), AgentTools.availableOf(withMemory, def("memory")));
     }
 
     @Test

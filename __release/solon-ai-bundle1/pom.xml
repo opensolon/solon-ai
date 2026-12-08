@@ -27,11 +27,11 @@
         <module>../../solon-ai-harness-goal</module>
         <module>../../solon-ai-harness-host</module>
         <module>../../solon-ai-harness-loop</module>
+        <module>../../solon-ai-harness-memory</module>
 
         <module>../../solon-ai-talents/solon-ai-talent-cli</module>
         <module>../../solon-ai-talents/solon-ai-talent-gateway</module>
         <module>../../solon-ai-talents/solon-ai-talent-text2sql</module>
-        <module>../../solon-ai-talents/solon-ai-talent-memory</module>
 
         <!-- 稳定 -->
         <module>../../acp-agent-support</module>
