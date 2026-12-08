@@ -11,9 +11,11 @@ import io.modelcontextprotocol.modern.McpSchema.MissingRequiredClientCapabilityD
 import io.modelcontextprotocol.util.Assert;
 
 /**
- * A request failure answered with its JSON-RPC {@link #error() error}, sent to the client
- * as given. Any other exception thrown by a handler is answered with an internal error
- * that reveals nothing.
+ * A request failure answered with its JSON-RPC {@link #error() error}.
+ * <p>
+ * On the server, it is sent to the client as given. Any other exception thrown by a
+ * handler is answered with an internal error that reveals nothing. On the client, it
+ * carries the error the server answered a request with.
  *
  * @author Dariusz Jędrzejczyk
  */
@@ -42,6 +44,13 @@ public class McpException extends RuntimeException {
 		return new McpException(ErrorCodes.INVALID_PARAMS, message, data);
 	}
 
+	/**
+	 * The request cannot be served without {@code required}, which the client did not
+	 * declare. Answered with {@code -32021}. Tools, prompts and resources declare such
+	 * capabilities up front instead (see
+	 * {@link io.modelcontextprotocol.modern.server.feature.McpAsyncTool}); this is for
+	 * extension methods.
+	 */
 	public static McpException missingClientCapability(ClientCapabilities required) {
 		return new McpException(ErrorCodes.MISSING_REQUIRED_CLIENT_CAPABILITY, "Missing required client capability",
 				new MissingRequiredClientCapabilityData(required));

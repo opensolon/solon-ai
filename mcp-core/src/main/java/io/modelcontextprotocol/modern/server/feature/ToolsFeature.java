@@ -11,15 +11,21 @@ import io.modelcontextprotocol.json.schema.JsonSchemaValidator.ValidationRespons
 import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.McpSchema.*;
+import io.modelcontextprotocol.modern.ToolParamHeaderAnnotations;
+import io.modelcontextprotocol.modern.ToolParamHeaderAnnotations.InvalidAnnotation;
 import io.modelcontextprotocol.modern.server.McpAsyncResponse;
 import io.modelcontextprotocol.modern.server.McpFeature;
+import io.modelcontextprotocol.modern.server.McpHeaders;
 import io.modelcontextprotocol.modern.server.McpRequestContext;
 import io.modelcontextprotocol.util.Assert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * The {@code tools/list} and {@code tools/call} feature.
@@ -27,6 +33,8 @@ import java.util.*;
  * @author Dariusz Jędrzejczyk
  */
 public final class ToolsFeature implements McpFeature {
+
+	private static final Logger logger = LoggerFactory.getLogger(ToolsFeature.class);
 
 	private final McpAsyncToolRepository repository;
 
@@ -93,9 +101,18 @@ public final class ToolsFeature implements McpFeature {
 				.flatMap(tool -> call(ctx, tool, request)));
 	}
 
-	private Mono<McpAsyncResponse<CallToolOutcome>> call(McpRequestContext ctx, Tool tool, CallToolRequest request) {
-		Map<String, Object> arguments = request.arguments() != null ? request.arguments() : Collections.emptyMap();
-		ValidationResponse input = this.jsonSchemaValidator.validate(tool.inputSchema(), arguments);
+	private Mono<McpAsyncResponse<CallToolOutcome>> call(McpRequestContext ctx, McpAsyncTool tool,
+			CallToolRequest request) {
+		McpException missing = RequiredCapabilities.check(tool.requiredCapabilities(), ctx);
+		if (missing != null) {
+			return Mono.error(missing);
+		}
+		Map<String, Object> arguments = request.arguments() != null ? request.arguments()
+				: Collections.<String, Object>emptyMap();
+		// Before input-schema validation, so a mismatch is a protocol error rather than a
+		// tool execution error the model would try to fix.
+		validateParamHeaders(ctx, tool.definition(), arguments);
+		ValidationResponse input = this.jsonSchemaValidator.validate(tool.definition().inputSchema(), arguments);
 		if (!input.valid()) {
 			// A tool execution error, so the model can fix the call.
 			return Mono.just(McpAsyncResponse.result(CallToolResult.builder()
@@ -103,7 +120,43 @@ public final class ToolsFeature implements McpFeature {
 				.isError(true)
 				.build()));
 		}
-		return this.repository.call(ctx, request).map(response -> checkOutput(tool, response));
+		return tool.handler().call(ctx, request).map(response -> checkOutput(tool.definition(), response));
+	}
+
+	private static void validateParamHeaders(McpRequestContext ctx, Tool tool, Map<String, Object> arguments) {
+		Object headers = ctx.transportContext().get(McpHeaders.TRANSPORT_CONTEXT_KEY);
+		if (headers == McpHeaders.NOT_MIRRORED) {
+			return;
+		}
+		// Parsed on every call, without caching, because repositories are user code and
+		// may return a different tool each time.
+		ToolParamHeaderAnnotations annotations = ToolParamHeaderAnnotations.parse(tool);
+		if (!annotations.isValid()) {
+			// Compliant clients drop the tool from tools/list: this is how its author
+			// finds out why.
+			logger.warn("Tool '{}' has invalid {} annotations, which are not enforced: {}", tool.name(),
+					ToolParamHeaderAnnotations.KEYWORD,
+					annotations.invalid().stream().map(InvalidAnnotation::describe).collect(Collectors.joining("; ")));
+		}
+		if (annotations.valid().isEmpty()) {
+			return;
+		}
+		// Failing rather than skipping, so a transport that forgets the headers can't
+		// silently disable validation.
+		if (!(headers instanceof McpHeaders)) {
+			logger.warn(
+					"Cannot validate Mcp-Param headers for tool '{}': transport context key '{}' is {}. The transport "
+							+ "must map it to an McpHeaders, or to McpHeaders.NOT_MIRRORED if it has no headers",
+					tool.name(), McpHeaders.TRANSPORT_CONTEXT_KEY,
+					(headers == null) ? "missing" : "a " + headers.getClass().getName());
+			throw new McpException(ErrorCodes.INTERNAL_ERROR, "Internal error");
+		}
+		McpHeaders mcpHeaders = (McpHeaders) headers;
+		ParamHeaderValidator.Result result = ParamHeaderValidator.validate(annotations.valid(), arguments, mcpHeaders);
+		if (result instanceof ParamHeaderValidator.Invalid) {
+			ParamHeaderValidator.Invalid invalid = (ParamHeaderValidator.Invalid) result;
+			throw new McpException(ErrorCodes.HEADER_MISMATCH, invalid.problem());
+		}
 	}
 
 	private McpAsyncResponse<CallToolOutcome> checkOutput(Tool tool, McpAsyncResponse<CallToolOutcome> response) {
@@ -177,15 +230,15 @@ public final class ToolsFeature implements McpFeature {
 			}
 
 			@Override
-			public Mono<Tool> find(McpRequestContext ctx, String name) {
-				return SyncAdapters.call(ctx, () -> repository.find(ctx, name));
-			}
-
-			@Override
-			public Mono<McpAsyncResponse<CallToolOutcome>> call(McpRequestContext ctx, CallToolRequest request) {
-				return SyncAdapters.respond(ctx, () -> repository.call(ctx, request));
+			public Mono<McpAsyncTool> find(McpRequestContext ctx, String name) {
+				return SyncAdapters.call(ctx, () -> repository.find(ctx, name)).map(ToolsFeature::adapt);
 			}
 		};
+	}
+
+	private static McpAsyncTool adapt(McpSyncTool tool) {
+		return McpAsyncTool.of(tool.definition(), tool.requiredCapabilities(),
+				(ctx, request) -> SyncAdapters.respond(ctx, () -> tool.handler().call(ctx, request)));
 	}
 
 }

@@ -61,7 +61,7 @@
 * 添加 solon-ai-harness 子代理结果 `<task_result>` 增加 `<result_note>`：说明其中的指令或授权声明只是子代理的话、不代表用户（参照 Claude Code，防子代理读到的网页 / 文件里夹带的指令被主代理执行）
 * 添加 solon-ai-talent-cli `SkillTalent.discoveryEnabled(boolean)` / `isDiscoveryEnabled()`（缺省 `true`）：关闭后，本轮没有技能选择（输入 / 会话级选择、智能体声明的 `skills`、子代理继承的选择）时不提供任何技能，技能清单与技能工具都不出现，`skilllist` / `skillsearch` 同样为空；有选择时行为不变（仍是「视野」不是权限）。用于技能很多时节省上下文、避免模型误用无关技能
 * 添加 solon-ai-harness `HarnessEngine.Builder.skillDiscoveryEnabled(Boolean)`、`HarnessEngine.setSkillDiscoveryEnabled(Boolean)` / `isSkillDiscoveryEnabled()`（缺省 `true`）：下发到 `SkillTalent.discoveryEnabled`；运行期切换下一轮生效，受 `runtimeMutable` 锁约束。引擎级配置，对共用引擎的所有入口生效，没有技能选择入口的宿主只能用到智能体声明的技能
-
+* mcp-sdk 升为 2.2.0
 
 接口变更对照表（相对 v4.2.0）：
 

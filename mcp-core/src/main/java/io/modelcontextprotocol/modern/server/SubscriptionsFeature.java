@@ -5,32 +5,52 @@
 package io.modelcontextprotocol.modern.server;
 
 import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.TypeRef;
 import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.McpSchema.*;
 import io.modelcontextprotocol.modern.server.feature.McpChangePublisher;
 import io.modelcontextprotocol.modern.server.feature.ServerChange;
 import io.modelcontextprotocol.util.Assert;
+import io.modelcontextprotocol.util.Utils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * The {@code subscriptions/listen} feature: acknowledges the honoured subset of the
- * requested filter, then forwards matching changes from a {@link McpChangePublisher}.
+ * requested filter, then forwards the changes from a {@link McpChangePublisher} that the
+ * honoured filter covers. The core fields are honoured for the primitives the server has;
+ * other features honour the fields they define through
+ * {@link McpFeature#honouredSubscriptions}. A {@link SubscriptionRestriction} then
+ * narrows the result per request.
  *
  * @author Dariusz Jędrzejczyk
  */
 final class SubscriptionsFeature implements McpFeature {
 
+	private static final Logger logger = LoggerFactory.getLogger(SubscriptionsFeature.class);
+
+	private static final TypeRef<LinkedHashMap<String, Object>> PARAMS_TYPE = new TypeRef<LinkedHashMap<String, Object>>() {
+	};
+
+	private static final Set<String> CORE_FIELDS = Collections
+		.unmodifiableSet(new HashSet<>(Arrays.asList(SubscriptionFilter.TOOLS_LIST_CHANGED,
+				SubscriptionFilter.PROMPTS_LIST_CHANGED, SubscriptionFilter.RESOURCES_LIST_CHANGED,
+				SubscriptionFilter.RESOURCE_SUBSCRIPTIONS)));
+
 	private final McpChangePublisher publisher;
 
 	private final McpJsonMapper jsonMapper;
+
+	private final List<McpFeature> features;
+
+	private final SubscriptionRestriction restriction;
 
 	private final boolean hasTools;
 
@@ -42,11 +62,19 @@ final class SubscriptionsFeature implements McpFeature {
 
 	private final Sinks.Empty<Void> shutdown = Sinks.empty();
 
-	SubscriptionsFeature(McpChangePublisher publisher, McpJsonMapper jsonMapper, boolean hasTools, boolean hasPrompts,
-			boolean hasResources, boolean hasResourcesSubscribe) {
+	/**
+	 * @param features the server's other features, asked for the fields they honour
+	 * @param restriction narrows what the server and its features honour, per request
+	 */
+	SubscriptionsFeature(McpChangePublisher publisher, McpJsonMapper jsonMapper, List<McpFeature> features,
+			SubscriptionRestriction restriction, boolean hasTools, boolean hasPrompts, boolean hasResources,
+			boolean hasResourcesSubscribe) {
 		Assert.notNull(publisher, "publisher must not be null");
+		Assert.notNull(restriction, "restriction must not be null");
 		this.publisher = publisher;
 		this.jsonMapper = jsonMapper;
+		this.features = Utils.immutableCopy(features);
+		this.restriction = restriction;
 		this.hasTools = hasTools;
 		this.hasPrompts = hasPrompts;
 		this.hasResources = hasResources;
@@ -64,16 +92,31 @@ final class SubscriptionsFeature implements McpFeature {
 
 	@Override
 	public Mono<McpAsyncResponse<Result>> handle(McpRequestContext ctx, Object params) {
+		// The spec requires `notifications` to be a SubscriptionFilter object. Checked on
+		// the raw params because SubscriptionsListenRequest deserializes a missing or
+		// null value to an empty filter, which would be acknowledged as a valid
+		// subscription. Requiring an object (not just non-null) also stops a lenient
+		// mapper from coercing "" or [] to null, and therefore to that same empty filter.
+		if (!(params instanceof Map<?, ?>) || !(((Map<?, ?>) params).get("notifications") instanceof Map)) {
+			return Mono.error(McpException.invalidParams("params.notifications is required"));
+		}
 		SubscriptionsListenRequest request;
 		try {
-			request = params == null ? null : this.jsonMapper.convertValue(params, SubscriptionsListenRequest.class);
+			request = this.jsonMapper.convertValue(params, SubscriptionsListenRequest.class);
 		}
 		catch (RuntimeException ex) {
 			return Mono.error(McpException.invalidParams("Malformed SubscriptionsListenRequest"));
 		}
-		SubscriptionFilter requested = request == null || request.notifications() == null ? SubscriptionFilter.EMPTY
-				: request.notifications();
-		return Mono.just(McpAsyncResponse.streaming(notifier -> listen(ctx, intersect(requested), notifier)));
+		SubscriptionFilter requested = request.notifications();
+		SubscriptionFilter honoured;
+		try {
+			honoured = honoured(ctx, requested);
+		}
+		catch (McpException ex) {
+			return Mono.error(ex);
+		}
+		return restricted(ctx, requested, honoured)
+			.map(agreed -> McpAsyncResponse.streaming(notifier -> listen(ctx, agreed, notifier)));
 	}
 
 	@Override
@@ -90,67 +133,137 @@ final class SubscriptionsFeature implements McpFeature {
 	}
 
 	private Mono<Result> listen(McpRequestContext ctx, SubscriptionFilter honoured, McpAsyncNotifier notifier) {
-		Map<String, Object> subscriptionMeta = Collections.singletonMap(MetaKeys.SUBSCRIPTION_ID, ctx.requestId());
-		Mono<Void> ack = notifier.notify(McpSchema.METHOD_NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED,
-				new SubscriptionsAcknowledgedParams(honoured, subscriptionMeta));
+		// To avoid race conditions in test harnesses, need to ensure that:
+		// 1. Changes are subscribed to BEFORE the ack
+		// 2. But the ACK goes before any notification
+		//
+		// Achieve this by:
+		// 1. Merging changes + ack
+		// 2. Forcing ack to be sent first in the changes
+		// 3. Caching the "send ack" so that it only ever goes out once
+		Map<String, Object> subscriptionMeta = Collections.singletonMap(MetaKeys.SUBSCRIPTION_ID,
+				Objects.requireNonNull(ctx.requestId()));
+		Mono<Void> ack = notifier
+			.notify(McpSchema.METHOD_NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED,
+					new SubscriptionsAcknowledgedParams(honoured, subscriptionMeta))
+			.cache();
 
 		Flux<Void> forwardChanges = this.publisher.changes()
-			.filter(change -> matches(change, honoured))
+			.filter(change -> change.isHonouredBy(honoured))
 			.takeUntilOther(this.shutdown.asMono())
-			.concatMap(change -> notifier.notify(methodFor(change), paramsFor(change, subscriptionMeta)));
+			.concatMap(change -> {
+				Map<String, Object> params = params(change, subscriptionMeta);
+				return params == null ? Mono.empty() : ack.then(notifier.notify(change.method(), params));
+			});
 
-		return ack.thenMany(forwardChanges)
+		return Flux.merge(forwardChanges, ack)
 			.then(Mono.fromSupplier(() -> (Result) SubscriptionsListenResult.forSubscription(ctx.requestId())));
 	}
 
-	private SubscriptionFilter intersect(SubscriptionFilter requested) {
-		Boolean tools = (this.hasTools && requested.wantsToolsListChanged()) ? Boolean.TRUE : null;
-		Boolean prompts = (this.hasPrompts && requested.wantsPromptsListChanged()) ? Boolean.TRUE : null;
-		Boolean resources = (this.hasResources && requested.wantsResourcesListChanged()) ? Boolean.TRUE : null;
-		List<String> resourceSubs = this.hasResourcesSubscribe ? requested.resourceSubscriptionsOrEmpty()
-				: Collections.emptyList();
-		return new SubscriptionFilter(tools, prompts, resources, resourceSubs.isEmpty() ? null : resourceSubs);
+	/**
+	 * The core fields the server honours, then the fields each feature honours, of those
+	 * the client requested.
+	 */
+	private SubscriptionFilter honoured(McpRequestContext ctx, SubscriptionFilter requested) {
+		Map<String, Object> honoured = new LinkedHashMap<>();
+		if (this.hasTools && requested.wantsToolsListChanged()) {
+			honoured.put(SubscriptionFilter.TOOLS_LIST_CHANGED, true);
+		}
+		if (this.hasPrompts && requested.wantsPromptsListChanged()) {
+			honoured.put(SubscriptionFilter.PROMPTS_LIST_CHANGED, true);
+		}
+		if (this.hasResources && requested.wantsResourcesListChanged()) {
+			honoured.put(SubscriptionFilter.RESOURCES_LIST_CHANGED, true);
+		}
+		List<String> resourceSubscriptions = this.hasResourcesSubscribe ? requested.resourceSubscriptionsOrEmpty()
+				: Collections.<String>emptyList();
+		if (!resourceSubscriptions.isEmpty()) {
+			honoured.put(SubscriptionFilter.RESOURCE_SUBSCRIPTIONS, resourceSubscriptions);
+		}
+		for (McpFeature feature : this.features) {
+			feature.honouredSubscriptions(ctx, requested).fields().forEach((field, value) -> {
+				// A feature honours only what was asked for, and the core fields are the
+				// server's.
+				if (!CORE_FIELDS.contains(field) && requested.get(field) != null) {
+					honoured.putIfAbsent(field, value);
+				}
+			});
+		}
+		return SubscriptionFilter.of(honoured);
 	}
 
-	private static boolean matches(ServerChange change, SubscriptionFilter honoured) {
-		if (change instanceof ServerChange.ToolsListChanged) {
-			return honoured.wantsToolsListChanged();
+	/**
+	 * What the restriction leaves of {@code honoured}. Deferred so that a restriction
+	 * throwing instead of returning an error {@code Mono} still rejects the request. Not
+	 * called when nothing is honoured: it could only narrow to nothing, and may do costly
+	 * work such as a permission lookup.
+	 */
+	private Mono<SubscriptionFilter> restricted(McpRequestContext ctx, SubscriptionFilter requested,
+			SubscriptionFilter honoured) {
+		if (honoured.isEmpty()) {
+			return Mono.just(SubscriptionFilter.EMPTY);
 		}
-		if (change instanceof ServerChange.PromptsListChanged) {
-			return honoured.wantsPromptsListChanged();
-		}
-		if (change instanceof ServerChange.ResourcesListChanged) {
-			return honoured.wantsResourcesListChanged();
-		}
-		if (change instanceof ServerChange.ResourceUpdated) {
-			ServerChange.ResourceUpdated updated = (ServerChange.ResourceUpdated) change;
-			return honoured.resourceSubscriptionsOrEmpty().contains(updated.uri());
-		}
-		return false;
+		return Mono.defer(() -> this.restriction.restrict(ctx, requested, honoured))
+			.defaultIfEmpty(SubscriptionFilter.EMPTY)
+			.map(restricted -> intersection(honoured, restricted));
 	}
 
-	private static String methodFor(ServerChange change) {
-		if (change instanceof ServerChange.ToolsListChanged) {
-			return McpSchema.METHOD_NOTIFICATION_TOOLS_LIST_CHANGED;
+	/**
+	 * The part of {@code restricted} that {@code honoured} covers: the restriction may
+	 * only narrow, so that the stream never acknowledges a notification the client didn't
+	 * request or that the server can't deliver. A list keeps the elements of
+	 * {@code honoured}'s list that {@code restricted}'s list contains, and any other
+	 * value, flags included, is kept if {@code restricted} has the same value.
+	 */
+	private static SubscriptionFilter intersection(SubscriptionFilter honoured, SubscriptionFilter restricted) {
+		if (honoured == restricted) {
+			return restricted;
 		}
-		if (change instanceof ServerChange.PromptsListChanged) {
-			return McpSchema.METHOD_NOTIFICATION_PROMPTS_LIST_CHANGED;
+		SubscriptionFilter widened = restricted.missingFrom(honoured);
+		if (!widened.isEmpty()) {
+			logger.warn("Ignoring subscriptions the restriction added beyond what the server honours: {}", widened);
 		}
-		if (change instanceof ServerChange.ResourcesListChanged) {
-			return McpSchema.METHOD_NOTIFICATION_RESOURCES_LIST_CHANGED;
-		}
-		if (change instanceof ServerChange.ResourceUpdated) {
-			return McpSchema.METHOD_NOTIFICATION_RESOURCES_UPDATED;
-		}
-		throw new IllegalStateException("Unrecognized change: " + change);
+		Map<String, Object> kept = new LinkedHashMap<>();
+		honoured.fields().forEach((field, value) -> {
+			Object agreed = restricted.get(field);
+			if (value instanceof List<?>) {
+				List<?> elements = (List<?>) value;
+				List<?> agreedElements = agreed instanceof List<?> ? (List<?>) agreed : Collections.emptyList();
+				List<?> both = Collections
+					.unmodifiableList(elements.stream().filter(agreedElements::contains).collect(Collectors.toList()));
+				if (!both.isEmpty()) {
+					kept.put(field, both);
+				}
+			}
+			else if (value.equals(agreed)) {
+				kept.put(field, value);
+			}
+		});
+		return SubscriptionFilter.of(kept);
 	}
 
-	private static Object paramsFor(ServerChange change, Map<String, Object> subscriptionMeta) {
-		if (change instanceof ServerChange.ResourceUpdated) {
-			ServerChange.ResourceUpdated updated = (ServerChange.ResourceUpdated) change;
-			return new ResourceUpdatedParams(updated.uri(), subscriptionMeta);
+	/**
+	 * The params of the notification for {@code change}, with the stream's {@code _meta},
+	 * or {@code null} if they aren't an object.
+	 */
+	private Map<String, Object> params(ServerChange change, Map<String, Object> subscriptionMeta) {
+		LinkedHashMap<String, Object> params;
+		try {
+			params = this.jsonMapper.convertValue(change.params(), PARAMS_TYPE);
 		}
-		return new ListChangedParams(subscriptionMeta);
+		catch (RuntimeException ex) {
+			logger.warn("Not forwarding {}: its params aren't a JSON object", change.method(), ex);
+			return null;
+		}
+		Map<String, Object> meta = new LinkedHashMap<>();
+		Object ownMeta = params.get("_meta");
+		if (ownMeta instanceof Map<?, ?>) {
+			Map<?, ?> own = (Map<?, ?>) ownMeta;
+			own.forEach((key, value) -> meta.put(String.valueOf(key), value));
+		}
+		meta.putAll(subscriptionMeta);
+		params.put("_meta", meta);
+		return params;
 	}
 
 }

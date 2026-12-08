@@ -5,9 +5,6 @@
 package io.modelcontextprotocol.modern.server.feature;
 
 import io.modelcontextprotocol.modern.McpException;
-import io.modelcontextprotocol.modern.McpSchema.ReadResourceOutcome;
-import io.modelcontextprotocol.modern.McpSchema.ReadResourceRequest;
-import io.modelcontextprotocol.modern.server.McpAsyncResponse;
 import io.modelcontextprotocol.modern.server.McpRequestContext;
 import reactor.core.publisher.Mono;
 
@@ -32,17 +29,34 @@ public interface McpAsyncResourceRepository {
 	}
 
 	/**
-	 * Answer a {@code resources/read}. An unknown resource is an
-	 * {@link McpException#invalidParams(String, Object) invalid-params error} carrying
-	 * {@code {"uri": ...}} as data.
+	 * The resource at this URI, whether listed or matching a template, or empty if there
+	 * is none.
 	 */
-	Mono<McpAsyncResponse<ReadResourceOutcome>> read(McpRequestContext ctx, ReadResourceRequest request);
+	Mono<McpAsyncResource> find(McpRequestContext ctx, String uri);
+
+	/**
+	 * The resource template whose {@code uriTemplate} is exactly this string, or empty if
+	 * there is none. Only consulted when {@link #supportsCompletion()} is {@code true}.
+	 */
+	default Mono<McpAsyncResourceTemplate> findTemplate(McpRequestContext ctx, String uriTemplate) {
+		return Mono.empty();
+	}
 
 	/**
 	 * Whether {@code resources/updated} is reported for individual resources, advertised
 	 * as {@code resources.subscribe} when {@code subscriptions/listen} is registered.
 	 */
 	default boolean supportsSubscribe() {
+		return false;
+	}
+
+	/**
+	 * Whether template variables are completed through
+	 * {@link McpAsyncResourceTemplate#completionHandler()} of the template
+	 * {@link #findTemplate} returns, which serves {@code ref/resource} in
+	 * {@code completion/complete} and advertises {@code completions}.
+	 */
+	default boolean supportsCompletion() {
 		return false;
 	}
 

@@ -118,6 +118,14 @@ public final class McpServer implements McpRequestManager {
 			return invalidParams(id, "params is malformed");
 		}
 		Map<String, Object> meta = asMetaMap(paramsMap.get("_meta"));
+		if (McpSchema.METHOD_INITIALIZE.equals(request.method()) && !hasModernVersionClaim(meta)) {
+			// Legacy client: tries to initialize and doesn't pass version header. We
+			// reject early to return the correct error and not a header-validation error.
+			// If there is a modern version header, it's an invalid INITIALIZE request
+			// from a modern client: let it fall through, it will be rejected with
+			// METHOD_NOT_FOUND
+			return rejectLegacyInitialize(id, paramsMap);
+		}
 		if (meta == null) {
 			return invalidParams(id, "params._meta is required");
 		}
@@ -178,12 +186,12 @@ public final class McpServer implements McpRequestManager {
 				return invalidParams(id, "requestState must be a string");
 			}
 			String sealed = (String) requestState;
-			Optional<String> opened = this.requestStateCodec.open(ctx, sealed);
-			if (!opened.isPresent()) {
+			String opened = this.requestStateCodec.open(ctx, sealed);
+			if (opened == null) {
 				return invalidParams(id, "Invalid or expired requestState");
 			}
 			params = new LinkedHashMap<>(paramsMap);
-			params.put("requestState", opened.get());
+			params.put("requestState", opened);
 		}
 		return feature.handle(ctx, params)
 			.map(response -> toTransportResponse(ctx, response))
@@ -228,6 +236,17 @@ public final class McpServer implements McpRequestManager {
 			return bug(ctx, "Method does not support input-required results");
 		}
 		Map<String, Object> resultMap = new LinkedHashMap<>(this.jsonMapper.convertValue(result, MAP_TYPE_REF));
+		if (result instanceof InputRequired) {
+			// Checked on the serialized form, so a request's elicitation mode is read the
+			// same way the client will read it.
+			String undeclared = undeclaredInputRequest(ctx.clientCapabilities(), resultMap.get("inputRequests"));
+			if (undeclared != null) {
+				return bug(ctx,
+						"Input request '" + undeclared
+								+ "' needs a client capability the request did not declare; require the capability"
+								+ " up front or only request input the client declared");
+			}
+		}
 		Map<String, Object> resultMeta = new LinkedHashMap<>();
 		if (resultMap.get("_meta") instanceof Map<?, ?>) {
 			Map<?, ?> existingMeta = (Map<?, ?>) resultMap.get("_meta");
@@ -262,9 +281,85 @@ public final class McpServer implements McpRequestManager {
 		return JSONRPCResponse.error(id, new JSONRPCError(ErrorCodes.INTERNAL_ERROR, "Internal error"));
 	}
 
+	// The key of the first input request the client cannot answer, or null if it can
+	// answer all of them. Methods outside the spec's three are not checked.
+	private static String undeclaredInputRequest(ClientCapabilities declared, Object inputRequests) {
+		if (!(inputRequests instanceof Map<?, ?>)) {
+			return null;
+		}
+		Map<?, ?> requests = (Map<?, ?>) inputRequests;
+		for (Map.Entry<?, ?> entry : requests.entrySet()) {
+			if (!(entry.getValue() instanceof Map<?, ?>)) {
+				continue;
+			}
+			Map<?, ?> request = (Map<?, ?>) entry.getValue();
+			boolean supported;
+			switch (String.valueOf(request.get("method"))) {
+				case McpSchema.METHOD_ELICITATION_CREATE: {
+					Object params = request.get("params");
+					supported = params instanceof Map<?, ?>
+							&& ElicitUrlRequest.MODE.equals(((Map<?, ?>) params).get("mode"))
+									? declared.supportsElicitationUrl() : declared.supportsElicitationForm();
+					break;
+				}
+				case McpSchema.METHOD_SAMPLING_CREATE_MESSAGE:
+					supported = declared.supportsSampling();
+					break;
+				case McpSchema.METHOD_ROOTS_LIST:
+					supported = declared.supportsRoots();
+					break;
+				default:
+					supported = true;
+					break;
+			}
+			if (!supported) {
+				return String.valueOf(entry.getKey());
+			}
+		}
+		return null;
+	}
+
 	private static JSONRPCResponse bug(McpRequestContext ctx, String problem) {
 		logger.warn("Request {} ({}): {}", ctx.requestId(), ctx.method(), problem);
 		return JSONRPCResponse.error(ctx.requestId(), new JSONRPCError(ErrorCodes.INTERNAL_ERROR, "Internal error"));
+	}
+
+	/**
+	 * Answers the {@code initialize} handshake of a client on an initialization-based
+	 * (legacy) protocol version. The server broadcasts to name its supported version(s)
+	 * in the error response.
+	 * <p>
+	 * This runs before any {@code params}/{@code _meta} validation: a legacy
+	 * {@code initialize} carries neither, and would otherwise be answered with an error
+	 * about the missing {@code _meta} instead.
+	 *
+	 * @see <a href=
+	 * "https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning#protocol-version-negotiation">Protocol
+	 * Version Negotiation</a>
+	 */
+	private Mono<McpTransportResponse> rejectLegacyInitialize(Object id, Map<String, Object> params) {
+		// The legacy handshake names the client's version in params.protocolVersion. When
+		// it is missing, "requested" is sent as an empty string: the schema requires the
+		// field, and an empty value doesn't pretend the client asked for any version.
+		Object version = params.get("protocolVersion");
+		String requested = version instanceof String ? (String) version : "";
+		String message = "Unsupported protocol version" + (requested.isEmpty() ? "" : " " + requested)
+				+ ": this server does not support the initialize handshake; supported protocol versions: "
+				+ String.join(", ", this.supportedVersions);
+		return error(id, new JSONRPCError(ErrorCodes.UNSUPPORTED_PROTOCOL_VERSION, message,
+				new UnsupportedProtocolVersionData(this.supportedVersions, requested)));
+	}
+
+	/**
+	 * Whether {@code params._meta} names a protocol version, i.e. the request claims to
+	 * follow a per-request-metadata revision rather than the legacy handshake.
+	 */
+	private static boolean hasModernVersionClaim(Map<String, Object> meta) {
+		if (meta == null) {
+			return false;
+		}
+		Object protocolVersion = meta.get(MetaKeys.PROTOCOL_VERSION);
+		return protocolVersion instanceof String && !Utils.isBlank((String) protocolVersion);
 	}
 
 	private static Mono<McpTransportResponse> error(Object id, JSONRPCError error) {
@@ -352,6 +447,8 @@ public final class McpServer implements McpRequestManager {
 
 		private McpChangePublisher changePublisher;
 
+		private SubscriptionRestriction subscriptionRestriction = (ctx, requested, honoured) -> Mono.just(honoured);
+
 		private Builder() {
 		}
 
@@ -399,6 +496,20 @@ public final class McpServer implements McpRequestManager {
 		}
 
 		/**
+		 * Narrows, per request, the notifications {@code subscriptions/listen} agrees to
+		 * honour, for example to keep a caller from watching another principal's
+		 * resources. Only applies when {@link #subscriptions} is registered. Defaults to
+		 * honouring everything the server supports.
+		 * <p>
+		 * The restriction can only narrow the default honoured subscriptions.
+		 */
+		public Builder restrictSubscriptions(SubscriptionRestriction restriction) {
+			Assert.notNull(restriction, "restriction must not be null");
+			this.subscriptionRestriction = restriction;
+			return this;
+		}
+
+		/**
 		 * The codec used to seal/open MRTR {@code requestState}. Defaults to
 		 * {@link HmacRequestStateCodec#builder()}{@code .build()}.
 		 */
@@ -426,8 +537,21 @@ public final class McpServer implements McpRequestManager {
 			List<McpFeature> allFeatures = new ArrayList<>(this.features);
 
 			ServerCapabilities.Builder capabilitiesBuilder = ServerCapabilities.builder();
+			Map<String, McpFeature> byRefType = new HashMap<>();
 			for (McpFeature feature : allFeatures) {
 				feature.capabilities(capabilitiesBuilder);
+				for (String refType : feature.completionRefTypes()) {
+					McpFeature existing = byRefType.putIfAbsent(refType, feature);
+					if (existing != null) {
+						throw new IllegalStateException("Ref type '" + refType + "' is completed by both "
+								+ existing.getClass().getName() + " and " + feature.getClass().getName());
+					}
+				}
+			}
+			if (!byRefType.isEmpty()) {
+				CompletionsFeature completionsFeature = new CompletionsFeature(mapper, Utils.immutableCopy(byRefType));
+				completionsFeature.capabilities(capabilitiesBuilder);
+				allFeatures.add(completionsFeature);
 			}
 
 			// Subscriptions and discover are wired up last: which change types
@@ -435,8 +559,8 @@ public final class McpServer implements McpRequestManager {
 			// advertises the final capabilities.
 			SubscriptionsFeature subscriptionsFeature = null;
 			if (this.changePublisher != null) {
-				subscriptionsFeature = new SubscriptionsFeature(this.changePublisher, mapper,
-						capabilitiesBuilder.hasTools(), capabilitiesBuilder.hasPrompts(),
+				subscriptionsFeature = new SubscriptionsFeature(this.changePublisher, mapper, allFeatures,
+						this.subscriptionRestriction, capabilitiesBuilder.hasTools(), capabilitiesBuilder.hasPrompts(),
 						capabilitiesBuilder.hasResources(), capabilitiesBuilder.hasResourcesSubscribe());
 				subscriptionsFeature.capabilities(capabilitiesBuilder);
 				allFeatures.add(subscriptionsFeature);

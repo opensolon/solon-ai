@@ -4,10 +4,7 @@
 
 package io.modelcontextprotocol.modern.server.feature;
 
-import io.modelcontextprotocol.modern.McpSchema.ReadResourceOutcome;
-import io.modelcontextprotocol.modern.McpSchema.ReadResourceRequest;
 import io.modelcontextprotocol.modern.server.McpRequestContext;
-import io.modelcontextprotocol.modern.server.McpSyncResponse;
 
 import java.util.Collections;
 
@@ -24,10 +21,21 @@ public interface McpSyncResourceRepository {
 		return ResourceTemplatesPage.of(Collections.emptyList());
 	}
 
-	McpSyncResponse<ReadResourceOutcome> read(McpRequestContext ctx, ReadResourceRequest request);
+	/** See {@link McpAsyncResourceRepository#find}. */
+	McpSyncResource find(McpRequestContext ctx, String uri);
+
+	/** See {@link McpAsyncResourceRepository#findTemplate}. */
+	default McpSyncResourceTemplate findTemplate(McpRequestContext ctx, String uriTemplate) {
+		return null;
+	}
 
 	/** See {@link McpAsyncResourceRepository#supportsSubscribe()}. */
 	default boolean supportsSubscribe() {
+		return false;
+	}
+
+	/** See {@link McpAsyncResourceRepository#supportsCompletion()}. */
+	default boolean supportsCompletion() {
 		return false;
 	}
 

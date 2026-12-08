@@ -4,11 +4,11 @@
 
 package io.modelcontextprotocol.util;
 
-import reactor.util.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.net.URI;
-import java.util.Collection;
-import java.util.Map;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Miscellaneous utility methods.
@@ -72,8 +72,7 @@ public final class Utils {
 	 * exchange succeeded, otherwise the current (unchanged) value
 	 * @param <T> the type of the referenced value
 	 */
-	public static <T> T compareAndExchange(java.util.concurrent.atomic.AtomicReference<T> reference, T expected,
-			T update) {
+	public static <T> T compareAndExchange(AtomicReference<T> reference, T expected, T update) {
 		for (;;) {
 			T current = reference.get();
 			if (current != expected) {
@@ -83,6 +82,98 @@ public final class Utils {
 				return expected;
 			}
 		}
+	}
+
+	/**
+	 * Returns an unmodifiable snapshot of the given list.
+	 * <p>
+	 * This is a Java 8 compatible replacement for {@code List.copyOf(list)}: the result is
+	 * a copy (later changes to {@code list} are not visible), keeps the iteration order,
+	 * cannot be modified, and {@code null} elements are rejected with a
+	 * {@link NullPointerException}. Unlike {@code List.copyOf}, the returned list is
+	 * always a new instance.
+	 * @param list the list to copy (must not be {@code null})
+	 * @return an unmodifiable copy of {@code list}
+	 * @param <E> the element type
+	 * @throws NullPointerException if {@code list} or any of its elements is
+	 * {@code null}
+	 */
+	public static <E> List<E> immutableCopy(Collection<? extends E> list) {
+		Objects.requireNonNull(list, "list");
+		if (list.isEmpty()) {
+			return Collections.emptyList();
+		}
+		List<E> copy = new ArrayList<>(list.size());
+		for (E element : list) {
+			copy.add(Objects.requireNonNull(element, "element"));
+		}
+		return Collections.unmodifiableList(copy);
+	}
+
+	/**
+	 * Returns an unmodifiable snapshot of the given set.
+	 * <p>
+	 * This is a Java 8 compatible replacement for {@code Set.copyOf(set)}: the result is
+	 * a copy, cannot be modified, and {@code null} elements are rejected with a
+	 * {@link NullPointerException}. The iteration order of {@code set} is kept (a
+	 * guarantee {@code Set.copyOf} does not give).
+	 * @param set the set to copy (must not be {@code null})
+	 * @return an unmodifiable copy of {@code set}
+	 * @param <E> the element type
+	 * @throws NullPointerException if {@code set} or any of its elements is {@code null}
+	 */
+	public static <E> Set<E> immutableSetCopy(Collection<? extends E> set) {
+		Objects.requireNonNull(set, "set");
+		if (set.isEmpty()) {
+			return Collections.emptySet();
+		}
+		Set<E> copy = new LinkedHashSet<>();
+		for (E element : set) {
+			copy.add(Objects.requireNonNull(element, "element"));
+		}
+		return Collections.unmodifiableSet(copy);
+	}
+
+	/**
+	 * Returns an unmodifiable snapshot of the given map.
+	 * <p>
+	 * This is a Java 8 compatible replacement for {@code Map.copyOf(map)}: the result is
+	 * a copy, cannot be modified, and {@code null} keys or values are rejected with a
+	 * {@link NullPointerException}. The iteration order of {@code map} is kept (a
+	 * guarantee {@code Map.copyOf} does not give).
+	 * @param map the map to copy (must not be {@code null})
+	 * @return an unmodifiable copy of {@code map}
+	 * @param <K> the key type
+	 * @param <V> the value type
+	 * @throws NullPointerException if {@code map} or any of its keys or values is
+	 * {@code null}
+	 */
+	public static <K, V> Map<K, V> immutableCopy(Map<? extends K, ? extends V> map) {
+		Objects.requireNonNull(map, "map");
+		if (map.isEmpty()) {
+			return Collections.emptyMap();
+		}
+		Map<K, V> copy = new LinkedHashMap<>();
+		for (Map.Entry<? extends K, ? extends V> entry : map.entrySet()) {
+			copy.put(Objects.requireNonNull(entry.getKey(), "key"), Objects.requireNonNull(entry.getValue(), "value"));
+		}
+		return Collections.unmodifiableMap(copy);
+	}
+
+	/**
+	 * Returns {@code obj} if it is non-{@code null}, otherwise {@code defaultObj}.
+	 * <p>
+	 * This is a Java 8 compatible replacement for
+	 * {@code Objects.requireNonNullElse(obj, defaultObj)}.
+	 * @param obj an object
+	 * @param defaultObj the object to return if {@code obj} is {@code null}
+	 * @return {@code obj} if non-{@code null}, otherwise {@code defaultObj}
+	 * @param <T> the type of the reference
+	 * @throws NullPointerException if both {@code obj} and {@code defaultObj} are
+	 * {@code null}
+	 */
+	public static <T> T requireNonNullElse(@Nullable T obj, T defaultObj) {
+		return (obj != null) ? obj : Objects.requireNonNull(defaultObj, "defaultObj");
 	}
 
 	/**

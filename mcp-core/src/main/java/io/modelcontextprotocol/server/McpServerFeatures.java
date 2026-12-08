@@ -877,15 +877,14 @@ public class McpServerFeatures {
 	 * <pre>{@code
 	 * McpServerFeatures.SyncToolSpecification.builder()
 	 * 		.tool(Tool.builder("calculator",
-	 * 					Map.of("type", "object", "properties",
-	 * 							Map.of("expression", Map.of("type", "string")),
-	 * 							"required", List.of("expression")))
+	 * 					schema) // e.g. {"type": "object", "properties": {"expression": {"type": "string"}},
+	 * 							// "required": ["expression"]} as a Map<String, Object>
 	 * 				.title("Performs mathematical calculations")
 	 * 				.build())
 	 * 		.toolHandler((exchange, req) -> {
 	 * 			String expr = (String) req.arguments().get("expression");
 	 * 			return CallToolResult.builder()
-	 *                   .content(List.of(McpSchema.TextContent.builder("Result: " + evaluate(expr)).build()))
+	 *                   .content(Collections.singletonList(McpSchema.TextContent.builder("Result: " + evaluate(expr)).build()))
 	 *                   .isError(false)
 	 *                   .build();
 	 * 		})

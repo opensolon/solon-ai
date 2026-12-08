@@ -6,8 +6,10 @@ package io.modelcontextprotocol.modern.server.feature;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.McpSchema.*;
+import io.modelcontextprotocol.modern.McpSchema.CompleteResult.Completion;
 import io.modelcontextprotocol.modern.server.McpAsyncResponse;
 import io.modelcontextprotocol.modern.server.McpFeature;
 import io.modelcontextprotocol.modern.server.McpRequestContext;
@@ -18,6 +20,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The {@code resources/list}, {@code resources/templates/list} and {@code resources/read}
@@ -26,6 +30,10 @@ import java.util.Set;
  * @author Dariusz Jędrzejczyk
  */
 public final class ResourcesFeature implements McpFeature {
+
+	private static final Pattern TEMPLATE_EXPRESSION = Pattern.compile("\\{([^}]*)\\}");
+
+	private static final String TEMPLATE_OPERATORS = "+#./;?&";
 
 	private final McpAsyncResourceRepository repository;
 
@@ -77,7 +85,10 @@ public final class ResourcesFeature implements McpFeature {
 	public Mono<? extends McpAsyncResponse<? extends Result>> handle(McpRequestContext ctx, Object params) {
 		if (McpSchema.METHOD_RESOURCES_READ.equals(ctx.method())) {
 			return Params.decode(this.jsonMapper, params, ReadResourceRequest.class)
-				.flatMap(request -> this.repository.read(ctx, request));
+				.flatMap(request -> this.repository.find(ctx, request.uri())
+					.switchIfEmpty(Mono.error(() -> McpException.invalidParams("Unknown resource: " + request.uri(),
+							Collections.singletonMap("uri", request.uri()))))
+					.flatMap(resource -> read(ctx, resource, request)));
 		}
 		Mono<PaginatedRequest> request = Params.decode(this.jsonMapper, params, PaginatedRequest.class);
 		if (McpSchema.METHOD_RESOURCES_LIST.equals(ctx.method())) {
@@ -88,9 +99,59 @@ public final class ResourcesFeature implements McpFeature {
 			.map(page -> McpAsyncResponse.result(toListTemplatesResult(page)));
 	}
 
+	private Mono<McpAsyncResponse<ReadResourceOutcome>> read(McpRequestContext ctx, McpAsyncResource resource,
+			ReadResourceRequest request) {
+		McpException missing = RequiredCapabilities.check(resource.requiredCapabilities(), ctx);
+		if (missing != null) {
+			return Mono.error(missing);
+		}
+		return resource.handler().read(ctx, request);
+	}
+
 	@Override
 	public void capabilities(ServerCapabilities.Builder builder) {
 		builder.resources(this.repository.supportsSubscribe(), false);
+	}
+
+	@Override
+	public Set<String> completionRefTypes() {
+		return this.repository.supportsCompletion() ? Collections.singleton(ResourceReference.TYPE)
+				: Collections.<String>emptySet();
+	}
+
+	@Override
+	public Mono<CompleteResult> complete(McpRequestContext ctx, CompleteRequest request) {
+		String uriTemplate = ((ResourceReference) request.ref()).uri();
+		String argument = request.argument().name();
+		return this.repository.findTemplate(ctx, uriTemplate)
+			.switchIfEmpty(Mono.error(() -> McpException.invalidParams("Unknown resource template: " + uriTemplate,
+					Collections.singletonMap("uri", uriTemplate))))
+			.flatMap(template -> {
+				if (!declaresVariable(template.definition().uriTemplate(), argument)) {
+					return Mono.error(McpException
+						.invalidParams("Unknown argument: " + argument + " in resource template: " + uriTemplate));
+				}
+				return template.completionHandler() != null ? template.completionHandler().complete(ctx, request)
+						: Mono.just(CompleteResult.of(new Completion(Collections.<String>emptyList())));
+			});
+	}
+
+	private static boolean declaresVariable(String uriTemplate, String name) {
+		Matcher matcher = TEMPLATE_EXPRESSION.matcher(uriTemplate);
+		while (matcher.find()) {
+			// An RFC 6570 expression: an optional operator, then comma-separated
+			// variables, each with an optional prefix (":3") or explode ("*") modifier.
+			String expression = matcher.group(1);
+			if (!expression.isEmpty() && TEMPLATE_OPERATORS.indexOf(expression.charAt(0)) >= 0) {
+				expression = expression.substring(1);
+			}
+			for (String variable : expression.split(",")) {
+				if (variable.replaceFirst("(\\*|:\\d+)$", "").equals(name)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	@Override
@@ -127,16 +188,37 @@ public final class ResourcesFeature implements McpFeature {
 			}
 
 			@Override
-			public Mono<McpAsyncResponse<ReadResourceOutcome>> read(McpRequestContext ctx,
-					ReadResourceRequest request) {
-				return SyncAdapters.respond(ctx, () -> repository.read(ctx, request));
+			public Mono<McpAsyncResource> find(McpRequestContext ctx, String uri) {
+				return SyncAdapters.call(ctx, () -> repository.find(ctx, uri)).map(ResourcesFeature::adapt);
+			}
+
+			@Override
+			public Mono<McpAsyncResourceTemplate> findTemplate(McpRequestContext ctx, String uriTemplate) {
+				return SyncAdapters.call(ctx, () -> repository.findTemplate(ctx, uriTemplate))
+					.map(ResourcesFeature::adapt);
 			}
 
 			@Override
 			public boolean supportsSubscribe() {
 				return repository.supportsSubscribe();
 			}
+
+			@Override
+			public boolean supportsCompletion() {
+				return repository.supportsCompletion();
+			}
 		};
+	}
+
+	private static McpAsyncResource adapt(McpSyncResource resource) {
+		return McpAsyncResource.of(resource.requiredCapabilities(),
+				(ctx, request) -> SyncAdapters.respond(ctx, () -> resource.handler().read(ctx, request)));
+	}
+
+	private static McpAsyncResourceTemplate adapt(McpSyncResourceTemplate template) {
+		McpAsyncResourceTemplate adapted = McpAsyncResourceTemplate.of(template.definition());
+		return template.completionHandler() != null
+				? adapted.withCompletionHandler(SyncAdapters.completion(template.completionHandler())) : adapted;
 	}
 
 }

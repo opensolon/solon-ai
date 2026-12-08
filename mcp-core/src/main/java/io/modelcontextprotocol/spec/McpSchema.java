@@ -1214,11 +1214,25 @@ public final class McpSchema {
 				return this;
 			}
 
+			/**
+			 * @deprecated Roots are deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Pass directories or files to servers via tool parameters,
+			 * resource URIs, or server configuration instead.
+			 */
+			@Deprecated
 			public Builder roots(Boolean listChanged) {
 				this.roots = new RootCapabilities(listChanged);
 				return this;
 			}
 
+			/**
+			 * @deprecated Sampling is deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Servers should integrate directly with LLM provider APIs
+			 * instead.
+			 */
+			@Deprecated
 			public Builder sampling() {
 				this.sampling = new Sampling();
 				return this;
@@ -1683,6 +1697,13 @@ public final class McpSchema {
 				return this;
 			}
 
+			/**
+			 * @deprecated Logging is deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Servers should log to stderr (stdio transport) or use
+			 * OpenTelemetry instead.
+			 */
+			@Deprecated
 			public Builder logging() {
 				this.logging = new LoggingCapabilities();
 				return this;
@@ -5346,7 +5367,6 @@ public final class McpSchema {
 		private final Boolean isError;
 
 		@JsonProperty("structuredContent")
-		@JsonInclude(JsonInclude.Include.NON_EMPTY)
 		private final Object structuredContent;
 
 		@JsonProperty("_meta")
@@ -5510,6 +5530,12 @@ public final class McpSchema {
 			return this.content;
 		}
 
+		/**
+		 * Record-style accessor. Ignored by Jackson so that the {@code is} prefix is not
+		 * detected as an extra {@code error} getter; the field is serialized as
+		 * {@code isError}.
+		 */
+		@JsonIgnore
 		public Boolean isError() {
 			return this.isError;
 		}
@@ -5585,8 +5611,12 @@ public final class McpSchema {
 		@JsonProperty("intelligencePriority")
 		private final Double intelligencePriority;
 
-		public ModelPreferences(List<ModelHint> hints, Double costPriority, Double speedPriority,
-				Double intelligencePriority) {
+		@JsonCreator
+		public ModelPreferences( // @formatter:off
+				@JsonProperty("hints") List<ModelHint> hints,
+				@JsonProperty("costPriority") Double costPriority,
+				@JsonProperty("speedPriority") Double speedPriority,
+				@JsonProperty("intelligencePriority") Double intelligencePriority) { // @formatter:on
 			this.hints = hints;
 			this.costPriority = costPriority;
 			this.speedPriority = speedPriority;
@@ -6473,8 +6503,13 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		public LegacyTitledEnumSchema(String title, String description, List<String> enumValues,
-				List<String> enumNames, String defaultValue) {
+		@JsonCreator
+		public LegacyTitledEnumSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("enum") List<String> enumValues,
+				@JsonProperty("enumNames") List<String> enumNames,
+				@JsonProperty("default") String defaultValue) { // @formatter:on
 			Assert.notNull(enumValues, "enumValues must not be null");
 			this.title = title;
 			this.description = description;
@@ -6624,8 +6659,12 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		public UntitledSingleSelectEnumSchema(String title, String description, List<String> enumValues,
-				String defaultValue) {
+		@JsonCreator
+		public UntitledSingleSelectEnumSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("enum") List<String> enumValues,
+				@JsonProperty("default") String defaultValue) { // @formatter:on
 			Assert.notNull(enumValues, "enumValues must not be null");
 			this.title = title;
 			this.description = description;
@@ -6756,8 +6795,12 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		public TitledSingleSelectEnumSchema(String title, String description, List<EnumSchemaOption> oneOf,
-				String defaultValue) {
+		@JsonCreator
+		public TitledSingleSelectEnumSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("oneOf") List<EnumSchemaOption> oneOf,
+				@JsonProperty("default") String defaultValue) { // @formatter:on
 			Assert.notEmpty(oneOf, "oneOf must not be empty");
 			this.title = title;
 			this.description = description;
@@ -6876,7 +6919,9 @@ public final class McpSchema {
 		@JsonProperty("enum")
 		private final List<String> enumValues;
 
-		public UntitledMultiSelectItems(List<String> enumValues) {
+		@JsonCreator
+		public UntitledMultiSelectItems( // @formatter:off
+				@JsonProperty("enum") List<String> enumValues) { // @formatter:on
 			Assert.notNull(enumValues, "enumValues must not be null");
 			this.enumValues = enumValues;
 		}
@@ -6975,8 +7020,14 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final List<String> defaultValue;
 
-		public UntitledMultiSelectEnumSchema(String title, String description, UntitledMultiSelectItems items,
-				Integer minItems, Integer maxItems, List<String> defaultValue) {
+		@JsonCreator
+		public UntitledMultiSelectEnumSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("items") UntitledMultiSelectItems items,
+				@JsonProperty("minItems") Integer minItems,
+				@JsonProperty("maxItems") Integer maxItems,
+				@JsonProperty("default") List<String> defaultValue) { // @formatter:on
 			Assert.notNull(items, "items must not be null");
 			this.title = title;
 			this.description = description;
@@ -7125,7 +7176,9 @@ public final class McpSchema {
 		@JsonProperty("anyOf")
 		private final List<EnumSchemaOption> anyOf;
 
-		public TitledMultiSelectItems(List<EnumSchemaOption> anyOf) {
+		@JsonCreator
+		public TitledMultiSelectItems( // @formatter:off
+				@JsonProperty("anyOf") List<EnumSchemaOption> anyOf) { // @formatter:on
 			Assert.notNull(anyOf, "anyOf must not be null");
 			this.anyOf = anyOf;
 		}
@@ -7219,8 +7272,14 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final List<String> defaultValue;
 
-		public TitledMultiSelectEnumSchema(String title, String description, TitledMultiSelectItems items,
-				Integer minItems, Integer maxItems, List<String> defaultValue) {
+		@JsonCreator
+		public TitledMultiSelectEnumSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("items") TitledMultiSelectItems items,
+				@JsonProperty("minItems") Integer minItems,
+				@JsonProperty("maxItems") Integer maxItems,
+				@JsonProperty("default") List<String> defaultValue) { // @formatter:on
 			Assert.notNull(items, "items must not be null");
 			this.title = title;
 			this.description = description;
@@ -7375,7 +7434,11 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final Boolean defaultValue;
 
-		public BooleanSchema(String title, String description, Boolean defaultValue) {
+		@JsonCreator
+		public BooleanSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("default") Boolean defaultValue) { // @formatter:on
 			this.title = title;
 			this.description = description;
 			this.defaultValue = defaultValue;
@@ -7493,8 +7556,14 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final Number defaultValue;
 
-		public NumberSchema(String title, String description, String type, Number minimum, Number maximum,
-				Number defaultValue) {
+		@JsonCreator
+		public NumberSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("type") String type,
+				@JsonProperty("minimum") Number minimum,
+				@JsonProperty("maximum") Number maximum,
+				@JsonProperty("default") Number defaultValue) { // @formatter:on
 			Assert.notNull(type, "type must not be null");
 			this.title = title;
 			this.description = description;
@@ -7645,8 +7714,14 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		public StringSchema(String title, String description, Integer minLength, Integer maxLength, String format,
-				String defaultValue) {
+		@JsonCreator
+		public StringSchema( // @formatter:off
+				@JsonProperty("title") String title,
+				@JsonProperty("description") String description,
+				@JsonProperty("minLength") Integer minLength,
+				@JsonProperty("maxLength") Integer maxLength,
+				@JsonProperty("format") String format,
+				@JsonProperty("default") String defaultValue) { // @formatter:on
 			this.title = title;
 			this.description = description;
 			this.minLength = minLength;
@@ -8410,7 +8485,10 @@ public final class McpSchema {
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
-		public PaginatedRequest(String cursor, Map<String, Object> meta) {
+		@JsonCreator
+		public PaginatedRequest( // @formatter:off
+				@JsonProperty("cursor") String cursor,
+				@JsonProperty("_meta") Map<String, Object> meta) { // @formatter:on
 			this.cursor = cursor;
 			this.meta = meta;
 		}
@@ -8471,7 +8549,9 @@ public final class McpSchema {
 		@JsonProperty("nextCursor")
 		private final String nextCursor;
 
-		public PaginatedResult(String nextCursor) {
+		@JsonCreator
+		public PaginatedResult( // @formatter:off
+				@JsonProperty("nextCursor") String nextCursor) { // @formatter:on
 			this.nextCursor = nextCursor;
 		}
 
@@ -8743,7 +8823,10 @@ public final class McpSchema {
 	 *
 	 * @param level The severity levels. The minimum log level is set by the client.
 	 * @param logger The logger that generated the message.
-	 * @param data JSON-serializable logging data.
+	 * @param data The logging data, as a string. The MCP specification allows any JSON
+	 * value; when a non-string value is received, it is converted with
+	 * {@link Object#toString()}. The resulting format is intended for human readers and
+	 * is not guaranteed to be valid JSON.
 	 * @param meta See specification for notes on _meta usage
 	 * <p>
 	 * Note: {@code level} and {@code data} are required by the MCP specification.
@@ -8778,8 +8861,9 @@ public final class McpSchema {
 
 		@JsonCreator
 		static LoggingMessageNotification fromJson(@JsonProperty("level") LoggingLevel level,
-				@JsonProperty("logger") String loggerName, @JsonProperty("data") String data,
+				@JsonProperty("logger") String loggerName, @JsonProperty("data") Object rawData,
 				@JsonProperty("_meta") Map<String, Object> meta) {
+			String data = rawData != null ? rawData.toString() : null;
 			if (level == null || data == null) {
 				List<String> missing = new ArrayList<>();
 				if (level == null) {
@@ -9382,6 +9466,7 @@ public final class McpSchema {
 			@JsonProperty("value")
 			private final String value;
 
+			@JsonCreator
 			public CompleteArgument(@JsonProperty("name") String name, @JsonProperty("value") String value) {
 				Assert.hasText(name, "name must not be empty");
 				Assert.notNull(value, "value must not be null");
@@ -9432,6 +9517,7 @@ public final class McpSchema {
 			@JsonProperty("arguments")
 			private final Map<String, String> arguments;
 
+			@JsonCreator
 			public CompleteContext(@JsonProperty("arguments") Map<String, String> arguments) {
 				this.arguments = arguments;
 			}
@@ -9572,7 +9658,11 @@ public final class McpSchema {
 			@JsonProperty("hasMore")
 			private final Boolean hasMore;
 
-			public CompleteCompletion(List<String> values, Integer total, Boolean hasMore) {
+			@JsonCreator
+			public CompleteCompletion( // @formatter:off
+					@JsonProperty("values") List<String> values,
+					@JsonProperty("total") Integer total,
+					@JsonProperty("hasMore") Boolean hasMore) { // @formatter:on
 				Assert.notNull(values, "values must not be null");
 				this.values = values;
 				this.total = total;
@@ -10213,8 +10303,16 @@ public final class McpSchema {
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
-		public ResourceLink(String name, String title, String uri, String description, String mimeType, Long size,
-				Annotations annotations, Map<String, Object> meta) {
+		@JsonCreator
+		public ResourceLink( // @formatter:off
+				@JsonProperty("name") String name,
+				@JsonProperty("title") String title,
+				@JsonProperty("uri") String uri,
+				@JsonProperty("description") String description,
+				@JsonProperty("mimeType") String mimeType,
+				@JsonProperty("size") Long size,
+				@JsonProperty("annotations") Annotations annotations,
+				@JsonProperty("_meta") Map<String, Object> meta) { // @formatter:on
 			this.name = name;
 			this.title = title;
 			this.uri = uri;

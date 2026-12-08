@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.util.*;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Wire types for the MCP {@code 2026-07-28} ("modern") revision of the protocol: no
@@ -41,6 +42,15 @@ public final class McpSchema {
 	public static final String LATEST_PROTOCOL_VERSION = "2026-07-28";
 
 	public static final String METHOD_SERVER_DISCOVER = "server/discover";
+
+	/**
+	 * The handshake that opens a connection in the initialization-based (legacy) protocol
+	 * versions.
+	 * @deprecated This is only used to recognize legacy client requests so they can be
+	 * rejected with an appropriate error message.
+	 */
+	@Deprecated
+	public static final String METHOD_INITIALIZE = "initialize";
 
 	public static final String METHOD_TOOLS_LIST = "tools/list";
 
@@ -94,6 +104,13 @@ public final class McpSchema {
 
 		public static final String CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
 
+		/**
+		 * @deprecated Logging is deprecated as of MCP protocol version 2026-07-28
+		 * (SEP-2577) and may be removed from a protocol revision released on or after
+		 * 2027-07-28. Servers should log to stderr (stdio transport) or use OpenTelemetry
+		 * instead.
+		 */
+		@Deprecated
 		public static final String LOG_LEVEL = "io.modelcontextprotocol/logLevel";
 
 		public static final String SERVER_INFO = "io.modelcontextprotocol/serverInfo";
@@ -184,6 +201,11 @@ public final class McpSchema {
 	 * A result asking the client for more input before the request can complete. An
 	 * extension method supporting multi round-trip requests returns its own result
 	 * type implementing this interface and the method's outcome type.
+	 * <p>
+	 * Each input request needs a client capability: {@code elicitation} in the request's
+	 * mode, {@code sampling} or {@code roots}. Only input whose capability the client
+	 * declared for this request may be requested; a result asking for anything else is
+	 * answered with an internal error.
 	 */
 	public interface InputRequired extends Result {
 
@@ -506,11 +528,25 @@ public final class McpSchema {
 				return this;
 			}
 
+			/**
+			 * @deprecated Roots are deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Pass directories or files to servers via tool parameters,
+			 * resource URIs, or server configuration instead.
+			 */
+			@Deprecated
 			public Builder roots() {
 				this.roots = new Roots();
 				return this;
 			}
 
+			/**
+			 * @deprecated Sampling is deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Servers should integrate directly with LLM provider APIs
+			 * instead.
+			 */
+			@Deprecated
 			public Builder sampling() {
 				this.sampling = new Sampling();
 				return this;
@@ -2334,6 +2370,12 @@ public final class McpSchema {
 			return this.structuredContent;
 		}
 
+		/**
+		 * Record-style accessor. Ignored by Jackson so that the {@code is} prefix is not
+		 * detected as an extra {@code error} getter; the field is serialized as
+		 * {@code isError}.
+		 */
+		@JsonIgnore
 		public Boolean isError() {
 			return this.isError;
 		}
@@ -2671,32 +2713,198 @@ public final class McpSchema {
 
 	/**
 	 * One server-requested input, keyed by a server-assigned name inside
-	 * {@link InputRequiredResult#inputRequests()}. {@code params} is one of
-	 * {@link ElicitFormRequest}, {@link ElicitUrlRequest}, {@link CreateMessageRequest}
-	 * or a bare "list roots" marker (an empty object).
+	 * {@link InputRequiredResult#inputRequests()}, told apart by {@link #method()}. A
+	 * method this SDK doesn't know is read as an {@link UnknownInputRequest}.
+	 * <p>
+	 * Implemented only by {@link ElicitInputRequest}, {@link CreateMessageInputRequest},
+	 * {@link ListRootsInputRequest} and {@link UnknownInputRequest} (a sealed interface
+	 * before the Java 8 conversion).
+	 */
+	@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "method",
+			visible = true, defaultImpl = UnknownInputRequest.class)
+	@JsonSubTypes({ @JsonSubTypes.Type(value = ElicitInputRequest.class, name = METHOD_ELICITATION_CREATE),
+			@JsonSubTypes.Type(value = CreateMessageInputRequest.class, name = METHOD_SAMPLING_CREATE_MESSAGE),
+			@JsonSubTypes.Type(value = ListRootsInputRequest.class, name = METHOD_ROOTS_LIST) })
+	public interface InputRequest {
+
+		@JsonProperty("method")
+		String method();
+
+		static InputRequest elicit(ElicitFormRequest request) {
+			return new ElicitInputRequest(request);
+		}
+
+		static InputRequest elicitUrl(String message, String url) {
+			return new ElicitInputRequest(new ElicitUrlRequest(message, url, null));
+		}
+
+		static InputRequest createMessage(CreateMessageRequest request) {
+			return new CreateMessageInputRequest(request);
+		}
+
+		static InputRequest listRoots() {
+			return new ListRootsInputRequest();
+		}
+
+	}
+
+	/**
+	 * An {@code elicitation/create} input request.
 	 */
 	@JsonInclude(JsonInclude.Include.NON_ABSENT)
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public static final class InputRequest {
+	public static final class ElicitInputRequest implements InputRequest {
+
+		@JsonProperty("params")
+		private final ElicitRequest params;
+
+		@JsonCreator
+		public ElicitInputRequest(@JsonProperty("params") ElicitRequest params) {
+			Assert.notNull(params, "params must not be null");
+			this.params = params;
+		}
+
+		public ElicitRequest params() {
+			return this.params;
+		}
+
+		@Override
+		public String method() {
+			return METHOD_ELICITATION_CREATE;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof ElicitInputRequest)) {
+				return false;
+			}
+			ElicitInputRequest that = (ElicitInputRequest) o;
+			return Objects.equals(this.params, that.params);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hashCode(this.params);
+		}
+
+		@Override
+		public String toString() {
+			return "ElicitInputRequest[params=" + this.params + "]";
+		}
+
+	}
+
+	/**
+	 * A {@code sampling/createMessage} input request.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class CreateMessageInputRequest implements InputRequest {
+
+		@JsonProperty("params")
+		private final CreateMessageRequest params;
+
+		@JsonCreator
+		public CreateMessageInputRequest(@JsonProperty("params") CreateMessageRequest params) {
+			Assert.notNull(params, "params must not be null");
+			this.params = params;
+		}
+
+		public CreateMessageRequest params() {
+			return this.params;
+		}
+
+		@Override
+		public String method() {
+			return METHOD_SAMPLING_CREATE_MESSAGE;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof CreateMessageInputRequest)) {
+				return false;
+			}
+			CreateMessageInputRequest that = (CreateMessageInputRequest) o;
+			return Objects.equals(this.params, that.params);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hashCode(this.params);
+		}
+
+		@Override
+		public String toString() {
+			return "CreateMessageInputRequest[params=" + this.params + "]";
+		}
+
+	}
+
+	/**
+	 * A {@code roots/list} input request, which has no params.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class ListRootsInputRequest implements InputRequest {
+
+		public ListRootsInputRequest() {
+		}
+
+		@Override
+		public String method() {
+			return METHOD_ROOTS_LIST;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			return this == o || o instanceof ListRootsInputRequest;
+		}
+
+		@Override
+		public int hashCode() {
+			return 0;
+		}
+
+		@Override
+		public String toString() {
+			return "ListRootsInputRequest[]";
+		}
+
+	}
+
+	/**
+	 * An input request of a method this SDK doesn't know, with its params as received.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class UnknownInputRequest implements InputRequest {
 
 		@JsonProperty("method")
 		private final String method;
 
 		@JsonProperty("params")
-		private final Object params;
+		private final Map<String, Object> params;
 
 		@JsonCreator
-		public InputRequest(@JsonProperty("method") String method, @JsonProperty("params") Object params) {
+		public UnknownInputRequest(@JsonProperty("method") String method,
+				@JsonProperty("params") Map<String, Object> params) {
 			Assert.hasText(method, "method must not be empty");
 			this.method = method;
 			this.params = params;
 		}
 
+		@Override
 		public String method() {
 			return this.method;
 		}
 
-		public Object params() {
+		public Map<String, Object> params() {
 			return this.params;
 		}
 
@@ -2705,10 +2913,10 @@ public final class McpSchema {
 			if (this == o) {
 				return true;
 			}
-			if (!(o instanceof InputRequest)) {
+			if (!(o instanceof UnknownInputRequest)) {
 				return false;
 			}
-			InputRequest that = (InputRequest) o;
+			UnknownInputRequest that = (UnknownInputRequest) o;
 			return Objects.equals(this.method, that.method) && Objects.equals(this.params, that.params);
 		}
 
@@ -2719,24 +2927,9 @@ public final class McpSchema {
 
 		@Override
 		public String toString() {
-			return "InputRequest[method=" + this.method + ", params=" + this.params + "]";
+			return "UnknownInputRequest[method=" + this.method + ", params=" + this.params + "]";
 		}
 
-		public static InputRequest elicit(ElicitFormRequest request) {
-			return new InputRequest(McpSchema.METHOD_ELICITATION_CREATE, request);
-		}
-
-		public static InputRequest elicitUrl(String message, String url) {
-			return new InputRequest(McpSchema.METHOD_ELICITATION_CREATE, new ElicitUrlRequest(message, url, null));
-		}
-
-		public static InputRequest createMessage(CreateMessageRequest request) {
-			return new InputRequest(McpSchema.METHOD_SAMPLING_CREATE_MESSAGE, request);
-		}
-
-		public static InputRequest listRoots() {
-			return new InputRequest(McpSchema.METHOD_ROOTS_LIST, Collections.emptyMap());
-		}
 	}
 
 	/**
@@ -2746,7 +2939,7 @@ public final class McpSchema {
 	 */
 	@JsonInclude(JsonInclude.Include.NON_ABSENT)
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public static final class ElicitUrlRequest {
+	public static final class ElicitUrlRequest implements ElicitRequest {
 
 		@JsonProperty("message")
 		private final String message;
@@ -2815,7 +3008,8 @@ public final class McpSchema {
 	/**
 	 * A result signalling that the server needs more input before it can complete the
 	 * original request. Only {@code tools/call}, {@code resources/read} and
-	 * {@code prompts/get} may return it.
+	 * {@code prompts/get} may return it, and only with the input requests
+	 * {@link InputRequired} allows.
 	 */
 	@JsonInclude(JsonInclude.Include.NON_ABSENT)
 	@JsonIgnoreProperties(ignoreUnknown = true)
@@ -2834,8 +3028,12 @@ public final class McpSchema {
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
-		public InputRequiredResult(Map<String, InputRequest> inputRequests, String requestState, String resultType,
-				Map<String, Object> meta) {
+		@JsonCreator
+		public InputRequiredResult( // @formatter:off
+				@JsonProperty("inputRequests") Map<String, InputRequest> inputRequests,
+				@JsonProperty("requestState") String requestState,
+				@JsonProperty("resultType") String resultType,
+				@JsonProperty("_meta") Map<String, Object> meta) { // @formatter:on
 			Assert.isTrue(inputRequests != null || requestState != null,
 					"at least one of inputRequests or requestState must be present");
 			this.resultType = ResultType.INPUT_REQUIRED;
@@ -2911,11 +3109,25 @@ public final class McpSchema {
 				return this;
 			}
 
+			/**
+			 * @deprecated Sampling is deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Servers should integrate directly with LLM provider APIs
+			 * instead.
+			 */
+			@Deprecated
 			public Builder createMessage(String key, CreateMessageRequest request) {
 				this.inputRequests.put(key, InputRequest.createMessage(request));
 				return this;
 			}
 
+			/**
+			 * @deprecated Roots are deprecated as of MCP protocol version 2026-07-28
+			 * (SEP-2577) and may be removed from a protocol revision released on or after
+			 * 2027-07-28. Pass directories or files to servers via tool parameters,
+			 * resource URIs, or server configuration instead.
+			 */
+			@Deprecated
 			public Builder listRoots(String key) {
 				this.inputRequests.put(key, InputRequest.listRoots());
 				return this;
@@ -2945,98 +3157,192 @@ public final class McpSchema {
 	// ---------------------------
 
 	/**
-	 * The set of change notifications a client opts into via
-	 * {@code subscriptions/listen}.
+	 * The notifications of a {@code subscriptions/listen} stream: on the request, those
+	 * the client opts in to; on the acknowledgment, the part the server agreed to honour.
+	 * <p>
+	 * The filter is an open JSON object. Besides the core fields, an extension may define
+	 * fields of its own, such as the Tasks extension's {@code taskIds}, which travel and
+	 * compare like the core ones. A field that is absent, or {@code null}, isn't
+	 * requested. Immutable.
 	 */
-	@JsonInclude(JsonInclude.Include.NON_ABSENT)
-	@JsonIgnoreProperties(ignoreUnknown = true)
 	public static final class SubscriptionFilter {
 
-		@JsonProperty("toolsListChanged")
-		private final Boolean toolsListChanged;
+		/** Receive {@code notifications/tools/list_changed}; a boolean. */
+		public static final String TOOLS_LIST_CHANGED = "toolsListChanged";
 
-		@JsonProperty("promptsListChanged")
-		private final Boolean promptsListChanged;
+		/** Receive {@code notifications/prompts/list_changed}; a boolean. */
+		public static final String PROMPTS_LIST_CHANGED = "promptsListChanged";
 
-		@JsonProperty("resourcesListChanged")
-		private final Boolean resourcesListChanged;
+		/** Receive {@code notifications/resources/list_changed}; a boolean. */
+		public static final String RESOURCES_LIST_CHANGED = "resourcesListChanged";
 
-		@JsonProperty("resourceSubscriptions")
-		private final List<String> resourceSubscriptions;
+		/**
+		 * Receive {@code notifications/resources/updated} for these resource URIs; a list
+		 * of strings.
+		 */
+		public static final String RESOURCE_SUBSCRIPTIONS = "resourceSubscriptions";
 
-		@JsonCreator
-		public SubscriptionFilter( // @formatter:off
-				@JsonProperty("toolsListChanged") Boolean toolsListChanged,
-				@JsonProperty("promptsListChanged") Boolean promptsListChanged,
-				@JsonProperty("resourcesListChanged") Boolean resourcesListChanged,
-				@JsonProperty("resourceSubscriptions") List<String> resourceSubscriptions) { // @formatter:on
-			this.toolsListChanged = toolsListChanged;
-			this.promptsListChanged = promptsListChanged;
-			this.resourcesListChanged = resourcesListChanged;
-			this.resourceSubscriptions = resourceSubscriptions;
+		public static final SubscriptionFilter EMPTY = new SubscriptionFilter(Collections.<String, Object>emptyMap());
+
+		private final Map<String, Object> fields;
+
+		private SubscriptionFilter(Map<String, Object> fields) {
+			this.fields = fields;
 		}
 
-		public static final SubscriptionFilter EMPTY = new SubscriptionFilter(null, null, null, null);
-
-		public Boolean toolsListChanged() {
-			return this.toolsListChanged;
+		/**
+		 * A filter with {@code fields}, keyed by their wire names, with JSON values
+		 * (booleans, numbers, strings, lists and maps). Fields whose value is
+		 * {@code null} are left out.
+		 */
+		@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+		public static SubscriptionFilter of(Map<String, ?> fields) {
+			if (fields == null || fields.isEmpty()) {
+				return EMPTY;
+			}
+			Map<String, Object> copy = new LinkedHashMap<>();
+			fields.forEach((field, value) -> {
+				Assert.hasText(field, "field must not be empty");
+				if (value != null) {
+					copy.put(field, frozen(value));
+				}
+			});
+			return copy.isEmpty() ? EMPTY : new SubscriptionFilter(Collections.unmodifiableMap(copy));
 		}
 
-		public Boolean promptsListChanged() {
-			return this.promptsListChanged;
+		/**
+		 * The fields, as they travel on the wire.
+		 */
+		@JsonValue
+		public Map<String, Object> fields() {
+			return this.fields;
 		}
 
-		public Boolean resourcesListChanged() {
-			return this.resourcesListChanged;
+		/**
+		 * The value of {@code field}, or {@code null} if it isn't requested.
+		 */
+		public Object get(String field) {
+			return this.fields.get(field);
 		}
 
-		public List<String> resourceSubscriptions() {
-			return this.resourceSubscriptions;
+		/**
+		 * This filter with {@code field} set to {@code value}, or without it when
+		 * {@code value} is {@code null}.
+		 */
+		public SubscriptionFilter with(String field, Object value) {
+			Assert.hasText(field, "field must not be empty");
+			Map<String, Object> copy = new LinkedHashMap<>(this.fields);
+			if (value == null) {
+				copy.remove(field);
+			}
+			else {
+				copy.put(field, value);
+			}
+			return of(copy);
+		}
+
+		public boolean isEmpty() {
+			return this.fields.isEmpty();
 		}
 
 		public boolean wantsToolsListChanged() {
-			return Boolean.TRUE.equals(this.toolsListChanged);
+			return Boolean.TRUE.equals(get(TOOLS_LIST_CHANGED));
 		}
 
 		public boolean wantsPromptsListChanged() {
-			return Boolean.TRUE.equals(this.promptsListChanged);
+			return Boolean.TRUE.equals(get(PROMPTS_LIST_CHANGED));
 		}
 
 		public boolean wantsResourcesListChanged() {
-			return Boolean.TRUE.equals(this.resourcesListChanged);
+			return Boolean.TRUE.equals(get(RESOURCES_LIST_CHANGED));
 		}
 
+		/**
+		 * The URIs of {@link #RESOURCE_SUBSCRIPTIONS}; empty when the field is absent or
+		 * isn't a list, and without elements that aren't strings.
+		 */
 		public List<String> resourceSubscriptionsOrEmpty() {
-			return this.resourceSubscriptions == null ? Collections.emptyList() : this.resourceSubscriptions;
+			Object value = get(RESOURCE_SUBSCRIPTIONS);
+			if (!(value instanceof List<?>)) {
+				return Collections.emptyList();
+			}
+			List<?> uris = (List<?>) value;
+			return Collections.unmodifiableList(uris.stream()
+				.filter(String.class::isInstance)
+				.map(String.class::cast)
+				.collect(Collectors.toList()));
+		}
+
+		/**
+		 * The parts of this filter that {@code honoured} lacks, in the shape of the
+		 * filter: a flag set to {@code true} that {@code honoured} doesn't set to
+		 * {@code true}, the elements of a list that its list lacks, and any other value
+		 * it has differently. Empty when {@code honoured} covers the whole filter.
+		 */
+		public SubscriptionFilter missingFrom(SubscriptionFilter honoured) {
+			Assert.notNull(honoured, "honoured must not be null");
+			Map<String, Object> missing = new LinkedHashMap<>();
+			this.fields.forEach((field, value) -> {
+				Object agreed = honoured.get(field);
+				if (value instanceof Boolean) {
+					Boolean flag = (Boolean) value;
+					if (flag && !Boolean.TRUE.equals(agreed)) {
+						missing.put(field, true);
+					}
+				}
+				else if (value instanceof List<?>) {
+					List<?> elements = (List<?>) value;
+					List<?> agreedElements = agreed instanceof List<?> ? (List<?>) agreed : Collections.emptyList();
+					List<Object> lacking = Collections.unmodifiableList(elements.stream()
+						.filter(element -> !agreedElements.contains(element))
+						.map(Object.class::cast)
+						.collect(Collectors.toList()));
+					if (!lacking.isEmpty()) {
+						missing.put(field, lacking);
+					}
+				}
+				else if (!value.equals(agreed)) {
+					missing.put(field, value);
+				}
+			});
+			return of(missing);
+		}
+
+		private static Object frozen(Object value) {
+			if (value instanceof Map<?, ?>) {
+				Map<?, ?> map = (Map<?, ?>) value;
+				Map<String, Object> copy = new LinkedHashMap<>();
+				map.forEach((key, nested) -> {
+					if (nested != null) {
+						copy.put(String.valueOf(key), frozen(nested));
+					}
+				});
+				return Collections.unmodifiableMap(copy);
+			}
+			if (value instanceof List<?>) {
+				List<?> list = (List<?>) value;
+				List<Object> copy = new ArrayList<>(list.size());
+				list.forEach(element -> copy.add(element == null ? null : frozen(element)));
+				return Collections.unmodifiableList(copy);
+			}
+			return value;
 		}
 
 		@Override
-		public boolean equals(Object o) {
-			if (this == o) {
-				return true;
-			}
-			if (!(o instanceof SubscriptionFilter)) {
-				return false;
-			}
-			SubscriptionFilter that = (SubscriptionFilter) o;
-			return Objects.equals(this.toolsListChanged, that.toolsListChanged)
-					&& Objects.equals(this.promptsListChanged, that.promptsListChanged)
-					&& Objects.equals(this.resourcesListChanged, that.resourcesListChanged)
-					&& Objects.equals(this.resourceSubscriptions, that.resourceSubscriptions);
+		public boolean equals(Object other) {
+			return other instanceof SubscriptionFilter && this.fields.equals(((SubscriptionFilter) other).fields);
 		}
 
 		@Override
 		public int hashCode() {
-			return Objects.hash(this.toolsListChanged, this.promptsListChanged, this.resourcesListChanged,
-					this.resourceSubscriptions);
+			return this.fields.hashCode();
 		}
 
 		@Override
 		public String toString() {
-			return "SubscriptionFilter[toolsListChanged=" + this.toolsListChanged + ", promptsListChanged="
-					+ this.promptsListChanged + ", resourcesListChanged=" + this.resourcesListChanged
-					+ ", resourceSubscriptions=" + this.resourceSubscriptions + "]";
+			return "SubscriptionFilter" + this.fields;
 		}
+
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_ABSENT)
@@ -3247,7 +3553,10 @@ public final class McpSchema {
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
-		public SubscriptionsListenResult(String resultType, Map<String, Object> meta) {
+		@JsonCreator
+		public SubscriptionsListenResult( // @formatter:off
+				@JsonProperty("resultType") String resultType,
+				@JsonProperty("_meta") Map<String, Object> meta) { // @formatter:on
 			this.resultType = resultType == null ? ResultType.COMPLETE : resultType;
 			this.meta = meta;
 		}
@@ -5842,7 +6151,7 @@ public final class McpSchema {
 	 */
 	@JsonInclude(JsonInclude.Include.NON_ABSENT)
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public static final class ElicitFormRequest {
+	public static final class ElicitFormRequest implements ElicitRequest {
 
 		@JsonProperty("message")
 		private final String message;
@@ -5869,9 +6178,13 @@ public final class McpSchema {
 		}
 
 		@JsonCreator
-		static ElicitFormRequest fromJson(@JsonProperty("message") String message,
+		static ElicitFormRequest fromJson(@JsonProperty("mode") String mode, @JsonProperty("message") String message,
 				@JsonProperty("requestedSchema") Map<String, Object> requestedSchema,
 				@JsonProperty("_meta") Map<String, Object> meta) {
+			// Also read for requests of a mode this SDK doesn't know, which aren't forms.
+			if (mode != null && !MODE.equals(mode)) {
+				throw new IllegalArgumentException("Unknown elicitation mode '" + mode + "'");
+			}
 			if (message == null || requestedSchema == null) {
 				List<String> missing = new ArrayList<>();
 				if (message == null) {
@@ -5951,6 +6264,455 @@ public final class McpSchema {
 
 			public ElicitFormRequest build() {
 				return new ElicitFormRequest(message, requestedSchema, meta);
+			}
+
+		}
+	}
+
+	/**
+	 * The params of an {@code elicitation/create} input request: an
+	 * {@link ElicitFormRequest} or an {@link ElicitUrlRequest}, told apart by
+	 * {@link #mode()}; a request without a mode is a form.
+	 * <p>
+	 * Implemented only by {@link ElicitFormRequest} and {@link ElicitUrlRequest} (a
+	 * sealed interface before the Java 8 conversion).
+	 */
+	@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "mode",
+			visible = true, defaultImpl = ElicitFormRequest.class)
+	@JsonSubTypes({ @JsonSubTypes.Type(value = ElicitFormRequest.class, name = ElicitFormRequest.MODE),
+			@JsonSubTypes.Type(value = ElicitUrlRequest.class, name = ElicitUrlRequest.MODE) })
+	public interface ElicitRequest {
+
+		String mode();
+
+		String message();
+
+		Map<String, Object> meta();
+
+	}
+
+	/**
+	 * The client's answer to an {@code elicitation/create} input request. {@code content}
+	 * carries the submitted form data, and only when the user accepted a form-mode
+	 * request.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class ElicitResult {
+
+		@JsonProperty("action")
+		private final Action action;
+
+		@JsonProperty("content")
+		private final Map<String, Object> content;
+
+		public ElicitResult(Action action, Map<String, Object> content) {
+			Assert.notNull(action, "action must not be null");
+			this.action = action;
+			this.content = content;
+		}
+
+		@JsonCreator
+		static ElicitResult fromJson(@JsonProperty("action") Action action,
+				@JsonProperty("content") Map<String, Object> content) {
+			if (action == null) {
+				logger.warn("ElicitResult: missing required field 'action' during deserialization, using 'cancel'");
+				action = Action.CANCEL;
+			}
+			return new ElicitResult(action, content);
+		}
+
+		/** The user submitted the form, or consented to open the URL. */
+		public static ElicitResult accept(Map<String, Object> content) {
+			return new ElicitResult(Action.ACCEPT, content);
+		}
+
+		/** The user explicitly declined. */
+		public static ElicitResult decline() {
+			return new ElicitResult(Action.DECLINE, null);
+		}
+
+		/** The user dismissed the request without choosing. */
+		public static ElicitResult cancel() {
+			return new ElicitResult(Action.CANCEL, null);
+		}
+
+		public static Builder builder(Action action) {
+			return new Builder(action);
+		}
+
+		public Action action() {
+			return this.action;
+		}
+
+		public Map<String, Object> content() {
+			return this.content;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof ElicitResult)) {
+				return false;
+			}
+			ElicitResult that = (ElicitResult) o;
+			return Objects.equals(this.action, that.action) && Objects.equals(this.content, that.content);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hash(this.action, this.content);
+		}
+
+		@Override
+		public String toString() {
+			return "ElicitResult[action=" + this.action + ", content=" + this.content + "]";
+		}
+
+		/** What the user did with the request. */
+		public enum Action {
+
+			@JsonProperty("accept")
+			ACCEPT, @JsonProperty("decline")
+			DECLINE, @JsonProperty("cancel")
+			CANCEL
+
+		}
+
+		public static final class Builder {
+
+			private final Action action;
+
+			private Map<String, Object> content;
+
+			private Builder(Action action) {
+				Assert.notNull(action, "action must not be null");
+				this.action = action;
+			}
+
+			public Builder content(Map<String, Object> content) {
+				this.content = content;
+				return this;
+			}
+
+			public ElicitResult build() {
+				return new ElicitResult(action, content);
+			}
+
+		}
+	}
+
+	/**
+	 * The client's answer to a {@code sampling/createMessage} input request: the message
+	 * the model generated. Sampling is deprecated by this revision.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class CreateMessageResult {
+
+		/** The model ended its turn. */
+		public static final String STOP_REASON_END_TURN = "endTurn";
+
+		/** A stop sequence was encountered. */
+		public static final String STOP_REASON_STOP_SEQUENCE = "stopSequence";
+
+		/** The token limit was reached. */
+		public static final String STOP_REASON_MAX_TOKENS = "maxTokens";
+
+		@JsonProperty("role")
+		private final Role role;
+
+		@JsonProperty("content")
+		private final Content content;
+
+		@JsonProperty("model")
+		private final String model;
+
+		@JsonProperty("stopReason")
+		private final String stopReason;
+
+		@JsonProperty("_meta")
+		private final Map<String, Object> meta;
+
+		public CreateMessageResult(Role role, Content content, String model, String stopReason,
+				Map<String, Object> meta) {
+			Assert.notNull(role, "role must not be null");
+			Assert.notNull(content, "content must not be null");
+			Assert.notNull(model, "model must not be null");
+			this.role = role;
+			this.content = content;
+			this.model = model;
+			this.stopReason = stopReason;
+			this.meta = meta;
+		}
+
+		@JsonCreator
+		static CreateMessageResult fromJson(@JsonProperty("role") Role role, @JsonProperty("content") Content content,
+				@JsonProperty("model") String model, @JsonProperty("stopReason") String stopReason,
+				@JsonProperty("_meta") Map<String, Object> meta) {
+			if (role == null || content == null || model == null) {
+				List<String> missing = new ArrayList<>();
+				if (role == null) {
+					missing.add("role -> 'assistant'");
+					role = Role.ASSISTANT;
+				}
+				if (content == null) {
+					missing.add("content -> ''");
+					content = TextContent.builder("").build();
+				}
+				if (model == null) {
+					missing.add("model -> ''");
+					model = "";
+				}
+				logger.warn("CreateMessageResult: missing required fields during deserialization: {}",
+						String.join(", ", missing));
+			}
+			return new CreateMessageResult(role, content, model, stopReason, meta);
+		}
+
+		public static Builder builder(Role role, Content content, String model) {
+			return new Builder(role, content, model);
+		}
+
+		public Role role() {
+			return this.role;
+		}
+
+		public Content content() {
+			return this.content;
+		}
+
+		public String model() {
+			return this.model;
+		}
+
+		public String stopReason() {
+			return this.stopReason;
+		}
+
+		public Map<String, Object> meta() {
+			return this.meta;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof CreateMessageResult)) {
+				return false;
+			}
+			CreateMessageResult that = (CreateMessageResult) o;
+			return Objects.equals(this.role, that.role) && Objects.equals(this.content, that.content)
+					&& Objects.equals(this.model, that.model) && Objects.equals(this.stopReason, that.stopReason)
+					&& Objects.equals(this.meta, that.meta);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hash(this.role, this.content, this.model, this.stopReason, this.meta);
+		}
+
+		@Override
+		public String toString() {
+			return "CreateMessageResult[role=" + this.role + ", content=" + this.content + ", model=" + this.model
+					+ ", stopReason=" + this.stopReason + ", meta=" + this.meta + "]";
+		}
+
+		public static final class Builder {
+
+			private final Role role;
+
+			private final Content content;
+
+			private final String model;
+
+			private String stopReason;
+
+			private Map<String, Object> meta;
+
+			private Builder(Role role, Content content, String model) {
+				Assert.notNull(role, "role must not be null");
+				Assert.notNull(content, "content must not be null");
+				Assert.hasText(model, "model must not be empty");
+				this.role = role;
+				this.content = content;
+				this.model = model;
+			}
+
+			public Builder stopReason(String stopReason) {
+				this.stopReason = stopReason;
+				return this;
+			}
+
+			public Builder meta(Map<String, Object> meta) {
+				this.meta = meta;
+				return this;
+			}
+
+			public CreateMessageResult build() {
+				return new CreateMessageResult(role, content, model, stopReason, meta);
+			}
+
+		}
+	}
+
+	/**
+	 * The client's answer to a {@code roots/list} input request. Roots are deprecated by
+	 * this revision.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class ListRootsResult {
+
+		@JsonProperty("roots")
+		private final List<Root> roots;
+
+		public ListRootsResult(List<Root> roots) {
+			Assert.notNull(roots, "roots must not be null");
+			this.roots = roots;
+		}
+
+		@JsonCreator
+		static ListRootsResult fromJson(@JsonProperty("roots") List<Root> roots) {
+			if (roots == null) {
+				logger.warn("ListRootsResult: missing required field 'roots' during deserialization, using []");
+				roots = Collections.emptyList();
+			}
+			return new ListRootsResult(roots);
+		}
+
+		public static ListRootsResult of(List<Root> roots) {
+			return new ListRootsResult(roots);
+		}
+
+		public List<Root> roots() {
+			return this.roots;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof ListRootsResult)) {
+				return false;
+			}
+			ListRootsResult that = (ListRootsResult) o;
+			return Objects.equals(this.roots, that.roots);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hashCode(this.roots);
+		}
+
+		@Override
+		public String toString() {
+			return "ListRootsResult[roots=" + this.roots + "]";
+		}
+	}
+
+	/**
+	 * A directory or file the server may operate on. Its {@code uri} starts with
+	 * {@code file://}.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_ABSENT)
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static final class Root {
+
+		@JsonProperty("uri")
+		private final String uri;
+
+		@JsonProperty("name")
+		private final String name;
+
+		@JsonProperty("_meta")
+		private final Map<String, Object> meta;
+
+		public Root(String uri, String name, Map<String, Object> meta) {
+			Assert.notNull(uri, "uri must not be null");
+			this.uri = uri;
+			this.name = name;
+			this.meta = meta;
+		}
+
+		@JsonCreator
+		static Root fromJson(@JsonProperty("uri") String uri, @JsonProperty("name") String name,
+				@JsonProperty("_meta") Map<String, Object> meta) {
+			if (uri == null) {
+				logger.warn("Root: missing required field 'uri' during deserialization, using ''");
+				uri = "";
+			}
+			return new Root(uri, name, meta);
+		}
+
+		public static Builder builder(String uri) {
+			return new Builder(uri);
+		}
+
+		public String uri() {
+			return this.uri;
+		}
+
+		public String name() {
+			return this.name;
+		}
+
+		public Map<String, Object> meta() {
+			return this.meta;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) {
+				return true;
+			}
+			if (!(o instanceof Root)) {
+				return false;
+			}
+			Root that = (Root) o;
+			return Objects.equals(this.uri, that.uri) && Objects.equals(this.name, that.name)
+					&& Objects.equals(this.meta, that.meta);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hash(this.uri, this.name, this.meta);
+		}
+
+		@Override
+		public String toString() {
+			return "Root[uri=" + this.uri + ", name=" + this.name + ", meta=" + this.meta + "]";
+		}
+
+		public static final class Builder {
+
+			private final String uri;
+
+			private String name;
+
+			private Map<String, Object> meta;
+
+			private Builder(String uri) {
+				Assert.hasText(uri, "uri must not be empty");
+				this.uri = uri;
+			}
+
+			public Builder name(String name) {
+				this.name = name;
+				return this;
+			}
+
+			public Builder meta(Map<String, Object> meta) {
+				this.meta = meta;
+				return this;
+			}
+
+			public Root build() {
+				return new Root(uri, name, meta);
 			}
 
 		}

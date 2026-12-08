@@ -9,6 +9,7 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.McpSchema.*;
+import io.modelcontextprotocol.modern.McpSchema.CompleteResult.Completion;
 import io.modelcontextprotocol.modern.server.McpAsyncResponse;
 import io.modelcontextprotocol.modern.server.McpFeature;
 import io.modelcontextprotocol.modern.server.McpRequestContext;
@@ -83,22 +84,51 @@ public final class PromptsFeature implements McpFeature {
 				.flatMap(prompt -> get(ctx, prompt, request)));
 	}
 
-	private Mono<McpAsyncResponse<GetPromptOutcome>> get(McpRequestContext ctx, Prompt prompt,
+	private Mono<McpAsyncResponse<GetPromptOutcome>> get(McpRequestContext ctx, McpAsyncPrompt prompt,
 			GetPromptRequest request) {
-		if (prompt.arguments() != null) {
-			Map<String, String> arguments = request.arguments() != null ? request.arguments() : Collections.emptyMap();
-			for (PromptArgument argument : prompt.arguments()) {
+		McpException missing = RequiredCapabilities.check(prompt.requiredCapabilities(), ctx);
+		if (missing != null) {
+			return Mono.error(missing);
+		}
+		List<PromptArgument> declared = prompt.definition().arguments();
+		if (declared != null) {
+			Map<String, String> arguments = request.arguments() != null ? request.arguments()
+					: Collections.<String, String>emptyMap();
+			for (PromptArgument argument : declared) {
 				if (Boolean.TRUE.equals(argument.required()) && arguments.get(argument.name()) == null) {
 					return Mono.error(McpException.invalidParams("Missing required argument: " + argument.name()));
 				}
 			}
 		}
-		return this.repository.get(ctx, request);
+		return prompt.handler().get(ctx, request);
 	}
 
 	@Override
 	public void capabilities(ServerCapabilities.Builder builder) {
 		builder.prompts(false);
+	}
+
+	@Override
+	public Set<String> completionRefTypes() {
+		return this.repository.supportsCompletion() ? Collections.singleton(PromptReference.TYPE)
+				: Collections.<String>emptySet();
+	}
+
+	@Override
+	public Mono<CompleteResult> complete(McpRequestContext ctx, CompleteRequest request) {
+		String name = ((PromptReference) request.ref()).name();
+		String argument = request.argument().name();
+		return this.repository.find(ctx, name)
+			.switchIfEmpty(Mono.error(() -> McpException.invalidParams("Unknown prompt: " + name)))
+			.flatMap(prompt -> {
+				List<PromptArgument> declared = prompt.definition().arguments();
+				if (declared == null || declared.stream().noneMatch(a -> a.name().equals(argument))) {
+					return Mono
+						.error(McpException.invalidParams("Unknown argument: " + argument + " in prompt: " + name));
+				}
+				return prompt.completionHandler() != null ? prompt.completionHandler().complete(ctx, request)
+						: Mono.just(CompleteResult.of(new Completion(Collections.<String>emptyList())));
+			});
 	}
 
 	@Override
@@ -122,15 +152,22 @@ public final class PromptsFeature implements McpFeature {
 			}
 
 			@Override
-			public Mono<Prompt> find(McpRequestContext ctx, String name) {
-				return SyncAdapters.call(ctx, () -> repository.find(ctx, name));
+			public Mono<McpAsyncPrompt> find(McpRequestContext ctx, String name) {
+				return SyncAdapters.call(ctx, () -> repository.find(ctx, name)).map(PromptsFeature::adapt);
 			}
 
 			@Override
-			public Mono<McpAsyncResponse<GetPromptOutcome>> get(McpRequestContext ctx, GetPromptRequest request) {
-				return SyncAdapters.respond(ctx, () -> repository.get(ctx, request));
+			public boolean supportsCompletion() {
+				return repository.supportsCompletion();
 			}
 		};
+	}
+
+	private static McpAsyncPrompt adapt(McpSyncPrompt prompt) {
+		McpAsyncPrompt adapted = McpAsyncPrompt.of(prompt.definition(), prompt.requiredCapabilities(),
+				(ctx, request) -> SyncAdapters.respond(ctx, () -> prompt.handler().get(ctx, request)));
+		return prompt.completionHandler() != null
+				? adapted.withCompletionHandler(SyncAdapters.completion(prompt.completionHandler())) : adapted;
 	}
 
 }

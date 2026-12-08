@@ -65,7 +65,7 @@ import java.util.function.Consumer;
  *     .serverInfo("my-server", "1.0.0")
  *     .toolCall(Tool.builder("calculator", schema).title("Performs calculations").build(),
  *           (exchange, request) -> CallToolResult.builder()
- *                   .content(List.of(McpSchema.TextContent.builder("Result: " + calculate(request.arguments())).build()))
+ *                   .content(Collections.singletonList(McpSchema.TextContent.builder("Result: " + calculate(request.arguments())).build()))
  *                   .isError(false)
  *                   .build())
  *     .build();
@@ -77,7 +77,7 @@ import java.util.function.Consumer;
  *     .toolCall(Tool.builder("calculator", schema).title("Performs calculations").build(),
  *           (exchange, request) -> Mono.fromSupplier(() -> calculate(request.arguments()))
  *               .map(result -> CallToolResult.builder()
- *                   .content(List.of(McpSchema.TextContent.builder("Result: " + result).build()))
+ *                   .content(Collections.singletonList(McpSchema.TextContent.builder("Result: " + result).build()))
  *                   .isError(false)
  *                   .build()))
  *     .build();
@@ -94,7 +94,7 @@ import java.util.function.Consumer;
  * 			.tool(calculatorTool)
  *   	    .callTool((exchange, args) -> Mono.fromSupplier(() -> calculate(args.arguments()))
  *                 .map(result -> CallToolResult.builder()
- *                   .content(List.of(McpSchema.TextContent.builder("Result: " + result).build()))
+ *                   .content(Collections.singletonList(McpSchema.TextContent.builder("Result: " + result).build()))
  *                   .isError(false)
  *                   .build()))
  *.         .build(),
@@ -102,7 +102,7 @@ import java.util.function.Consumer;
  * 	        .tool((weatherTool)
  *          .callTool((exchange, args) -> Mono.fromSupplier(() -> getWeather(args.arguments()))
  *                 .map(result -> CallToolResult.builder()
- *                   .content(List.of(McpSchema.TextContent.builder("Weather: " + result).build()))
+ *                   .content(Collections.singletonList(McpSchema.TextContent.builder("Weather: " + result).build()))
  *                   .isError(false)
  *                   .build()))
  *          .build()
@@ -686,7 +686,7 @@ public interface McpServer {
 		 *
 		 * <p>
 		 * Example usage: <pre>{@code
-		 * .prompts(Map.of("analysis", new McpServerFeatures.AsyncPromptSpecification(
+		 * .prompts(Collections.singletonMap("analysis", new McpServerFeatures.AsyncPromptSpecification(
 		 *     new Prompt("analysis", "Code analysis template"),
 		 *     request -> Mono.fromSupplier(() -> generateAnalysisPrompt(request))
 		 *         .map(GetPromptResult::new)
@@ -776,6 +776,10 @@ public interface McpServer {
 		 * Registers a consumer that will be notified when the list of roots changes. This
 		 * is useful for updating resource availability dynamically, such as when new
 		 * files are added or removed.
+		 * <p>
+		 * Roots are deprecated as of MCP protocol version 2026-07-28 (SEP-2577). This
+		 * method is not deprecated because the specification requires servers to keep
+		 * handling roots for clients that still declare them.
 		 * @param handler The handler to register. Must not be null. The function's first
 		 * argument is an {@link McpAsyncServerExchange} upon which the server can
 		 * interact with the connected client. The second argument is the list of roots.
@@ -793,6 +797,10 @@ public interface McpServer {
 		 * Registers multiple consumers that will be notified when the list of roots
 		 * changes. This method is useful when multiple consumers need to be registered at
 		 * once.
+		 * <p>
+		 * Roots are deprecated as of MCP protocol version 2026-07-28 (SEP-2577). This
+		 * method is not deprecated because the specification requires servers to keep
+		 * handling roots for clients that still declare them.
 		 * @param handlers The list of handlers to register. Must not be null.
 		 * @return This builder instance for method chaining
 		 * @throws IllegalArgumentException if consumers is null
@@ -809,6 +817,10 @@ public interface McpServer {
 		 * Registers multiple consumers that will be notified when the list of roots
 		 * changes using varargs. This method provides a convenient way to register
 		 * multiple consumers inline.
+		 * <p>
+		 * Roots are deprecated as of MCP protocol version 2026-07-28 (SEP-2577). This
+		 * method is not deprecated because the specification requires servers to keep
+		 * handling roots for clients that still declare them.
 		 * @param handlers The handlers to register. Must not be null.
 		 * @return This builder instance for method chaining
 		 * @throws IllegalArgumentException if consumers is null
@@ -1418,6 +1430,10 @@ public interface McpServer {
 		 * Registers a consumer that will be notified when the list of roots changes. This
 		 * is useful for updating resource availability dynamically, such as when new
 		 * files are added or removed.
+		 * <p>
+		 * Roots are deprecated as of MCP protocol version 2026-07-28 (SEP-2577). This
+		 * method is not deprecated because the specification requires servers to keep
+		 * handling roots for clients that still declare them.
 		 * @param handler The handler to register. Must not be null. The function's first
 		 * argument is an {@link McpSyncServerExchange} upon which the server can interact
 		 * with the connected client. The second argument is the list of roots.
@@ -1435,6 +1451,10 @@ public interface McpServer {
 		 * Registers multiple consumers that will be notified when the list of roots
 		 * changes. This method is useful when multiple consumers need to be registered at
 		 * once.
+		 * <p>
+		 * Roots are deprecated as of MCP protocol version 2026-07-28 (SEP-2577). This
+		 * method is not deprecated because the specification requires servers to keep
+		 * handling roots for clients that still declare them.
 		 * @param handlers The list of handlers to register. Must not be null.
 		 * @return This builder instance for method chaining
 		 * @throws IllegalArgumentException if consumers is null
@@ -1451,6 +1471,10 @@ public interface McpServer {
 		 * Registers multiple consumers that will be notified when the list of roots
 		 * changes using varargs. This method provides a convenient way to register
 		 * multiple consumers inline.
+		 * <p>
+		 * Roots are deprecated as of MCP protocol version 2026-07-28 (SEP-2577). This
+		 * method is not deprecated because the specification requires servers to keep
+		 * handling roots for clients that still declare them.
 		 * @param handlers The handlers to register. Must not be null.
 		 * @return This builder instance for method chaining
 		 * @throws IllegalArgumentException if consumers is null
@@ -1903,7 +1927,7 @@ public interface McpServer {
 		 *
 		 * <p>
 		 * Example usage: <pre>{@code
-		 * .prompts(Map.of("analysis", new McpServerFeatures.AsyncPromptSpecification(
+		 * .prompts(Collections.singletonMap("analysis", new McpServerFeatures.AsyncPromptSpecification(
 		 *     new Prompt("analysis", "Code analysis template"),
 		 *     request -> Mono.fromSupplier(() -> generateAnalysisPrompt(request))
 		 *         .map(GetPromptResult::new)
@@ -2442,7 +2466,7 @@ public interface McpServer {
 		 *
 		 * <p>
 		 * Example usage: <pre>{@code
-		 * .prompts(Map.of("analysis", new McpServerFeatures.SyncPromptSpecification(
+		 * .prompts(Collections.singletonMap("analysis", new McpServerFeatures.SyncPromptSpecification(
 		 *     new Prompt("analysis", "Code analysis template"),
 		 *     request -> Mono.fromSupplier(() -> generateAnalysisPrompt(request))
 		 *         .map(GetPromptResult::new)
