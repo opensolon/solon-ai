@@ -257,10 +257,10 @@ public final class McpSchema {
 		 */
 		@JsonCreator
 		public JSONRPCRequest( // @formatter:off
-				@JsonProperty("jsonrpc") String jsonrpc,
-				@JsonProperty("method") String method,
-				@JsonProperty("id") Object id,
-				@JsonProperty("params") Object params) { // @formatter:on
+		                       @JsonProperty("jsonrpc") String jsonrpc,
+		                       @JsonProperty("method") String method,
+		                       @JsonProperty("id") Object id,
+		                       @JsonProperty("params") Object params) { // @formatter:on
 			Assert.hasText(jsonrpc, "jsonrpc must not be empty");
 			Assert.notNull(id, "MCP requests MUST include an ID - null IDs are not allowed");
 			Assert.isTrue(id instanceof String || id instanceof Integer || id instanceof Long,
@@ -344,9 +344,9 @@ public final class McpSchema {
 
 		@JsonCreator
 		public JSONRPCNotification( // @formatter:off
-				@JsonProperty("jsonrpc") String jsonrpc,
-				@JsonProperty("method") String method,
-				@JsonProperty("params") Object params) { // @formatter:on
+		                            @JsonProperty("jsonrpc") String jsonrpc,
+		                            @JsonProperty("method") String method,
+		                            @JsonProperty("params") Object params) { // @formatter:on
 			Assert.hasText(jsonrpc, "jsonrpc must not be empty");
 			Assert.notNull(method, "MCP notification method must not be null");
 			this.jsonrpc = jsonrpc;
@@ -426,10 +426,10 @@ public final class McpSchema {
 
 		@JsonCreator
 		public JSONRPCResponse( // @formatter:off
-				@JsonProperty("jsonrpc") String jsonrpc,
-				@JsonProperty("id") Object id,
-				@JsonProperty("result") Object result,
-				@JsonProperty("error") JSONRPCError error) { // @formatter:on
+		                        @JsonProperty("jsonrpc") String jsonrpc,
+		                        @JsonProperty("id") Object id,
+		                        @JsonProperty("result") Object result,
+		                        @JsonProperty("error") JSONRPCError error) { // @formatter:on
 			Assert.hasText(jsonrpc, "jsonrpc must not be empty");
 			Assert.notNull(id, "MCP responses MUST include an ID - null IDs are not allowed");
 			Assert.isTrue(id instanceof String || id instanceof Integer || id instanceof Long,
@@ -513,9 +513,9 @@ public final class McpSchema {
 
 			@JsonCreator
 			public JSONRPCError( // @formatter:off
-					@JsonProperty("code") Integer code,
-					@JsonProperty("message") String message,
-					@JsonProperty("data") Object data) { // @formatter:on
+			                     @JsonProperty("code") Integer code,
+			                     @JsonProperty("message") String message,
+			                     @JsonProperty("data") Object data) { // @formatter:on
 				Assert.notNull(code, "code must not be null");
 				Assert.notNull(message, "message must not be null");
 				this.code = code;
@@ -595,7 +595,7 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public InitializeRequest(String protocolVersion, ClientCapabilities capabilities, Implementation clientInfo,
-				Map<String, Object> meta) {
+		                         Map<String, Object> meta) {
 			Assert.notNull(protocolVersion, "protocolVersion must not be null");
 			Assert.notNull(capabilities, "capabilities must not be null");
 			Assert.notNull(clientInfo, "clientInfo must not be null");
@@ -607,9 +607,9 @@ public final class McpSchema {
 
 		@JsonCreator
 		static InitializeRequest fromJson(@JsonProperty("protocolVersion") String protocolVersion,
-				@JsonProperty("capabilities") ClientCapabilities capabilities,
-				@JsonProperty("clientInfo") Implementation clientInfo,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                  @JsonProperty("capabilities") ClientCapabilities capabilities,
+		                                  @JsonProperty("clientInfo") Implementation clientInfo,
+		                                  @JsonProperty("_meta") Map<String, Object> meta) {
 			if (protocolVersion == null || capabilities == null || clientInfo == null) {
 				List<String> missing = new ArrayList<>();
 				if (protocolVersion == null) {
@@ -640,7 +640,7 @@ public final class McpSchema {
 		}
 
 		public static Builder builder(String protocolVersion, ClientCapabilities capabilities,
-				Implementation clientInfo) {
+		                              Implementation clientInfo) {
 			return new Builder(protocolVersion, capabilities, clientInfo);
 		}
 
@@ -663,7 +663,7 @@ public final class McpSchema {
 				this.clientInfo = clientInfo;
 			}
 
-		public Builder meta(Map<String, Object> meta) {
+			public Builder meta(Map<String, Object> meta) {
 				this.meta = meta;
 				return this;
 			}
@@ -751,7 +751,7 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public InitializeResult(String protocolVersion, ServerCapabilities capabilities, Implementation serverInfo,
-				String instructions, Map<String, Object> meta) {
+		                        String instructions, Map<String, Object> meta) {
 			Assert.notNull(protocolVersion, "protocolVersion must not be null");
 			Assert.notNull(capabilities, "capabilities must not be null");
 			Assert.notNull(serverInfo, "serverInfo must not be null");
@@ -764,9 +764,9 @@ public final class McpSchema {
 
 		@JsonCreator
 		static InitializeResult fromJson(@JsonProperty("protocolVersion") String protocolVersion,
-				@JsonProperty("capabilities") ServerCapabilities capabilities,
-				@JsonProperty("serverInfo") Implementation serverInfo,
-				@JsonProperty("instructions") String instructions, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                 @JsonProperty("capabilities") ServerCapabilities capabilities,
+		                                 @JsonProperty("serverInfo") Implementation serverInfo,
+		                                 @JsonProperty("instructions") String instructions, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (protocolVersion == null || capabilities == null || serverInfo == null) {
 				List<String> missing = new ArrayList<>();
 				if (protocolVersion == null) {
@@ -793,12 +793,12 @@ public final class McpSchema {
 		 */
 		@Deprecated
 		public InitializeResult(String protocolVersion, ServerCapabilities capabilities, Implementation serverInfo,
-				String instructions) {
+		                        String instructions) {
 			this(protocolVersion, capabilities, serverInfo, instructions, null);
 		}
 
 		public static Builder builder(String protocolVersion, ServerCapabilities capabilities,
-				Implementation serverInfo) {
+		                              Implementation serverInfo) {
 			return new Builder(protocolVersion, capabilities, serverInfo);
 		}
 
@@ -920,11 +920,11 @@ public final class McpSchema {
 
 		@JsonCreator
 		public ClientCapabilities( // @formatter:off
-				@JsonProperty("experimental") Map<String, Object> experimental,
-				@JsonProperty("roots") RootCapabilities roots,
-				@JsonProperty("sampling") Sampling sampling,
-				@JsonProperty("elicitation") Elicitation elicitation,
-				@JsonProperty("extensions") Map<String, Map<String, Object>> extensions) { // @formatter:on
+		                           @JsonProperty("experimental") Map<String, Object> experimental,
+		                           @JsonProperty("roots") RootCapabilities roots,
+		                           @JsonProperty("sampling") Sampling sampling,
+		                           @JsonProperty("elicitation") Elicitation elicitation,
+		                           @JsonProperty("extensions") Map<String, Map<String, Object>> extensions) { // @formatter:on
 			this.experimental = experimental;
 			this.roots = roots;
 			this.sampling = sampling;
@@ -934,7 +934,7 @@ public final class McpSchema {
 
 		// Keep the old constructor so existing callers still compile
 		public ClientCapabilities(Map<String, Object> experimental, RootCapabilities roots, Sampling sampling,
-				Elicitation elicitation) {
+		                          Elicitation elicitation) {
 			this(experimental, roots, sampling, elicitation, null);
 		}
 
@@ -1068,8 +1068,8 @@ public final class McpSchema {
 
 			@JsonCreator
 			public Elicitation( // @formatter:off
-					@JsonProperty("form") Form form,
-					@JsonProperty("url") Url url) { // @formatter:on
+			                    @JsonProperty("form") Form form,
+			                    @JsonProperty("url") Url url) { // @formatter:on
 				this.form = form;
 				this.url = url;
 			}
@@ -1214,25 +1214,11 @@ public final class McpSchema {
 				return this;
 			}
 
-			/**
-			 * @deprecated Roots are deprecated as of MCP protocol version 2026-07-28
-			 * (SEP-2577) and may be removed from a protocol revision released on or after
-			 * 2027-07-28. Pass directories or files to servers via tool parameters,
-			 * resource URIs, or server configuration instead.
-			 */
-			@Deprecated
 			public Builder roots(Boolean listChanged) {
 				this.roots = new RootCapabilities(listChanged);
 				return this;
 			}
 
-			/**
-			 * @deprecated Sampling is deprecated as of MCP protocol version 2026-07-28
-			 * (SEP-2577) and may be removed from a protocol revision released on or after
-			 * 2027-07-28. Servers should integrate directly with LLM provider APIs
-			 * instead.
-			 */
-			@Deprecated
 			public Builder sampling() {
 				this.sampling = new Sampling();
 				return this;
@@ -1365,13 +1351,13 @@ public final class McpSchema {
 
 		@JsonCreator
 		public ServerCapabilities( // @formatter:off
-				@JsonProperty("completions") CompletionCapabilities completions,
-				@JsonProperty("experimental") Map<String, Object> experimental,
-				@JsonProperty("logging") LoggingCapabilities logging,
-				@JsonProperty("prompts") PromptCapabilities prompts,
-				@JsonProperty("resources") ResourceCapabilities resources,
-				@JsonProperty("tools") ToolCapabilities tools,
-				@JsonProperty("extensions") Map<String, Map<String, Object>> extensions) { // @formatter:on
+		                           @JsonProperty("completions") CompletionCapabilities completions,
+		                           @JsonProperty("experimental") Map<String, Object> experimental,
+		                           @JsonProperty("logging") LoggingCapabilities logging,
+		                           @JsonProperty("prompts") PromptCapabilities prompts,
+		                           @JsonProperty("resources") ResourceCapabilities resources,
+		                           @JsonProperty("tools") ToolCapabilities tools,
+		                           @JsonProperty("extensions") Map<String, Map<String, Object>> extensions) { // @formatter:on
 			this.completions = completions;
 			this.experimental = experimental;
 			this.logging = logging;
@@ -1383,8 +1369,8 @@ public final class McpSchema {
 
 		// Keep the old constructor so existing callers still compile
 		public ServerCapabilities(CompletionCapabilities completions, Map<String, Object> experimental,
-				LoggingCapabilities logging, PromptCapabilities prompts, ResourceCapabilities resources,
-				ToolCapabilities tools) {
+		                          LoggingCapabilities logging, PromptCapabilities prompts, ResourceCapabilities resources,
+		                          ToolCapabilities tools) {
 			this(completions, experimental, logging, prompts, resources, tools, null);
 		}
 
@@ -1523,8 +1509,8 @@ public final class McpSchema {
 
 			@JsonCreator
 			public ResourceCapabilities( // @formatter:off
-					@JsonProperty("subscribe") Boolean subscribe,
-					@JsonProperty("listChanged") Boolean listChanged) { // @formatter:on
+			                             @JsonProperty("subscribe") Boolean subscribe,
+			                             @JsonProperty("listChanged") Boolean listChanged) { // @formatter:on
 				this.subscribe = subscribe;
 				this.listChanged = listChanged;
 			}
@@ -1554,7 +1540,7 @@ public final class McpSchema {
 
 				public Builder listChanged(Boolean listChanged) {
 					this.listChanged = listChanged;
-				return this;
+					return this;
 				}
 
 				public ResourceCapabilities build() {
@@ -1697,13 +1683,6 @@ public final class McpSchema {
 				return this;
 			}
 
-			/**
-			 * @deprecated Logging is deprecated as of MCP protocol version 2026-07-28
-			 * (SEP-2577) and may be removed from a protocol revision released on or after
-			 * 2027-07-28. Servers should log to stderr (stdio transport) or use
-			 * OpenTelemetry instead.
-			 */
-			@Deprecated
 			public Builder logging() {
 				this.logging = new LoggingCapabilities();
 				return this;
@@ -1731,7 +1710,7 @@ public final class McpSchema {
 
 			public ServerCapabilities build() {
 				return new ServerCapabilities(completions, experimental, logging, prompts, resources, tools,
-					extensions);
+						extensions);
 			}
 
 		}
@@ -1829,7 +1808,7 @@ public final class McpSchema {
 		private final String websiteUrl;
 
 		public Implementation(String name, String title, String version, String description, List<Icon> icons,
-				String websiteUrl) {
+		                      String websiteUrl) {
 			Assert.notNull(name, "name must not be null");
 			Assert.notNull(version, "version must not be null");
 			this.name = name;
@@ -1842,8 +1821,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static Implementation fromJson(@JsonProperty("name") String name, @JsonProperty("title") String title,
-				@JsonProperty("version") String version, @JsonProperty("description") String description,
-				@JsonProperty("icons") List<Icon> icons, @JsonProperty("websiteUrl") String websiteUrl) {
+		                               @JsonProperty("version") String version, @JsonProperty("description") String description,
+		                               @JsonProperty("icons") List<Icon> icons, @JsonProperty("websiteUrl") String websiteUrl) {
 			if (name == null || version == null) {
 				List<String> missing = new ArrayList<>();
 				if (name == null) {
@@ -2020,7 +1999,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static Icon fromJson(@JsonProperty("src") String src, @JsonProperty("mimeType") String mimeType,
-				@JsonProperty("sizes") List<String> sizes, @JsonProperty("theme") String theme) {
+		                     @JsonProperty("sizes") List<String> sizes, @JsonProperty("theme") String theme) {
 			if (src == null) {
 				logger.warn("Icon: missing required field 'src' during deserialization, using default ''");
 				src = "";
@@ -2112,7 +2091,7 @@ public final class McpSchema {
 	// Existing Enums and Base Types (from previous implementation)
 	public enum Role {
 
-	// @formatter:off
+		// @formatter:off
 		@JsonProperty("user") USER,
 		@JsonProperty("assistant") ASSISTANT
 	} // @formatter:on
@@ -2157,9 +2136,9 @@ public final class McpSchema {
 
 		@JsonCreator
 		public Annotations( // @formatter:off
-				@JsonProperty("audience") List<Role> audience,
-				@JsonProperty("priority") Double priority,
-				@JsonProperty("lastModified") String lastModified) { // @formatter:on
+		                    @JsonProperty("audience") List<Role> audience,
+		                    @JsonProperty("priority") Double priority,
+		                    @JsonProperty("lastModified") String lastModified) { // @formatter:on
 			this.audience = audience;
 			this.priority = priority;
 			this.lastModified = lastModified;
@@ -2339,15 +2318,15 @@ public final class McpSchema {
 
 		@JsonCreator
 		public Resource( // @formatter:off
-				@JsonProperty("uri") String uri,
-				@JsonProperty("name") String name,
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("mimeType") String mimeType,
-				@JsonProperty("size") Long size,
-				@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("_meta") Map<String, Object> meta,
-				@JsonProperty("icons") List<Icon> icons) { // @formatter:on
+		                 @JsonProperty("uri") String uri,
+		                 @JsonProperty("name") String name,
+		                 @JsonProperty("title") String title,
+		                 @JsonProperty("description") String description,
+		                 @JsonProperty("mimeType") String mimeType,
+		                 @JsonProperty("size") Long size,
+		                 @JsonProperty("annotations") Annotations annotations,
+		                 @JsonProperty("_meta") Map<String, Object> meta,
+		                 @JsonProperty("icons") List<Icon> icons) { // @formatter:on
 			Assert.hasText(uri, "uri must not be empty");
 			Assert.hasText(name, "name must not be empty");
 			this.uri = uri;
@@ -2366,7 +2345,7 @@ public final class McpSchema {
 		 */
 		@Deprecated
 		public Resource(String uri, String name, String title, String description, String mimeType, Long size,
-				Annotations annotations, Map<String, Object> meta) {
+		                Annotations annotations, Map<String, Object> meta) {
 			this(uri, name, title, description, mimeType, size, annotations, meta, null);
 		}
 
@@ -2580,14 +2559,14 @@ public final class McpSchema {
 
 		@JsonCreator
 		public ResourceTemplate( // @formatter:off
-				@JsonProperty("uriTemplate") String uriTemplate,
-				@JsonProperty("name") String name,
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("mimeType") String mimeType,
-				@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("_meta") Map<String, Object> meta,
-				@JsonProperty("icons") List<Icon> icons) { // @formatter:on
+		                         @JsonProperty("uriTemplate") String uriTemplate,
+		                         @JsonProperty("name") String name,
+		                         @JsonProperty("title") String title,
+		                         @JsonProperty("description") String description,
+		                         @JsonProperty("mimeType") String mimeType,
+		                         @JsonProperty("annotations") Annotations annotations,
+		                         @JsonProperty("_meta") Map<String, Object> meta,
+		                         @JsonProperty("icons") List<Icon> icons) { // @formatter:on
 			Assert.hasText(uriTemplate, "uriTemplate must not be empty");
 			Assert.hasText(name, "name must not be empty");
 			this.uriTemplate = uriTemplate;
@@ -2605,7 +2584,7 @@ public final class McpSchema {
 		 */
 		@Deprecated
 		public ResourceTemplate(String uriTemplate, String name, String title, String description, String mimeType,
-				Annotations annotations, Map<String, Object> meta) {
+		                        Annotations annotations, Map<String, Object> meta) {
 			this(uriTemplate, name, title, description, mimeType, annotations, meta, null);
 		}
 
@@ -2614,7 +2593,7 @@ public final class McpSchema {
 		 */
 		@Deprecated
 		public ResourceTemplate(String uriTemplate, String name, String title, String description, String mimeType,
-				Annotations annotations) {
+		                        Annotations annotations) {
 			this(uriTemplate, name, title, description, mimeType, annotations, null, null);
 		}
 
@@ -2623,7 +2602,7 @@ public final class McpSchema {
 		 */
 		@Deprecated
 		public ResourceTemplate(String uriTemplate, String name, String description, String mimeType,
-				Annotations annotations) {
+		                        Annotations annotations) {
 			this(uriTemplate, name, null, description, mimeType, annotations, null, null);
 		}
 
@@ -2808,7 +2787,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ListResourcesResult fromJson(@JsonProperty("resources") List<Resource> resources,
-				@JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                    @JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (resources == null) {
 				logger.warn(
 						"ListResourcesResult: missing required field 'resources' during deserialization, using default []");
@@ -2914,7 +2893,7 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public ListResourceTemplatesResult(List<ResourceTemplate> resourceTemplates, String nextCursor,
-				Map<String, Object> meta) {
+		                                   Map<String, Object> meta) {
 			Assert.notNull(resourceTemplates, "resourceTemplates must not be null");
 			this.resourceTemplates = resourceTemplates;
 			this.nextCursor = nextCursor;
@@ -3033,10 +3012,10 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ReadResourceRequest fromJson(@JsonProperty("uri") String uri,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                    @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null) {
 				logger
-					.warn("ReadResourceRequest: missing required field 'uri' during deserialization, using default ''");
+						.warn("ReadResourceRequest: missing required field 'uri' during deserialization, using default ''");
 				uri = "";
 			}
 			return new ReadResourceRequest(uri, meta);
@@ -3128,7 +3107,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ReadResourceResult fromJson(@JsonProperty("contents") List<ResourceContents> contents,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                   @JsonProperty("_meta") Map<String, Object> meta) {
 			if (contents == null) {
 				logger.warn(
 						"ReadResourceResult: missing required field 'contents' during deserialization, using default []");
@@ -3225,7 +3204,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static SubscribeRequest fromJson(@JsonProperty("uri") String uri,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                 @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null) {
 				logger.warn("SubscribeRequest: missing required field 'uri' during deserialization, using default ''");
 				uri = "";
@@ -3320,10 +3299,10 @@ public final class McpSchema {
 
 		@JsonCreator
 		static UnsubscribeRequest fromJson(@JsonProperty("uri") String uri,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                   @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null) {
 				logger
-					.warn("UnsubscribeRequest: missing required field 'uri' during deserialization, using default ''");
+						.warn("UnsubscribeRequest: missing required field 'uri' during deserialization, using default ''");
 				uri = "";
 			}
 			return new UnsubscribeRequest(uri, meta);
@@ -3449,7 +3428,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static TextResourceContents fromJson(@JsonProperty("uri") String uri, @JsonProperty("mimeType") String mimeType,
-				@JsonProperty("text") String text, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                     @JsonProperty("text") String text, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null || text == null) {
 				List<String> missing = new ArrayList<>();
 				if (uri == null) {
@@ -3586,7 +3565,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static BlobResourceContents fromJson(@JsonProperty("uri") String uri, @JsonProperty("mimeType") String mimeType,
-				@JsonProperty("blob") String blob, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                     @JsonProperty("blob") String blob, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null || blob == null) {
 				List<String> missing = new ArrayList<>();
 				if (uri == null) {
@@ -3722,7 +3701,7 @@ public final class McpSchema {
 		private final List<Icon> icons;
 
 		public Prompt(String name, String title, String description, List<PromptArgument> arguments,
-				Map<String, Object> meta, List<Icon> icons) {
+		              Map<String, Object> meta, List<Icon> icons) {
 			Assert.notNull(name, "name must not be null");
 			this.name = name;
 			this.title = title;
@@ -3734,9 +3713,9 @@ public final class McpSchema {
 
 		@JsonCreator
 		static Prompt fromJson(@JsonProperty("name") String name, @JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("arguments") List<PromptArgument> arguments,
-				@JsonProperty("_meta") Map<String, Object> meta, @JsonProperty("icons") List<Icon> icons) {
+		                       @JsonProperty("description") String description,
+		                       @JsonProperty("arguments") List<PromptArgument> arguments,
+		                       @JsonProperty("_meta") Map<String, Object> meta, @JsonProperty("icons") List<Icon> icons) {
 			if (name == null) {
 				logger.warn("Prompt: missing required field 'name' during deserialization, using default ''");
 				name = "";
@@ -3756,7 +3735,7 @@ public final class McpSchema {
 
 		@Deprecated
 		public Prompt(String name, String title, String description, List<PromptArgument> arguments,
-				Map<String, Object> meta) {
+		              Map<String, Object> meta) {
 			this(name, title, description, arguments, meta, null);
 		}
 
@@ -3868,7 +3847,7 @@ public final class McpSchema {
 	/**
 	 * Describes an argument that a prompt can accept.
 
-	/**
+	 /**
 	 * Describes an argument that a prompt can accept.
 	 *
 	 * @param name The name of the argument.
@@ -3894,10 +3873,10 @@ public final class McpSchema {
 
 		@JsonCreator
 		public PromptArgument( // @formatter:off
-				@JsonProperty("name") String name,
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("required") Boolean required) { // @formatter:on
+		                       @JsonProperty("name") String name,
+		                       @JsonProperty("title") String title,
+		                       @JsonProperty("description") String description,
+		                       @JsonProperty("required") Boolean required) { // @formatter:on
 			Assert.hasText(name, "name must not be empty");
 			this.name = name;
 			this.title = title;
@@ -4120,7 +4099,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ListPromptsResult fromJson(@JsonProperty("prompts") List<Prompt> prompts,
-				@JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                  @JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (prompts == null) {
 				logger.warn(
 						"ListPromptsResult: missing required field 'prompts' during deserialization, using default []");
@@ -4233,8 +4212,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static GetPromptRequest fromJson(@JsonProperty("name") String name,
-				@JsonProperty("arguments") Map<String, Object> arguments,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                 @JsonProperty("arguments") Map<String, Object> arguments,
+		                                 @JsonProperty("_meta") Map<String, Object> meta) {
 			if (name == null) {
 				logger.warn("GetPromptRequest: missing required field 'name' during deserialization, using default ''");
 				name = "";
@@ -4345,8 +4324,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static GetPromptResult fromJson(@JsonProperty("description") String description,
-				@JsonProperty("messages") List<PromptMessage> messages,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                @JsonProperty("messages") List<PromptMessage> messages,
+		                                @JsonProperty("_meta") Map<String, Object> meta) {
 			if (messages == null) {
 				logger.warn(
 						"GetPromptResult: missing required field 'messages' during deserialization, using default []");
@@ -4463,7 +4442,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ListToolsResult fromJson(@JsonProperty("tools") List<Tool> tools,
-				@JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                @JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (tools == null) {
 				logger.warn("ListToolsResult: missing required field 'tools' during deserialization, using default []");
 				tools = Collections.emptyList();
@@ -4581,12 +4560,12 @@ public final class McpSchema {
 
 		@JsonCreator
 		public JsonSchema( // @formatter:off
-				@JsonProperty("type") String type,
-				@JsonProperty("properties") Map<String, Object> properties,
-				@JsonProperty("required") List<String> required,
-				@JsonProperty("additionalProperties") Boolean additionalProperties,
-				@JsonProperty("$defs") Map<String, Object> defs,
-				@JsonProperty("definitions") Map<String, Object> definitions) { // @formatter:on
+		                   @JsonProperty("type") String type,
+		                   @JsonProperty("properties") Map<String, Object> properties,
+		                   @JsonProperty("required") List<String> required,
+		                   @JsonProperty("additionalProperties") Boolean additionalProperties,
+		                   @JsonProperty("$defs") Map<String, Object> defs,
+		                   @JsonProperty("definitions") Map<String, Object> definitions) { // @formatter:on
 			this.type = type;
 			this.properties = properties;
 			this.required = required;
@@ -4737,12 +4716,12 @@ public final class McpSchema {
 
 		@JsonCreator
 		public ToolAnnotations( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("readOnlyHint") Boolean readOnlyHint,
-				@JsonProperty("destructiveHint") Boolean destructiveHint,
-				@JsonProperty("idempotentHint") Boolean idempotentHint,
-				@JsonProperty("openWorldHint") Boolean openWorldHint,
-				@JsonProperty("returnDirect") Boolean returnDirect) { // @formatter:on
+		                        @JsonProperty("title") String title,
+		                        @JsonProperty("readOnlyHint") Boolean readOnlyHint,
+		                        @JsonProperty("destructiveHint") Boolean destructiveHint,
+		                        @JsonProperty("idempotentHint") Boolean idempotentHint,
+		                        @JsonProperty("openWorldHint") Boolean openWorldHint,
+		                        @JsonProperty("returnDirect") Boolean returnDirect) { // @formatter:on
 			this.title = title;
 			this.readOnlyHint = readOnlyHint;
 			this.destructiveHint = destructiveHint;
@@ -4912,8 +4891,8 @@ public final class McpSchema {
 		private final List<Icon> icons;
 
 		public Tool(String name, String title, String description, Map<String, Object> inputSchema,
-				Map<String, Object> outputSchema, ToolAnnotations annotations, Map<String, Object> meta,
-				List<Icon> icons) {
+		            Map<String, Object> outputSchema, ToolAnnotations annotations, Map<String, Object> meta,
+		            List<Icon> icons) {
 			Assert.notNull(name, "name must not be null");
 			Assert.notNull(inputSchema, "inputSchema must not be null");
 			this.name = name;
@@ -4931,27 +4910,27 @@ public final class McpSchema {
 		 */
 		@Deprecated
 		public Tool(String name, String title, String description, Map<String, Object> inputSchema,
-				Map<String, Object> outputSchema, ToolAnnotations annotations, Map<String, Object> meta) {
+		            Map<String, Object> outputSchema, ToolAnnotations annotations, Map<String, Object> meta) {
 			this(name, title, description, inputSchema, outputSchema, annotations, meta, null);
 		}
 
 		@JsonCreator
 		static Tool fromJson(@JsonProperty("name") String name, @JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("inputSchema") Map<String, Object> inputSchema,
-				@JsonProperty("outputSchema") Map<String, Object> outputSchema,
-				@JsonProperty("annotations") ToolAnnotations annotations,
-				@JsonProperty("_meta") Map<String, Object> meta, @JsonProperty("icons") List<Icon> icons) {
+		                     @JsonProperty("description") String description,
+		                     @JsonProperty("inputSchema") Map<String, Object> inputSchema,
+		                     @JsonProperty("outputSchema") Map<String, Object> outputSchema,
+		                     @JsonProperty("annotations") ToolAnnotations annotations,
+		                     @JsonProperty("_meta") Map<String, Object> meta, @JsonProperty("icons") List<Icon> icons) {
 			if (name == null || inputSchema == null) {
 				List<String> missing = new ArrayList<>();
 				if (name == null) {
 					missing.add("name -> ''");
 					name = "";
 				}
-			if (inputSchema == null) {
+				if (inputSchema == null) {
 					missing.add("inputSchema -> {}");
 					inputSchema = Collections.emptyMap();
-			}
+				}
 				logger.warn("Tool: missing required fields during deserialization: {}", String.join(", ", missing));
 			}
 			return new Tool(name, title, description, inputSchema, outputSchema, annotations, meta, icons);
@@ -5210,8 +5189,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static CallToolRequest fromJson(@JsonProperty("name") String name,
-				@JsonProperty("arguments") Map<String, Object> arguments,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                @JsonProperty("arguments") Map<String, Object> arguments,
+		                                @JsonProperty("_meta") Map<String, Object> meta) {
 			if (name == null) {
 				logger.warn("CallToolRequest: missing required field 'name' during deserialization, using default ''");
 				name = "";
@@ -5367,13 +5346,14 @@ public final class McpSchema {
 		private final Boolean isError;
 
 		@JsonProperty("structuredContent")
+		@JsonInclude(JsonInclude.Include.NON_EMPTY)
 		private final Object structuredContent;
 
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
 		public CallToolResult(List<Content> content, Boolean isError, Object structuredContent,
-				Map<String, Object> meta) {
+		                      Map<String, Object> meta) {
 			Assert.notNull(content, "content must not be null");
 			this.content = content;
 			this.isError = isError;
@@ -5383,8 +5363,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static CallToolResult fromJson(@JsonProperty("content") List<Content> content,
-				@JsonProperty("isError") Boolean isError, @JsonProperty("structuredContent") Object structuredContent,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                               @JsonProperty("isError") Boolean isError, @JsonProperty("structuredContent") Object structuredContent,
+		                               @JsonProperty("_meta") Map<String, Object> meta) {
 			if (content == null) {
 				logger.warn("CallToolResult: missing required fields during deserialization: content -> []");
 				content = Collections.emptyList();
@@ -5530,12 +5510,6 @@ public final class McpSchema {
 			return this.content;
 		}
 
-		/**
-		 * Record-style accessor. Ignored by Jackson so that the {@code is} prefix is not
-		 * detected as an extra {@code error} getter; the field is serialized as
-		 * {@code isError}.
-		 */
-		@JsonIgnore
 		public Boolean isError() {
 			return this.isError;
 		}
@@ -5611,12 +5585,8 @@ public final class McpSchema {
 		@JsonProperty("intelligencePriority")
 		private final Double intelligencePriority;
 
-		@JsonCreator
-		public ModelPreferences( // @formatter:off
-				@JsonProperty("hints") List<ModelHint> hints,
-				@JsonProperty("costPriority") Double costPriority,
-				@JsonProperty("speedPriority") Double speedPriority,
-				@JsonProperty("intelligencePriority") Double intelligencePriority) { // @formatter:on
+		public ModelPreferences(List<ModelHint> hints, Double costPriority, Double speedPriority,
+		                        Double intelligencePriority) {
 			this.hints = hints;
 			this.costPriority = costPriority;
 			this.speedPriority = speedPriority;
@@ -5927,8 +5897,8 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public CreateMessageRequest(List<SamplingMessage> messages, ModelPreferences modelPreferences,
-				String systemPrompt, ContextInclusionStrategy includeContext, Double temperature, Integer maxTokens,
-				List<String> stopSequences, Map<String, Object> metadata, Map<String, Object> meta) {
+		                            String systemPrompt, ContextInclusionStrategy includeContext, Double temperature, Integer maxTokens,
+		                            List<String> stopSequences, Map<String, Object> metadata, Map<String, Object> meta) {
 			Assert.notNull(messages, "messages must not be null");
 			Assert.notNull(maxTokens, "maxTokens must not be null");
 			this.messages = messages;
@@ -5944,13 +5914,13 @@ public final class McpSchema {
 
 		@JsonCreator
 		static CreateMessageRequest fromJson(@JsonProperty("messages") List<SamplingMessage> messages,
-				@JsonProperty("modelPreferences") ModelPreferences modelPreferences,
-				@JsonProperty("systemPrompt") String systemPrompt,
-				@JsonProperty("includeContext") ContextInclusionStrategy includeContext,
-				@JsonProperty("temperature") Double temperature, @JsonProperty("maxTokens") Integer maxTokens,
-				@JsonProperty("stopSequences") List<String> stopSequences,
-				@JsonProperty("metadata") Map<String, Object> metadata,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                     @JsonProperty("modelPreferences") ModelPreferences modelPreferences,
+		                                     @JsonProperty("systemPrompt") String systemPrompt,
+		                                     @JsonProperty("includeContext") ContextInclusionStrategy includeContext,
+		                                     @JsonProperty("temperature") Double temperature, @JsonProperty("maxTokens") Integer maxTokens,
+		                                     @JsonProperty("stopSequences") List<String> stopSequences,
+		                                     @JsonProperty("metadata") Map<String, Object> metadata,
+		                                     @JsonProperty("_meta") Map<String, Object> meta) {
 			if (messages == null || maxTokens == null) {
 				List<String> missing = new ArrayList<>();
 				if (messages == null) {
@@ -5970,15 +5940,15 @@ public final class McpSchema {
 
 		// backwards compatibility constructor
 		public CreateMessageRequest(List<SamplingMessage> messages, ModelPreferences modelPreferences,
-				String systemPrompt, ContextInclusionStrategy includeContext, Double temperature, Integer maxTokens,
-				List<String> stopSequences, Map<String, Object> metadata) {
+		                            String systemPrompt, ContextInclusionStrategy includeContext, Double temperature, Integer maxTokens,
+		                            List<String> stopSequences, Map<String, Object> metadata) {
 			this(messages, modelPreferences, systemPrompt, includeContext, temperature, maxTokens, stopSequences,
 					metadata, null);
 		}
 
 		public enum ContextInclusionStrategy {
 
-		// @formatter:off
+			// @formatter:off
 			@JsonProperty("none") NONE,
 			@JsonProperty("thisServer") THIS_SERVER,
 			@JsonProperty("allServers") ALL_SERVERS
@@ -6196,7 +6166,7 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public CreateMessageResult(Role role, Content content, String model, StopReason stopReason,
-				Map<String, Object> meta) {
+		                           Map<String, Object> meta) {
 			Assert.notNull(role, "role must not be null");
 			Assert.notNull(content, "content must not be null");
 			Assert.notNull(model, "model must not be null");
@@ -6209,8 +6179,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static CreateMessageResult fromJson(@JsonProperty("role") Role role, @JsonProperty("content") Content content,
-				@JsonProperty("model") String model, @JsonProperty("stopReason") StopReason stopReason,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                    @JsonProperty("model") String model, @JsonProperty("stopReason") StopReason stopReason,
+		                                    @JsonProperty("_meta") Map<String, Object> meta) {
 			if (role == null || content == null || model == null) {
 				List<String> missing = new ArrayList<>();
 				if (role == null) {
@@ -6233,7 +6203,7 @@ public final class McpSchema {
 
 		public enum StopReason {
 
-		// @formatter:off
+			// @formatter:off
 
 			@JsonProperty("endTurn") END_TURN("endTurn"),
 			@JsonProperty("stopSequence") STOP_SEQUENCE("stopSequence"),
@@ -6422,7 +6392,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static EnumSchemaOption fromJson(@JsonProperty("const") String constValue,
-				@JsonProperty("title") String title) {
+		                                 @JsonProperty("title") String title) {
 			if (constValue == null || title == null) {
 				List<String> missing = new ArrayList<>();
 				if (constValue == null) {
@@ -6503,13 +6473,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		@JsonCreator
-		public LegacyTitledEnumSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("enum") List<String> enumValues,
-				@JsonProperty("enumNames") List<String> enumNames,
-				@JsonProperty("default") String defaultValue) { // @formatter:on
+		public LegacyTitledEnumSchema(String title, String description, List<String> enumValues,
+		                              List<String> enumNames, String defaultValue) {
 			Assert.notNull(enumValues, "enumValues must not be null");
 			this.title = title;
 			this.description = description;
@@ -6659,12 +6624,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		@JsonCreator
-		public UntitledSingleSelectEnumSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("enum") List<String> enumValues,
-				@JsonProperty("default") String defaultValue) { // @formatter:on
+		public UntitledSingleSelectEnumSchema(String title, String description, List<String> enumValues,
+		                                      String defaultValue) {
 			Assert.notNull(enumValues, "enumValues must not be null");
 			this.title = title;
 			this.description = description;
@@ -6795,12 +6756,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		@JsonCreator
-		public TitledSingleSelectEnumSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("oneOf") List<EnumSchemaOption> oneOf,
-				@JsonProperty("default") String defaultValue) { // @formatter:on
+		public TitledSingleSelectEnumSchema(String title, String description, List<EnumSchemaOption> oneOf,
+		                                    String defaultValue) {
 			Assert.notEmpty(oneOf, "oneOf must not be empty");
 			this.title = title;
 			this.description = description;
@@ -6919,9 +6876,7 @@ public final class McpSchema {
 		@JsonProperty("enum")
 		private final List<String> enumValues;
 
-		@JsonCreator
-		public UntitledMultiSelectItems( // @formatter:off
-				@JsonProperty("enum") List<String> enumValues) { // @formatter:on
+		public UntitledMultiSelectItems(List<String> enumValues) {
 			Assert.notNull(enumValues, "enumValues must not be null");
 			this.enumValues = enumValues;
 		}
@@ -7020,14 +6975,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final List<String> defaultValue;
 
-		@JsonCreator
-		public UntitledMultiSelectEnumSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("items") UntitledMultiSelectItems items,
-				@JsonProperty("minItems") Integer minItems,
-				@JsonProperty("maxItems") Integer maxItems,
-				@JsonProperty("default") List<String> defaultValue) { // @formatter:on
+		public UntitledMultiSelectEnumSchema(String title, String description, UntitledMultiSelectItems items,
+		                                     Integer minItems, Integer maxItems, List<String> defaultValue) {
 			Assert.notNull(items, "items must not be null");
 			this.title = title;
 			this.description = description;
@@ -7176,9 +7125,7 @@ public final class McpSchema {
 		@JsonProperty("anyOf")
 		private final List<EnumSchemaOption> anyOf;
 
-		@JsonCreator
-		public TitledMultiSelectItems( // @formatter:off
-				@JsonProperty("anyOf") List<EnumSchemaOption> anyOf) { // @formatter:on
+		public TitledMultiSelectItems(List<EnumSchemaOption> anyOf) {
 			Assert.notNull(anyOf, "anyOf must not be null");
 			this.anyOf = anyOf;
 		}
@@ -7272,14 +7219,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final List<String> defaultValue;
 
-		@JsonCreator
-		public TitledMultiSelectEnumSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("items") TitledMultiSelectItems items,
-				@JsonProperty("minItems") Integer minItems,
-				@JsonProperty("maxItems") Integer maxItems,
-				@JsonProperty("default") List<String> defaultValue) { // @formatter:on
+		public TitledMultiSelectEnumSchema(String title, String description, TitledMultiSelectItems items,
+		                                   Integer minItems, Integer maxItems, List<String> defaultValue) {
 			Assert.notNull(items, "items must not be null");
 			this.title = title;
 			this.description = description;
@@ -7434,11 +7375,7 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final Boolean defaultValue;
 
-		@JsonCreator
-		public BooleanSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("default") Boolean defaultValue) { // @formatter:on
+		public BooleanSchema(String title, String description, Boolean defaultValue) {
 			this.title = title;
 			this.description = description;
 			this.defaultValue = defaultValue;
@@ -7556,14 +7493,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final Number defaultValue;
 
-		@JsonCreator
-		public NumberSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("type") String type,
-				@JsonProperty("minimum") Number minimum,
-				@JsonProperty("maximum") Number maximum,
-				@JsonProperty("default") Number defaultValue) { // @formatter:on
+		public NumberSchema(String title, String description, String type, Number minimum, Number maximum,
+		                    Number defaultValue) {
 			Assert.notNull(type, "type must not be null");
 			this.title = title;
 			this.description = description;
@@ -7714,14 +7645,8 @@ public final class McpSchema {
 		@JsonProperty("default")
 		private final String defaultValue;
 
-		@JsonCreator
-		public StringSchema( // @formatter:off
-				@JsonProperty("title") String title,
-				@JsonProperty("description") String description,
-				@JsonProperty("minLength") Integer minLength,
-				@JsonProperty("maxLength") Integer maxLength,
-				@JsonProperty("format") String format,
-				@JsonProperty("default") String defaultValue) { // @formatter:on
+		public StringSchema(String title, String description, Integer minLength, Integer maxLength, String format,
+		                    String defaultValue) {
 			this.title = title;
 			this.description = description;
 			this.minLength = minLength;
@@ -7971,8 +7896,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ElicitFormRequest fromJson(@JsonProperty("message") String message,
-				@JsonProperty("requestedSchema") Map<String, Object> requestedSchema,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                  @JsonProperty("requestedSchema") Map<String, Object> requestedSchema,
+		                                  @JsonProperty("_meta") Map<String, Object> meta) {
 			if (message == null || requestedSchema == null) {
 				List<String> missing = new ArrayList<>();
 				if (message == null) {
@@ -8146,7 +8071,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ElicitUrlRequest fromJson(@JsonProperty("message") String message, @JsonProperty("url") String url,
-				@JsonProperty("elicitationId") String elicitationId, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                 @JsonProperty("elicitationId") String elicitationId, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (message == null || url == null || elicitationId == null) {
 				List<String> missing = new ArrayList<>();
 				if (message == null) {
@@ -8286,7 +8211,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ElicitResult fromJson(@JsonProperty("action") Action action,
-				@JsonProperty("content") Map<String, Object> content, @JsonProperty("_meta") Map<String, Object> meta) {
+		                             @JsonProperty("content") Map<String, Object> content, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (action == null) {
 				logger.warn(
 						"ElicitResult: missing required field 'action' during deserialization, using default 'cancel'");
@@ -8297,7 +8222,7 @@ public final class McpSchema {
 
 		public enum Action {
 
-		// @formatter:off
+			// @formatter:off
 
 			@JsonProperty("accept") ACCEPT,
 			@JsonProperty("decline") DECLINE,
@@ -8421,7 +8346,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ElicitationCompleteNotification fromJson(@JsonProperty("elicitationId") String elicitationId,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                                @JsonProperty("_meta") Map<String, Object> meta) {
 			if (elicitationId == null || elicitationId.trim().isEmpty()) {
 				logger.warn(
 						"ElicitationCompleteNotification: missing required field 'elicitationId' during deserialization, using default ''");
@@ -8485,10 +8410,7 @@ public final class McpSchema {
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
-		@JsonCreator
-		public PaginatedRequest( // @formatter:off
-				@JsonProperty("cursor") String cursor,
-				@JsonProperty("_meta") Map<String, Object> meta) { // @formatter:on
+		public PaginatedRequest(String cursor, Map<String, Object> meta) {
 			this.cursor = cursor;
 			this.meta = meta;
 		}
@@ -8549,9 +8471,7 @@ public final class McpSchema {
 		@JsonProperty("nextCursor")
 		private final String nextCursor;
 
-		@JsonCreator
-		public PaginatedResult( // @formatter:off
-				@JsonProperty("nextCursor") String nextCursor) { // @formatter:on
+		public PaginatedResult(String nextCursor) {
 			this.nextCursor = nextCursor;
 		}
 
@@ -8621,7 +8541,7 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public ProgressNotification(Object progressToken, Double progress, Double total, String message,
-				Map<String, Object> meta) {
+		                            Map<String, Object> meta) {
 			Assert.notNull(progressToken, "progressToken must not be null");
 			Assert.notNull(progress, "progress must not be null");
 			this.progressToken = progressToken;
@@ -8633,8 +8553,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ProgressNotification fromJson(@JsonProperty("progressToken") Object progressToken,
-				@JsonProperty("progress") Double progress, @JsonProperty("total") Double total,
-				@JsonProperty("message") String message, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                     @JsonProperty("progress") Double progress, @JsonProperty("total") Double total,
+		                                     @JsonProperty("message") String message, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (progressToken == null || progress == null) {
 				List<String> missing = new ArrayList<>();
 				if (progressToken == null) {
@@ -8775,7 +8695,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ResourcesUpdatedNotification fromJson(@JsonProperty("uri") String uri,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                                             @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null) {
 				logger.warn(
 						"ResourcesUpdatedNotification: missing required field 'uri' during deserialization, using default ''");
@@ -8823,10 +8743,7 @@ public final class McpSchema {
 	 *
 	 * @param level The severity levels. The minimum log level is set by the client.
 	 * @param logger The logger that generated the message.
-	 * @param data The logging data, as a string. The MCP specification allows any JSON
-	 * value; when a non-string value is received, it is converted with
-	 * {@link Object#toString()}. The resulting format is intended for human readers and
-	 * is not guaranteed to be valid JSON.
+	 * @param data JSON-serializable logging data.
 	 * @param meta See specification for notes on _meta usage
 	 * <p>
 	 * Note: {@code level} and {@code data} are required by the MCP specification.
@@ -8850,7 +8767,7 @@ public final class McpSchema {
 		private final Map<String, Object> meta;
 
 		public LoggingMessageNotification(LoggingLevel level, String logger, String data,
-				Map<String, Object> meta) {
+		                                  Map<String, Object> meta) {
 			Assert.notNull(level, "level must not be null");
 			Assert.notNull(data, "data must not be null");
 			this.level = level;
@@ -8861,9 +8778,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static LoggingMessageNotification fromJson(@JsonProperty("level") LoggingLevel level,
-				@JsonProperty("logger") String loggerName, @JsonProperty("data") Object rawData,
-				@JsonProperty("_meta") Map<String, Object> meta) {
-			String data = rawData != null ? rawData.toString() : null;
+		                                           @JsonProperty("logger") String loggerName, @JsonProperty("data") String data,
+		                                           @JsonProperty("_meta") Map<String, Object> meta) {
 			if (level == null || data == null) {
 				List<String> missing = new ArrayList<>();
 				if (level == null) {
@@ -9003,7 +8919,7 @@ public final class McpSchema {
 	 */
 	public enum LoggingLevel {
 
-	// @formatter:off
+		// @formatter:off
 
 		@JsonProperty("debug") DEBUG(0),
 		@JsonProperty("info") INFO(1),
@@ -9024,7 +8940,7 @@ public final class McpSchema {
 			for (LoggingLevel l : values()) {
 				m.put(l.name().toLowerCase(), l);
 			}
-				BY_NAME = Collections.unmodifiableMap(m);
+			BY_NAME = Collections.unmodifiableMap(m);
 		}
 
 		LoggingLevel(int level) {
@@ -9166,7 +9082,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static PromptReference fromJson(@JsonProperty("type") String type, @JsonProperty("name") String name,
-				@JsonProperty("title") String title) {
+		                                @JsonProperty("title") String title) {
 			return new PromptReference(type, name, title);
 		}
 
@@ -9342,7 +9258,7 @@ public final class McpSchema {
 		private final CompleteContext context;
 
 		public CompleteRequest(CompleteReference ref, CompleteArgument argument, Map<String, Object> meta,
-                               CompleteContext context) {
+		                       CompleteContext context) {
 			Assert.notNull(ref, "ref must not be null");
 			Assert.notNull(argument, "argument must not be null");
 			this.ref = ref;
@@ -9353,8 +9269,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static CompleteRequest fromJson(@JsonProperty("ref") CompleteReference ref,
-				@JsonProperty("argument") CompleteArgument argument, @JsonProperty("_meta") Map<String, Object> meta,
-				@JsonProperty("context") CompleteContext context) {
+		                                @JsonProperty("argument") CompleteArgument argument, @JsonProperty("_meta") Map<String, Object> meta,
+		                                @JsonProperty("context") CompleteContext context) {
 			return new CompleteRequest(ref, argument, meta, context);
 		}
 
@@ -9466,7 +9382,6 @@ public final class McpSchema {
 			@JsonProperty("value")
 			private final String value;
 
-			@JsonCreator
 			public CompleteArgument(@JsonProperty("name") String name, @JsonProperty("value") String value) {
 				Assert.hasText(name, "name must not be empty");
 				Assert.notNull(value, "value must not be null");
@@ -9517,7 +9432,6 @@ public final class McpSchema {
 			@JsonProperty("arguments")
 			private final Map<String, String> arguments;
 
-			@JsonCreator
 			public CompleteContext(@JsonProperty("arguments") Map<String, String> arguments) {
 				this.arguments = arguments;
 			}
@@ -9593,7 +9507,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static CompleteResult fromJson(@JsonProperty("completion") CompleteCompletion completion,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                               @JsonProperty("_meta") Map<String, Object> meta) {
 			if (completion == null) {
 				logger.warn(
 						"CompleteResult: missing required field 'completion' during deserialization, using default {values=[]}");
@@ -9658,11 +9572,7 @@ public final class McpSchema {
 			@JsonProperty("hasMore")
 			private final Boolean hasMore;
 
-			@JsonCreator
-			public CompleteCompletion( // @formatter:off
-					@JsonProperty("values") List<String> values,
-					@JsonProperty("total") Integer total,
-					@JsonProperty("hasMore") Boolean hasMore) { // @formatter:on
+			public CompleteCompletion(List<String> values, Integer total, Boolean hasMore) {
 				Assert.notNull(values, "values must not be null");
 				this.values = values;
 				this.total = total;
@@ -9778,7 +9688,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static TextContent fromJson(@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("text") String text, @JsonProperty("_meta") Map<String, Object> meta) {
+		                            @JsonProperty("text") String text, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (text == null) {
 				logger.warn("TextContent: missing required field 'text' during deserialization, using default ''");
 				text = "";
@@ -9901,8 +9811,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ImageContent fromJson(@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("data") String data, @JsonProperty("mimeType") String mimeType,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                             @JsonProperty("data") String data, @JsonProperty("mimeType") String mimeType,
+		                             @JsonProperty("_meta") Map<String, Object> meta) {
 			if (data == null || mimeType == null) {
 				List<String> missing = new ArrayList<>();
 				if (data == null) {
@@ -10038,8 +9948,8 @@ public final class McpSchema {
 
 		@JsonCreator
 		static AudioContent fromJson(@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("data") String data, @JsonProperty("mimeType") String mimeType,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                             @JsonProperty("data") String data, @JsonProperty("mimeType") String mimeType,
+		                             @JsonProperty("_meta") Map<String, Object> meta) {
 			if (data == null || mimeType == null) {
 				List<String> missing = new ArrayList<>();
 				if (data == null) {
@@ -10172,7 +10082,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static EmbeddedResource fromJson(@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("resource") ResourceContents resource, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                 @JsonProperty("resource") ResourceContents resource, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (resource == null) {
 				logger.warn(
 						"EmbeddedResource: missing required field 'resource' during deserialization, using empty text resource");
@@ -10303,16 +10213,8 @@ public final class McpSchema {
 		@JsonProperty("_meta")
 		private final Map<String, Object> meta;
 
-		@JsonCreator
-		public ResourceLink( // @formatter:off
-				@JsonProperty("name") String name,
-				@JsonProperty("title") String title,
-				@JsonProperty("uri") String uri,
-				@JsonProperty("description") String description,
-				@JsonProperty("mimeType") String mimeType,
-				@JsonProperty("size") Long size,
-				@JsonProperty("annotations") Annotations annotations,
-				@JsonProperty("_meta") Map<String, Object> meta) { // @formatter:on
+		public ResourceLink(String name, String title, String uri, String description, String mimeType, Long size,
+		                    Annotations annotations, Map<String, Object> meta) {
 			this.name = name;
 			this.title = title;
 			this.uri = uri;
@@ -10491,7 +10393,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static Root fromJson(@JsonProperty("uri") String uri, @JsonProperty("name") String name,
-				@JsonProperty("_meta") Map<String, Object> meta) {
+		                     @JsonProperty("_meta") Map<String, Object> meta) {
 			if (uri == null) {
 				logger.warn("Root: missing required field 'uri' during deserialization, using default ''");
 				uri = "";
@@ -10606,7 +10508,7 @@ public final class McpSchema {
 
 		@JsonCreator
 		static ListRootsResult fromJson(@JsonProperty("roots") List<Root> roots,
-				@JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
+		                                @JsonProperty("nextCursor") String nextCursor, @JsonProperty("_meta") Map<String, Object> meta) {
 			if (roots == null) {
 				logger.warn("ListRootsResult: missing required field 'roots' during deserialization, using default []");
 				roots = Collections.emptyList();
