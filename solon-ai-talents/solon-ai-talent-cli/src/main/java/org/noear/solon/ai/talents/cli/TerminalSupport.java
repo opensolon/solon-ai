@@ -1044,6 +1044,16 @@ public class TerminalSupport {
     }
 
     /**
+     * 按写入口径校验单个条目（递归删除时逐项复核用：父目录放行不代表其中的受保护子项也放行）。
+     *
+     * @param policyRoot 策略根（工作区或本地挂载根）
+     * @param target     待校验条目
+     */
+    void checkWritePolicy(Path policyRoot, Path target, boolean sandboxEnabled, FilesystemConfig fs) {
+        enforceFilesystemPolicy(policyRoot, target, true, sandboxEnabled, fs);
+    }
+
+    /**
      * 计算 target 相对 policyRoot 的路径（统一用 / 分隔）。
      * 优先解析符号链接后的真实路径；目标不存在时回退到已存在祖先 + 逻辑相对；
      * 仍失败时回退到 normalize 后的逻辑相对。

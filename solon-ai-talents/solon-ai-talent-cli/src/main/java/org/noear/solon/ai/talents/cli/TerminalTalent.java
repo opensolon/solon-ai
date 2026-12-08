@@ -73,6 +73,8 @@ import org.noear.solon.lang.Nullable;
 public class TerminalTalent extends AbsTalent {
     public static final String TOOL_WRITE = "write";
     public static final String TOOL_EDIT = "edit";
+    /** @since 4.3.0 */
+    public static final String TOOL_RM = "rm";
     /** @since 4.2.0 */
     public static final String TOOL_BASH = "bash";
     /** @since 4.2.0 */
@@ -923,8 +925,12 @@ public class TerminalTalent extends AbsTalent {
         // 工具优先规约必须对三种 shell 都输出：`bash` 这个工具名本身就是强先验，
         // 模型会习惯性用 cat/ls/find/grep/sed -i 代劳 read/ls/glob/grep/edit，
         // 从而绕开工具层的编码处理、行号定位、忽略目录、分页截断与写入原子回滚。
-        sb.append(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_INSTRUCTION_TOOLS_FIRST,
-                "write", TOOL_WRITE, "edit", TOOL_EDIT, "examples", fileShellCommandExamples(locale))).append("\n");
+        Map<String, Object> toolsFirst = new LinkedHashMap<>();
+        toolsFirst.put("write", TOOL_WRITE);
+        toolsFirst.put("edit", TOOL_EDIT);
+        toolsFirst.put("rm", TOOL_RM);
+        toolsFirst.put("examples", fileShellCommandExamples(locale));
+        sb.append(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_INSTRUCTION_TOOLS_FIRST, toolsFirst)).append("\n");
         // 让模型信任 read 首行的 Encoding、不自己转换编码：否则它常会把非 UTF-8 文件“顺手”整份重写
         sb.append(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_INSTRUCTION_FILE_ENCODING, "write", TOOL_WRITE)).append("\n");
 
@@ -2033,6 +2039,179 @@ public class TerminalTalent extends AbsTalent {
         Files.write(target, encoding.encode(workingContent));
 
         return ToolResult.success(withDiagnostics(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_EDIT_OK, "path", filePath, "count", edits.size()), target));
+    }
+
+    /** 单次 rm 最多删除的条目数（含目录），超出则整次拒绝、一项不删 */
+    static final int MAX_RM_ENTRIES = 500;
+
+    /**
+     * 删除文件或目录
+     *
+     * <p>虚拟来源直接走 {@link MountSource#delete}（不落盘、不经 shell）；本地路径与 write/edit 同一套安全解析，
+     * 递归时每个子项都重新过写入策略。工作区根、挂载根不可删；超过 {@link #MAX_RM_ENTRIES} 项整次拒绝。
+     * 失败返回 {@link ToolResult#error(String)}，与 write/edit 一致。</p>
+     *
+     * @since 4.3.0
+     */
+    @ToolMapping(name = TOOL_RM, description = "删除文件或目录。删除非空目录需 recursive=true（连同其内容）。支持逻辑路径（如 @pool/x.md）。删除不可恢复，请先确认路径。")
+    public ToolResult rm(@Param(value = "file_path", description = "要删除的文件或目录的相对路径（如 'src/old.md'）或逻辑路径（如 '@pool/x.md'）。") String filePath,
+                         @Param(value = "recursive", required = false, description = "是否递归删除目录及其内容（默认 false）") Boolean recursive,
+                         String __cwd,
+                         String __locale) throws IOException {
+        Locale locale = AiI18n.toLocale(__locale);
+        return localized(locale, () -> rmInternal(filePath, Boolean.TRUE.equals(recursive), __cwd, locale));
+    }
+
+    private ToolResult rmInternal(String filePath, boolean recursive, String __cwd, Locale locale) throws IOException {
+        if (Assert.isEmpty(filePath) || ".".equals(filePath.trim()) || "./".equals(filePath.trim())) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_ROOT, "path", String.valueOf(filePath)));
+        }
+        Path workPath = getWorkPath(__cwd);
+        ResolvedResource virtual = resolveVirtualResource(filePath, true);
+        if (virtual != null) {
+            return rmVirtual(virtual, recursive, locale);
+        }
+        return rmLocal(workPath, filePath, recursive, locale);
+    }
+
+    private ToolResult rmVirtual(ResolvedResource resource, boolean recursive, Locale locale) throws IOException {
+        MountSource source = resource.getSource();
+        if (!source.capabilities().isDeletable()) {
+            throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_UNDELETABLE, "path", resource.getLogicalPath());
+        }
+        String base = resource.getSourcePath();
+        if (Assert.isEmpty(base)) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_ROOT, "path", resource.getLogicalPath()));
+        }
+        MountEntry entry = source.stat(base);
+        if (entry == null) {
+            return ToolResult.error(CliI18n.get(locale, CliI18nKeys.TERMINAL_PATH_MISSING));
+        }
+        if (!entry.isDirectory()) {
+            source.delete(base);
+            return ToolResult.success(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_OK, "path", resource.getLogicalPath(), "count", 1));
+        }
+
+        List<MountEntry> children = new ArrayList<>(source.find(base, FindOptions.builder().maxEntries(MAX_RM_ENTRIES + 1).build()));
+        children.removeIf(e -> base.equals(e.getPath()));
+        if (!children.isEmpty() && !recursive) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_NOT_EMPTY, "path", resource.getLogicalPath()));
+        }
+        if (children.size() + 1 > MAX_RM_ENTRIES) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_TOO_MANY, "path", resource.getLogicalPath(), "max", MAX_RM_ENTRIES));
+        }
+
+        // 先文件后目录，目录按深度从深到浅（MountSource#delete 不递归）
+        List<MountEntry> ordered = new ArrayList<>(children);
+        ordered.sort((a, b) -> {
+            if (a.isDirectory() != b.isDirectory()) {
+                return a.isDirectory() ? 1 : -1;
+            }
+            return Integer.compare(depthOf(b.getPath()), depthOf(a.getPath()));
+        });
+        // 目录可能是隐式的（如只存文件的来源，文件删光即消失），故用 deleteIfExists
+        for (MountEntry e : ordered) {
+            source.deleteIfExists(e.getPath());
+        }
+        source.deleteIfExists(base);
+        return ToolResult.success(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_OK, "path", resource.getLogicalPath(), "count", ordered.size() + 1));
+    }
+
+    private static int depthOf(String path) {
+        int n = 0;
+        for (int i = 0; i < path.length(); i++) {
+            if (path.charAt(i) == '/') {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private ToolResult rmLocal(Path workPath, String filePath, boolean recursive, Locale locale) throws IOException {
+        Path target = support.resolveSafePath(workPath, filePath, true, sandboxEnabled, sandboxAllowUserHome, fs());
+        Path policyRoot = workPath;
+        if (filePath.startsWith("@")) {
+            policyRoot = mountManager.resolveResource(filePath).getSource().getLocalRoot().orElse(workPath);
+        }
+
+        if (isProtectedRoot(target, workPath)) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_ROOT, "path", filePath));
+        }
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return ToolResult.error(CliI18n.get(locale, CliI18nKeys.TERMINAL_PATH_MISSING));
+        }
+
+        // 符号链接与普通文件：只删条目本身（不跟随链接）
+        if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+            Files.delete(target);
+            return ToolResult.success(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_OK, "path", filePath, "count", 1));
+        }
+
+        // 目录：先收集（不跟随链接）、逐项复核策略、满足上限后再动手；任何一项不合规则整次不删
+        List<Path> entries = new ArrayList<>();
+        boolean[] overflow = new boolean[1];
+        Files.walkFileTree(target, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                entries.add(file);
+                return check();
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException exc) {
+                entries.add(dir);
+                return check();
+            }
+
+            private FileVisitResult check() {
+                if (entries.size() > MAX_RM_ENTRIES) {
+                    overflow[0] = true;
+                    return FileVisitResult.TERMINATE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+
+        if (overflow[0]) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_TOO_MANY, "path", filePath, "max", MAX_RM_ENTRIES));
+        }
+        if (entries.size() > 1 && !recursive) {
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_NOT_EMPTY, "path", filePath));
+        }
+        for (Path p : entries) {
+            support.checkWritePolicy(policyRoot, p, sandboxEnabled, fs());
+        }
+        // walkFileTree 先子后父（postVisitDirectory），按收集顺序删除即可
+        for (Path p : entries) {
+            Files.delete(p);
+        }
+        return ToolResult.success(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_RM_OK, "path", filePath, "count", entries.size()));
+    }
+
+    /** 不可删除的根：工作区及其祖先、文件系统根、任一挂载的本地根 */
+    private boolean isProtectedRoot(Path target, Path workPath) {
+        Path t = realOrNormalized(target);
+        if (t.getParent() == null) {
+            return true;
+        }
+        if (realOrNormalized(workPath).startsWith(t)) {
+            return true;
+        }
+        for (Mount mount : mountManager.getMounts()) {
+            Optional<Path> root = mount.getSource().getLocalRoot();
+            if (root.isPresent() && realOrNormalized(root.get()).equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Path realOrNormalized(Path p) {
+        try {
+            return p.toRealPath();
+        } catch (IOException e) {
+            return p.toAbsolutePath().normalize();
+        }
     }
 
     // --- 5. 搜索工具 ---

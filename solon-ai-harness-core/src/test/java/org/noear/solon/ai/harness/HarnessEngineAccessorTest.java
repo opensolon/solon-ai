@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,7 +54,7 @@ class HarnessEngineAccessorTest {
     private HarnessEngine engine() {
         return HarnessEngine.of(workspace.toString(), null)
                 .sessionProvider((id, parentId, c) -> InMemoryAgentSession.of(id))
-                .memoryProvider(cwd -> null)
+                .memoryWorkspaceSource(new InMemoryMountSource())
                 .modelAdd(withEndpoint("acc"))
                 .defaultModel("acc")
                 .build();
@@ -136,9 +137,10 @@ class HarnessEngineAccessorTest {
 
         e.setMemoryEnabled(false);
         assertFalse(e.isMemoryEnabled());
-        e.setMemoryRelevanceCount(3);
-        e.setMemoryPriorityCount(4);
-        e.setMemorySummaryLength(42);
+        e.setMemoryExtractEnabled(true);
+        assertTrue(e.isMemoryExtractEnabled());
+        e.setMemoryExtractModel("m");
+        assertEquals("m", e.getMemoryExtractModel());
 
         e.setSandboxEnabled(false);
         assertFalse(e.isSandboxEnabled());
@@ -278,7 +280,7 @@ class HarnessEngineAccessorTest {
 
     @Test
     void setMemoryEnabledToleratesMissingMemoryProvider() {
-        // 未注入 memoryProvider 时 memoryTalent 为 null；开关只写配置，不抛 NPE
+        // 未配置记忆来源时 memoryTalent 为 null；开关只写配置，不抛 NPE
         HarnessEngine e = bareEngine();
 
         e.setMemoryEnabled(true);
@@ -694,7 +696,7 @@ class HarnessEngineAccessorTest {
     private static final List<String> SWEEP_COVERED = Arrays.asList(
             "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setSubagentDefaultConcurrency",
             "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
-            "setMemoryEnabled", "setMemoryRelevanceCount", "setMemoryPriorityCount", "setMemorySummaryLength",
+            "setMemoryEnabled", "setMemoryExtractEnabled", "setMemoryExtractModel",
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
             "setHitlEnabled", "setSubagentEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",

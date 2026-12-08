@@ -92,6 +92,10 @@ final class CliI18nRender {
         return t.edit(path, Arrays.asList(ops), null, tag).getContent();
     }
 
+    static String rm(TerminalTalent t, String tag, String path, Boolean recursive) throws Exception {
+        return t.rm(path, recursive, null, tag).getContent();
+    }
+
     static String grep(TerminalTalent t, String tag, String pattern, String path) throws Exception {
         return t.grep(pattern, path, null, null, tag).getContent();
     }
@@ -327,6 +331,10 @@ final class CliI18nRender {
         }
         Files.write(work.resolve("long.txt"), longLine.toString().getBytes(StandardCharsets.UTF_8));
         Files.createDirectories(work.resolve("emptydir"));
+        Path many = Files.createDirectories(work.resolve("many"));
+        for (int i = 0; i < TerminalTalent.MAX_RM_ENTRIES; i++) {
+            Files.write(many.resolve("f" + i + ".txt"), new byte[0]);
+        }
         Files.createDirectories(work.resolve("g"));
         Files.write(work.resolve("g/o.txt"), "foo\nboo\nzoo\n".getBytes(StandardCharsets.UTF_8));
         Files.createDirectories(work.resolve(".soloncode/commands"));
@@ -511,6 +519,10 @@ final class CliI18nRender {
         if (on(part, "file")) out.put("terminal_edit_not_unique" + suffix, run(root, tag, () -> edit(base, tag, "dup.txt", op("x", "y", null, null))));
         if (on(part, "file")) out.put("terminal_edit_apply_failed" + suffix, run(root, tag, () -> edit(base, tag, "a.txt",
                 op("two", "2", null, null), op("two\nthree", "x", null, null))));
+        if (on(part, "file")) out.put("terminal_rm" + suffix, run(root, tag, () -> rm(base, tag, "w.txt", null)));
+        if (on(part, "file")) out.put("terminal_rm_not_empty" + suffix, run(root, tag, () -> rm(base, tag, "g", null)));
+        if (on(part, "file")) out.put("terminal_rm_root" + suffix, run(root, tag, () -> rm(base, tag, ".", true)));
+        if (on(part, "file")) out.put("terminal_rm_too_many" + suffix, run(root, tag, () -> rm(base, tag, "many", true)));
         // ---- 文件编码 ----
         if (on(part, "file")) out.put("terminal_read_gbk" + suffix, run(root, tag, () -> read(base, tag, "gbk.txt", null, null)));
         if (on(part, "file")) out.put("terminal_read_utf16" + suffix, run(root, tag, () -> read(base, tag, "le16.txt", null, null)));
@@ -564,6 +576,7 @@ final class CliI18nRender {
         if (on(part, "virtual")) out.put("terminal_vgrep_missing" + suffix, run(root, tag, () -> grep(mounted, tag, "zzz", "@mem/nope")));
         if (on(part, "virtual")) out.put("terminal_vglob_none" + suffix, run(root, tag, () -> glob(mounted, tag, "*.none", "@mem")));
         if (on(part, "virtual")) out.put("terminal_vglob_missing" + suffix, run(root, tag, () -> glob(mounted, tag, "*.none", "@mem/nope")));
+        if (on(part, "virtual")) out.put("terminal_vrm_undeletable" + suffix, run(root, tag, () -> rm(mounted, tag, "@mem/a.txt", null)));
 
         MountManager vm = new MountManager(work.toString());
         MemSource big = MemSource.readWrite();

@@ -50,6 +50,7 @@ import org.noear.solon.ai.harness.input.InputOutcome;
 import org.noear.solon.ai.harness.input.RejectReason;
 import org.noear.solon.ai.harness.hitl.BashToolStrategy;
 import org.noear.solon.ai.harness.hitl.RememberedApprovals;
+import org.noear.solon.ai.harness.hitl.WriteToolStrategy;
 import org.noear.solon.ai.harness.permission.PermissionContext;
 import org.noear.solon.ai.harness.spi.InputBacklog;
 import org.noear.solon.ai.harness.session.HarnessAttrs;
@@ -67,7 +68,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import org.noear.solon.ai.mount.source.ClasspathMountSource;
-import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.talents.cli.*;
 import org.noear.solon.ai.ignore.IgnoreRules;
@@ -77,6 +77,8 @@ import org.noear.solon.ai.talents.lsp.LspManager;
 import org.noear.solon.ai.talents.lsp.LspServerParameters;
 import org.noear.solon.ai.talents.lsp.LspTalent;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
+import org.noear.solon.ai.talents.memory.MemoryScope;
+import org.noear.solon.ai.talents.memory.MemoryStore;
 import org.noear.solon.ai.talents.memory.MemoryTalent;
 
 import java.util.function.Predicate;
@@ -156,7 +158,7 @@ public class HarnessEngine {
     private final McpGatewayTalent mcpGatewayTalent;
     private final OpenApiGatewayTalent openApiGatewayTalent;
 
-    private final MemoryTalent memoryTalent;
+    private final HarnessMemory memory;
 
     private final TerminalTalent terminalTalent;
     private final SkillTalent skillTalent;
@@ -451,6 +453,9 @@ public class HarnessEngine {
         }
 
         quietly("taskExecutor", taskTalent::shutdown);
+        if (memory != null) {
+            quietly("memory", memory::close);
+        }
         // LSP 子进程与 MCP 连接归引擎所有：引擎池回收时不关会泄漏进程与连接
         quietly("lsp", lspManager::shutdownAll);
         quietly("mcp", () -> {
@@ -484,8 +489,20 @@ public class HarnessEngine {
         return projectRulesTalent;
     }
 
-    public MemoryTalent getMemoryTalent() {
-        return memoryTalent;
+    /**
+     * 记忆才能（未配置任何记忆来源时为 null）
+     */
+    public @Nullable MemoryTalent getMemoryTalent() {
+        return memory == null ? null : memory.getTalent();
+    }
+
+    /**
+     * 记忆运行时：才能、拦截器与后台提取（未配置任何记忆来源时为 null）
+     *
+     * @since 4.3.0
+     */
+    public @Nullable HarnessMemory getMemory() {
+        return memory;
     }
 
     public CodeSearchTalent getCodeSearchTalent() {
@@ -518,10 +535,6 @@ public class HarnessEngine {
 
     public AgentSessionProvider getSessionProvider() {
         return options.getSessionProvider();
-    }
-
-    public MemorySolutionProvider getMemoryProvider() {
-        return options.getMemoryProvider();
     }
 
     public SkillCatalog getSkillCatalog() {
@@ -1013,6 +1026,33 @@ public class HarnessEngine {
         return options.isMemoryEnabled();
     }
 
+    /**
+     * 是否开启每轮结束后的后台记忆提取
+     *
+     * @since 4.3.0
+     */
+    public boolean isMemoryExtractEnabled() {
+        return options.isMemoryExtractEnabled();
+    }
+
+    /**
+     * 后台记忆提取用的模型（为空时用缺省模型）
+     *
+     * @since 4.3.0
+     */
+    public @Nullable String getMemoryExtractModel() {
+        return options.getMemoryExtractModel();
+    }
+
+    /**
+     * 后台记忆提取的回合上限
+     *
+     * @since 4.3.0
+     */
+    public int getMemoryExtractMaxTurns() {
+        return options.getMemoryExtractMaxTurns();
+    }
+
     public boolean isSandboxEnabled() {
         return options.isSandboxEnabled();
     }
@@ -1291,36 +1331,34 @@ public class HarnessEngine {
     /**
      * 开启/关闭记忆能力
      * <p>
-     * 未注入 {@code memoryProvider} 时没有 memory talent 可开关（构建期显式置 null），
-     * 仅写入配置值，不抛异常 —— 与相邻的 setMemoryRelevanceCount 等保持一致的空值守卫。
+     * 未配置记忆来源时没有记忆才能可开关，仅写入配置值，不抛异常。
      */
     public void setMemoryEnabled(Boolean memoryEnabled) {
         assertMutable("setMemoryEnabled");
         options.setMemoryEnabled(memoryEnabled);
-        if (memoryTalent != null) {
-            memoryTalent.setEnabled(memoryEnabled);
+        if (memory != null && memoryEnabled != null) {
+            memory.getTalent().setEnabled(memoryEnabled);
         }
     }
 
-    public void setMemoryRelevanceCount(int n) {
-        options.setMemoryRelevanceCount(n);
-        if (memoryTalent != null) {
-            memoryTalent.relevanceCount(n);
-        }
+    /**
+     * 开启/关闭每轮结束后的后台记忆提取（下一轮结束时生效）
+     *
+     * @since 4.3.0
+     */
+    public void setMemoryExtractEnabled(boolean memoryExtractEnabled) {
+        assertMutable("setMemoryExtractEnabled");
+        options.setMemoryExtractEnabled(memoryExtractEnabled);
     }
 
-    public void setMemoryPriorityCount(int n) {
-        options.setMemoryPriorityCount(n);
-        if (memoryTalent != null) {
-            memoryTalent.priorityCount(n);
-        }
-    }
-
-    public void setMemorySummaryLength(int n) {
-        options.setMemorySummaryLength(n);
-        if (memoryTalent != null) {
-            memoryTalent.summaryLength(n);
-        }
+    /**
+     * 后台记忆提取用的模型（为空时用缺省模型）
+     *
+     * @since 4.3.0
+     */
+    public void setMemoryExtractModel(@Nullable String memoryExtractModel) {
+        assertMutable("setMemoryExtractModel");
+        options.setMemoryExtractModel(memoryExtractModel);
     }
 
     public void setSandboxEnabled(Boolean sandboxEnabled) {
@@ -1681,6 +1719,10 @@ public class HarnessEngine {
         if (mount != null && BUILTIN_AGENT_MOUNT.equals(normalizeMountAlias(mount.getAlias()))) {
             throw new IllegalArgumentException("Built-in mount cannot be replaced: " + BUILTIN_AGENT_MOUNT);
         }
+        // 记忆挂载同样不可被同名覆盖（否则模型的记忆会写进别处）
+        if (mount != null && isMemoryMount(mount.getAlias())) {
+            throw new IllegalArgumentException("Memory mount cannot be replaced: " + normalizeMountAlias(mount.getAlias()));
+        }
         // 同别名替换时，清除旧挂载关联的运行时定义。
         if (mount != null && options.mountManager.hasMount(mount.getAlias())) {
             String key = mount.getAlias().startsWith("@") ? mount.getAlias() : "@" + mount.getAlias();
@@ -1695,10 +1737,18 @@ public class HarnessEngine {
         if (BUILTIN_AGENT_MOUNT.equals(normalizeMountAlias(alias))) {
             throw new IllegalArgumentException("Built-in mount cannot be removed: " + BUILTIN_AGENT_MOUNT);
         }
+        if (isMemoryMount(alias)) {
+            throw new IllegalArgumentException("Memory mount cannot be removed: " + normalizeMountAlias(alias));
+        }
         String key = alias.startsWith("@") ? alias : "@" + alias;
         agentManager.removeByMountAlias(key);
 
         options.mountManager.remove(alias);
+    }
+
+    private boolean isMemoryMount(String alias) {
+        MemoryScope scope = MemoryScope.of(normalizeMountAlias(alias));
+        return scope != null && memory != null && memory.getTalent().getStore().hasScope(scope);
     }
 
     private static String normalizeMountAlias(String alias) {
@@ -1982,9 +2032,15 @@ public class HarnessEngine {
 
         // bash_start 与 bash 执行同一种命令（参数同为 command），必须用同一策略，否则模型换用 bash_start 就绕过审批；
         // bash_wait（写 stdin）与 bash_stop 只作用于已启动、启动时已审过的会话，不单独审批
+        // rm 按路径审批（内置路径回溯与敏感文件规则，缺省放行，与 bash / write 的缺省一致）；
+        // 参数同为 file_path，「总是允许」只记住那一个路径（见 rememberedRuleOf）
+        WriteToolStrategy rmStrategy = new WriteToolStrategy(TerminalTalent.TOOL_RM)
+                .permissionContextSupplier(options::getPermissionContext);
+
         options.setHitlInterceptor(new HITLInterceptor()
                 .onTool(TerminalTalent.TOOL_BASH, bashStrategy)
                 .onTool(TerminalTalent.TOOL_BASH_START, bashStrategy)
+                .onTool(TerminalTalent.TOOL_RM, rmStrategy)
                 .onApproved((HITLInterceptor.ApprovedHandler) (trace, toolName, args) -> {
                     PermissionRule rule = rememberedRuleOf(toolName, args);
                     if (rule == null) {
@@ -2110,15 +2166,25 @@ public class HarnessEngine {
             this.lspTalent.setPathResolver(options.mountManager::resolve);
         }
 
-        if (options.getMemoryProvider() != null) {
-            this.memoryTalent = new MemoryTalent(options.getMemoryProvider())
-                    .sessionIsolation(options.isMemorySessionIsolation())
-                    .relevanceCount(options.getMemoryRelevanceCount())
-                    .priorityCount(options.getMemoryPriorityCount())
-                    .summaryLength(options.getMemorySummaryLength());
-            this.memoryTalent.setEnabled(options.isMemoryEnabled());
+        // 记忆（文件型，参照 ZCode）：两个作用域各一个挂载来源，都没配置时不启用。
+        // 挂载是隐藏的纯虚拟视图：模型用通用文件工具按 @workspace-memory / @user-memory 读写，本地目录与 db 等来源同一条路径，不进 shell
+        // 记忆别名保留给记忆：构建前已有同名挂载直接报错（否则会悄悄顶掉宿主的挂载，或模型的记忆写进别处）
+        if (options.getMemoryWorkspaceSource() != null || options.getMemoryUserSource() != null) {
+            MemoryStore memoryStore = new MemoryStore(options.getMemoryWorkspaceSource(), options.getMemoryUserSource());
+            for (Map.Entry<MemoryScope, int[]> e : options.getMemoryIndexLimits().entrySet()) {
+                memoryStore.indexLimit(e.getKey(), e.getValue()[0], e.getValue()[1]);
+            }
+            MemoryTalent memoryTalent = new MemoryTalent(memoryStore);
+            memoryTalent.setEnabled(options.isMemoryEnabled());
+            for (Mount mount : memoryTalent.getMounts()) {
+                if (mountManager.hasMount(mount.getAlias())) {
+                    throw new IllegalStateException("Mount alias is reserved for memory: " + mount.getAlias());
+                }
+                mountManager.register(mount);
+            }
+            this.memory = new HarnessMemory(this, memoryTalent);
         } else {
-            this.memoryTalent = null;
+            this.memory = null;
         }
 
         openApiGatewayTalent = new OpenApiGatewayTalent().retryConfig(options.getApiRetries());
@@ -2246,6 +2312,9 @@ public class HarnessEngine {
         }
         programInbox.remove(sessionId);
         sessionControl.removeSession(sessionId);
+        if (memory != null) {
+            memory.cancel(sessionId);
+        }
     }
 
 
@@ -2817,10 +2886,32 @@ public class HarnessEngine {
         }
 
         /**
-         * 心智记忆存储方案
+         * 本工作区（项目）记忆来源（挂载为 {@code @workspace-memory}；本地目录用 {@code FileMountSource}，也可以是 db 等实现）
+         *
+         * @since 4.3.0
          */
-        public Builder memoryProvider(MemorySolutionProvider memoryProvider) {
-            options.setMemoryProvider(memoryProvider);
+        public Builder memoryWorkspaceSource(MountSource source) {
+            options.setMemoryWorkspaceSource(source);
+            return this;
+        }
+
+        /**
+         * 跨项目的用户记忆来源（挂载为 {@code @user-memory}）
+         *
+         * @since 4.3.0
+         */
+        public Builder memoryUserSource(MountSource source) {
+            options.setMemoryUserSource(source);
+            return this;
+        }
+
+        /**
+         * 某个作用域的 {@code MEMORY.md} 索引加载上限（超出截断并附提示；缺省工作区 200 行 / 25000 字符，用户 100 行 / 12000 字符）
+         *
+         * @since 4.3.0
+         */
+        public Builder memoryIndexLimit(MemoryScope scope, int maxLines, int maxChars) {
+            options.setMemoryIndexLimit(scope, maxLines, maxChars);
             return this;
         }
 
@@ -2950,26 +3041,32 @@ public class HarnessEngine {
         }
 
         /**
-         * 记忆注入：按对话内容语义匹配的条数（默认 6）。小窗口模型建议 3-4，大窗口建议 8-10。
+         * 每轮结束后的后台记忆提取（缺省关：每轮多一次模型调用）
+         *
+         * @since 4.3.0
          */
-        public Builder memoryRelevanceCount(int n) {
-            options.setMemoryRelevanceCount(n);
+        public Builder memoryExtractEnabled(boolean memoryExtractEnabled) {
+            options.setMemoryExtractEnabled(memoryExtractEnabled);
             return this;
         }
 
         /**
-         * 记忆注入：按重要度兜底的条数（默认 5）。
+         * 后台记忆提取用的模型（为空时用缺省模型）
+         *
+         * @since 4.3.0
          */
-        public Builder memoryPriorityCount(int n) {
-            options.setMemoryPriorityCount(n);
+        public Builder memoryExtractModel(String memoryExtractModel) {
+            options.setMemoryExtractModel(memoryExtractModel);
             return this;
         }
 
         /**
-         * 记忆 listAll 视图的摘要截断长度（默认 80）。
+         * 后台记忆提取的回合上限（缺省 5）
+         *
+         * @since 4.3.0
          */
-        public Builder memorySummaryLength(int n) {
-            options.setMemorySummaryLength(n);
+        public Builder memoryExtractMaxTurns(int memoryExtractMaxTurns) {
+            options.setMemoryExtractMaxTurns(memoryExtractMaxTurns);
             return this;
         }
 
@@ -3246,16 +3343,6 @@ public class HarnessEngine {
         public Builder deployMode(DeployMode deployMode) {
             this.deployMode = deployMode;
             return this;
-        }
-
-        /**
-         * 记忆是否按会话隔离（STANDALONE 缺省 false，SERVER 缺省 true）
-         *
-         * @since 4.2.0
-         */
-        public Builder memorySessionIsolation(boolean memorySessionIsolation) {
-            options.setMemorySessionIsolation(memorySessionIsolation);
-            return explicit("memorySessionIsolation", memorySessionIsolation);
         }
 
         /**

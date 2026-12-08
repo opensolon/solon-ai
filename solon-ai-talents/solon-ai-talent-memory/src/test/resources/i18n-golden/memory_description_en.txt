@@ -1,1 +1,1 @@
-Long-term memory expert: extracts, evolves, reconciles and deeply retrieves the user's mental model, and distills reusable experience, lessons and best practices.
+Long-term memory: file-based memory kept across sessions (one md file per memory plus a MEMORY.md index), read and written with the generic file tools.

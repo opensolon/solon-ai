@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness.agent;
 
+import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import features.ai.harness.i18n.HarnessFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,6 +39,16 @@ class AgentToolsTest {
     }
 
     @Test
+    void memoryBringsFileToolsOnlyWhenEnabled() {
+        assertEquals(Collections.emptyList(), AgentTools.availableOf(HarnessFixtures.engine(workspace), def("memory")));
+
+        HarnessEngine withMemory = HarnessFixtures.builder(workspace)
+                .memoryWorkspaceSource(new InMemoryMountSource())
+                .build();
+        assertEquals(Arrays.asList("edit", "read", "write", "rm"), AgentTools.availableOf(withMemory, def("memory")));
+    }
+
+    @Test
     void groupsAreExpandedWithoutTaskAndNonTools() {
         HarnessEngine engine = HarnessFixtures.engine(workspace);
         List<String> tools = AgentTools.availableOf(engine, def("**"));
@@ -48,7 +59,8 @@ class AgentToolsTest {
         assertFalse(tools.contains("code"), "只有指令，没有工具");
         assertFalse(tools.contains("hitl"), "拦截器，不是工具");
         assertFalse(tools.contains("**"));
-        assertEquals(engine.getMemoryTalent() != null, tools.contains("memory"), "memory 随记忆提供者");
+        assertFalse(tools.contains("memory"), "记忆没有专用工具");
+        assertTrue(tools.contains("rm"), tools.toString());
     }
 
     @Test

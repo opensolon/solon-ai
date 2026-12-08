@@ -54,9 +54,9 @@ public class AgentDefaultTest {
         assert general_purpose.getMetadata().getTools().contains("*");
         //general 没有正文：走 ReAct 默认提示词，不被整段替换掉核心规则
         Assertions.assertTrue(Assert.isEmpty(general_purpose.getSystemPrompt()));
-        //"*" 只展开公有工具，mcp / memory 需显式声明
+        //"*" 只展开公有工具，mcp 需显式声明；memory 不再给子代理（参照 ZCode：只在主会话启用，要用须显式声明）
         assert general_purpose.getMetadata().getTools().contains("mcp");
-        assert general_purpose.getMetadata().getTools().contains("memory");
+        assert general_purpose.getMetadata().getTools().contains("memory") == false;
         //子代理不嵌套委派
         Assertions.assertTrue(general_purpose.getMetadata().getDisallowedTools().contains("task"));
         Assertions.assertFalse(general_purpose.getMetadata().getDisallowedTools().contains("generate"), "generate 已移除，不再需要禁用");

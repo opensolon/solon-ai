@@ -35,7 +35,7 @@ import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
 import org.noear.solon.ai.talents.lsp.LspServerParameters;
-import org.noear.solon.ai.talents.memory.MemorySolutionProvider;
+import org.noear.solon.ai.talents.memory.MemoryScope;
 import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.talents.gateway.openapi.ApiSource;
@@ -98,9 +98,12 @@ class HarnessOptions implements NonSerializable {
 
     // ========== 记忆 ==========
     private volatile boolean memoryEnabled = true;
-    private volatile int memoryRelevanceCount = 6;
-    private volatile int memoryPriorityCount = 5;
-    private volatile int memorySummaryLength = 80;
+    /** 每轮结束后的后台记忆提取（缺省关：每轮多一次模型调用） */
+    private volatile boolean memoryExtractEnabled = false;
+    /** 后台提取用的模型（为空时用本轮模型） */
+    private volatile String memoryExtractModel;
+    /** 后台提取的回合上限 */
+    private volatile int memoryExtractMaxTurns = 5;
 
     // ========== 安全与模式 ==========
     private volatile boolean sandboxEnabled = true;
@@ -119,8 +122,6 @@ class HarnessOptions implements NonSerializable {
 
     // ========== 多租户 / 服务端 ==========
     private volatile DeployMode deployMode = DeployMode.STANDALONE;
-    /** 记忆是否按会话隔离（SERVER 缺省 true） */
-    private volatile boolean memorySessionIsolation = false;
     /** 是否由引擎自行初始化进程级 OS 沙盒（SERVER 缺省 false，由宿主 SandboxBootstrap.initOnce） */
     private volatile boolean sandboxSelfBootstrap = true;
     /** 运行期是否允许修改引擎级全局配置（SERVER 缺省 false） */
@@ -190,7 +191,12 @@ class HarnessOptions implements NonSerializable {
     private ContextCompressionInterceptor compressionInterceptor;
     private StopLoopInterceptor stopLoopInterceptor;
     private HITLInterceptor hitlInterceptor;
-    private MemorySolutionProvider memoryProvider;
+    /** 本工作区（项目）记忆来源（{@code @workspace-memory}）；与 memoryUserSource 都为 null 时不启用记忆 */
+    private MountSource memoryWorkspaceSource;
+    /** 跨项目的用户记忆来源（{@code @user-memory}） */
+    private MountSource memoryUserSource;
+    /** 各作用域索引加载上限（未设置的用 {@link MemoryScope} 缺省值） */
+    private final Map<MemoryScope, int[]> memoryIndexLimits = new EnumMap<>(MemoryScope.class);
     /** harness 状态数据来源（TODO 清单等会话级状态）；null = 工作区下的 harnessHome 目录。 */
     private volatile MountSource stateSource;
 
@@ -392,28 +398,28 @@ class HarnessOptions implements NonSerializable {
         }
     }
 
-    int getMemoryRelevanceCount() {
-        return memoryRelevanceCount;
+    boolean isMemoryExtractEnabled() {
+        return memoryExtractEnabled;
     }
 
-    void setMemoryRelevanceCount(int n) {
-        this.memoryRelevanceCount = n;
+    void setMemoryExtractEnabled(boolean memoryExtractEnabled) {
+        this.memoryExtractEnabled = memoryExtractEnabled;
     }
 
-    int getMemoryPriorityCount() {
-        return memoryPriorityCount;
+    String getMemoryExtractModel() {
+        return memoryExtractModel;
     }
 
-    void setMemoryPriorityCount(int n) {
-        this.memoryPriorityCount = n;
+    void setMemoryExtractModel(String memoryExtractModel) {
+        this.memoryExtractModel = memoryExtractModel;
     }
 
-    int getMemorySummaryLength() {
-        return memorySummaryLength;
+    int getMemoryExtractMaxTurns() {
+        return memoryExtractMaxTurns;
     }
 
-    void setMemorySummaryLength(int n) {
-        this.memorySummaryLength = n;
+    void setMemoryExtractMaxTurns(int n) {
+        this.memoryExtractMaxTurns = Math.max(1, n);
     }
 
     boolean isSandboxEnabled() {
@@ -593,7 +599,6 @@ class HarnessOptions implements NonSerializable {
             if (!explicit.contains("sandboxSystemRestrict")) this.sandboxSystemRestrict = true;
             if (!explicit.contains("sandboxSelfBootstrap")) this.sandboxSelfBootstrap = false;
             if (!explicit.contains("bashAsyncEnabled")) this.bashAsyncEnabled = false;
-            if (!explicit.contains("memorySessionIsolation")) this.memorySessionIsolation = true;
             if (!explicit.contains("runtimeMutable")) this.runtimeMutable = false;
             if (!explicit.contains("scopeRequired")) this.scopeRequired = true;
         }
@@ -605,14 +610,6 @@ class HarnessOptions implements NonSerializable {
 
     void setScopeRequired(boolean scopeRequired) {
         this.scopeRequired = scopeRequired;
-    }
-
-    boolean isMemorySessionIsolation() {
-        return memorySessionIsolation;
-    }
-
-    void setMemorySessionIsolation(boolean memorySessionIsolation) {
-        this.memorySessionIsolation = memorySessionIsolation;
     }
 
     boolean isSandboxSelfBootstrap() {
@@ -880,11 +877,28 @@ class HarnessOptions implements NonSerializable {
         this.hitlInterceptor = hitlInterceptor;
     }
 
-    MemorySolutionProvider getMemoryProvider() {
-        return memoryProvider;
+    MountSource getMemoryWorkspaceSource() {
+        return memoryWorkspaceSource;
     }
 
-    void setMemoryProvider(MemorySolutionProvider memoryProvider) {
-        this.memoryProvider = memoryProvider;
+    void setMemoryWorkspaceSource(MountSource memoryWorkspaceSource) {
+        this.memoryWorkspaceSource = memoryWorkspaceSource;
+    }
+
+    /** 各作用域索引加载上限（值为 {行数, 字符数}） */
+    Map<MemoryScope, int[]> getMemoryIndexLimits() {
+        return memoryIndexLimits;
+    }
+
+    void setMemoryIndexLimit(MemoryScope scope, int maxLines, int maxChars) {
+        memoryIndexLimits.put(scope, new int[]{maxLines, maxChars});
+    }
+
+    MountSource getMemoryUserSource() {
+        return memoryUserSource;
+    }
+
+    void setMemoryUserSource(MountSource memoryUserSource) {
+        this.memoryUserSource = memoryUserSource;
     }
 }

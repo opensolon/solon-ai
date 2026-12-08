@@ -70,6 +70,14 @@ name: read
 
 ===
 
+name: rm
+--- description ---
+删除文件或目录。删除非空目录需 recursive=true（连同其内容）。支持逻辑路径（如 @pool/x.md）。删除不可恢复，请先确认路径。
+--- inputSchema ---
+{"type":"object","properties":{"file_path":{"type":"string","description":"要删除的文件或目录的相对路径（如 'src/old.md'）或逻辑路径（如 '@pool/x.md'）。"},"recursive":{"type":"boolean","description":"是否递归删除目录及其内容（默认 false）"}},"required":["file_path"]}
+
+===
+
 name: write
 --- description ---
 创建新文件或覆盖现有文件。仅用于项目产物；要执行的多行脚本请直接交给 `bash`，不必先落成临时脚本文件。

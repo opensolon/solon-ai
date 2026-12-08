@@ -150,6 +150,10 @@ public final class CliI18nKeys {
     public static final String TERMINAL_VEDIT_EMPTY_OLD = "terminal.vedit.empty_old";
     public static final String TERMINAL_VEDIT_MISMATCH = "terminal.vedit.mismatch";
     public static final String TERMINAL_VEDIT_ALL_MISSING = "terminal.vedit.all_missing";
+    public static final String TERMINAL_RM_OK = "terminal.rm.ok";
+    public static final String TERMINAL_RM_ROOT = "terminal.rm.root";
+    public static final String TERMINAL_RM_NOT_EMPTY = "terminal.rm.not_empty";
+    public static final String TERMINAL_RM_TOO_MANY = "terminal.rm.too_many";
     public static final String TERMINAL_GREP_NONE = "terminal.grep.none";
     public static final String TERMINAL_GREP_TRUNCATED = "terminal.grep.truncated";
     public static final String TERMINAL_GREP_SKIPPED_LARGE = "terminal.grep.skipped_large";
@@ -178,6 +182,7 @@ public final class CliI18nKeys {
     public static final String TERMINAL_DENIED_MOUNT_UNAVAILABLE = "terminal.denied.mount_unavailable";
     public static final String TERMINAL_DENIED_UNREADABLE = "terminal.denied.unreadable";
     public static final String TERMINAL_DENIED_READONLY_SOURCE = "terminal.denied.readonly_source";
+    public static final String TERMINAL_DENIED_UNDELETABLE = "terminal.denied.undeletable";
     public static final String TERMINAL_MATERIALIZE_NO_CACHE = "terminal.materialize.no_cache";
     public static final String TERMINAL_MATERIALIZE_NO_DIR = "terminal.materialize.no_dir";
     public static final String TERMINAL_MATERIALIZE_FAILED = "terminal.materialize.failed";

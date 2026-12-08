@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.AgentSession;
@@ -37,7 +38,7 @@ class HarnessEngineTalentAccessorTest {
 
         return HarnessEngine.of(workspace.toString(), null)
                 .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id))
-                .memoryProvider(cwd -> null)
+                .memoryWorkspaceSource(new InMemoryMountSource())
                 .modelAdd(c)
                 .defaultModel("m")
                 .build();
@@ -73,7 +74,7 @@ class HarnessEngineTalentAccessorTest {
                 .sessionProvider((id, parentId, create) -> InMemoryAgentSession.of(id))
                 .build();
 
-        // 未注入 memoryProvider 时，记忆 talent 不装配（访问器返回 null）
+        // 未配置记忆来源时，记忆 talent 不装配（访问器返回 null）
         assertNull(e.getMemoryTalent());
     }
 

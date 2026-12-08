@@ -1,0 +1,4 @@
+[Memory update] @workspace-memory/MEMORY.md changed in the background (e.g. automatic extraction); the latest index follows. Memory files you read earlier may be stale; read them again when needed.
+<memory-index path="@workspace-memory/MEMORY.md">
+- [JDK 8](jdk8.md) — 本项目只能用 Java 8 语法
+</memory-index>

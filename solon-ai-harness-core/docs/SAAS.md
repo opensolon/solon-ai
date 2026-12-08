@@ -133,7 +133,6 @@ engine.setSessionPrincipal(session, tenantId + "/" + userId);    // 随快照持
 | `sandboxAllowUserHome` | `false` | `false` |
 | `sandboxSelfBootstrap` | `true`（引擎自行初始化沙盒） | `false`（宿主 `SandboxBootstrap.initOnce`，未初始化时拒绝执行命令） |
 | `bashAsyncEnabled` | `false` | `false` |
-| `memorySessionIsolation` | `false` | `true`（长期记忆按会话隔离） |
 | `runtimeMutable` | `true` | `false`（运行期改引擎级全局配置抛 `IllegalStateException`；命令与子代理注册表在 `build()` 末尾封口） |
 | `scopeRequired` | `false` | `true`（解析不到作用域就拒绝受理） |
 | goal 内置验证器 / 验证策略 | 注册 / `FAIL_OPEN` | 不注册 / `FAIL_CLOSED` |
@@ -266,7 +265,7 @@ public class RedisOwnership implements SessionOwnership {
 | 对话历史、会话快照（含 queue 投影、goal 投影、会话主体、会话 cwd） | 会话实现 | `sessionProvider` | 要能跨节点读到（共享存储），且只由持有节点写 |
 | goal 活跃索引 | `stateSource` 的 `goal/active/`（每会话一个空标记文件） | 引擎 | 多节点共用来源时不会互相覆盖 |
 | loop 任务 | `store(source, dir)` 指定，每会话一个文件 `<dir>/<encode(sid)>.json` | 宿主 | 建议传构建引擎时用的同一个 `stateSource` |
-| 长期记忆 | `memoryProvider` | 宿主 | 缓存与索引在进程内存，其它节点写入后需重建实例才能检索到 |
+| 长期记忆 | `memoryWorkspaceSource` / `memoryUserSource`（任意 `MountSource`） | 宿主 | 每次运行现读索引，无进程内缓存；多节点共用同一来源（如数据库实现）即可共享。记忆别名（`@workspace-memory` / `@user-memory`）保留：已有同名挂载时构建报错，运行期不可替换或移除 |
 | steer 邮箱、受理占位、运行句柄、派发事务（`session.run.dispatch`） | 进程内存 | — | 不落盘；重启后未注入的插话丢失 |
 | 工作区文件 | 引擎工作区（本地目录） | 宿主 | 模型的文件工具、bash、LSP 都直接操作本地目录；远程工作区需要宿主自己做同步 |
 

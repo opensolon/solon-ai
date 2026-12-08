@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.noear.solon.ai.agent.react.ReActAgent;
@@ -78,9 +79,9 @@ class HarnessEngineBuilderTest {
                 .compressionDefaultContextLength(9_000L)
                 .cacheControl(new CacheControl())
                 .memoryEnabled(false)
-                .memoryRelevanceCount(2)
-                .memoryPriorityCount(1)
-                .memorySummaryLength(10)
+                .memoryExtractEnabled(true)
+                .memoryExtractModel("m2")
+                .memoryExtractMaxTurns(3)
                 .sandboxEnabled(false)
                 .sandboxAllowUserHome(false)
                 .sandboxSystemRestrict(true)
@@ -103,6 +104,9 @@ class HarnessEngineBuilderTest {
         assertEquals(9_000L, e.getCompressionDefaultContextLength());
         assertNotNull(e.getCacheControl());
         assertFalse(e.isMemoryEnabled());
+        assertTrue(e.isMemoryExtractEnabled());
+        assertEquals("m2", e.getMemoryExtractModel());
+        assertEquals(3, e.getMemoryExtractMaxTurns());
         assertFalse(e.isSandboxEnabled());
         assertTrue(e.isSandboxSystemRestrict());
         assertTrue(e.isHitlEnabled());
@@ -157,13 +161,13 @@ class HarnessEngineBuilderTest {
                 .hitlInterceptor(hitl)
                 .compressionInterceptor(compress)
                 .stopLoopInterceptor(stop)
-                .memoryProvider(cwd -> null)
+                .memoryWorkspaceSource(new InMemoryMountSource())
                 .build();
 
         assertSame(hitl, e.getHitlInterceptor());
         assertSame(compress, e.getCompressionInterceptor());
         assertSame(stop, e.getStopLoopInterceptor());
-        assertNotNull(e.getMemoryProvider());
+        assertNotNull(e.getMemory());
         // 自定义的循环拦截器不替用户加排除项
         assertTrue(loopDetected(stop, TaskTalent.TOOL_TASK_WAIT));
     }

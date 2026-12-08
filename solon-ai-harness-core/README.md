@@ -100,11 +100,12 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 历史 | `compressionDefaultContextLength(Long)` | `128000` | 未知上下文长度时按此估算 |
 | 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor`：单一 `HierarchicalCompressionStrategy` 滚动摘要（摘要上限 2500 Token），压缩后总量目标为阈值 × `tokenTargetRatio`（默认 `0.3`），单条消息自动上限封顶 32K Token；要组合策略或改这些参数时自行装配 |
 | 历史 | `cacheControl(CacheControl)` | `null` | 提示词缓存控制（如 Anthropic 式缓存） |
-| 记忆 | `memoryProvider(MemorySolutionProvider)` | — | 长期记忆存储方案；不注入则没有 memory 工具可开关 |
+| 记忆 | `memoryWorkspaceSource(MountSource)` | — | 本工作区（项目）记忆来源，挂载为隐藏的 `@workspace-memory`；与 `memoryUserSource` 都不配置时没有记忆。索引上限用 `memoryIndexLimit(scope, 行数, 字符数)` |
+| 记忆 | `memoryUserSource(MountSource)` | — | 跨项目的用户记忆来源，挂载为隐藏的 `@user-memory` |
 | 记忆 | `memoryEnabled(Boolean)` | `true` | 长期记忆开关 |
-| 记忆 | `memoryRelevanceCount(int)` | `6` | 相关性召回条数 |
-| 记忆 | `memoryPriorityCount(int)` | `5` | 高优先度兜底条数 |
-| 记忆 | `memorySummaryLength(int)` | `80` | `listAll` 视图摘要截断长度 |
+| 记忆 | `memoryExtractEnabled(boolean)` | `false` | 每轮结束后在后台自动提取记忆（每轮多一次模型调用） |
+| 记忆 | `memoryExtractModel(String)` | — | 后台提取用的模型（为空时用缺省模型） |
+| 记忆 | `memoryExtractMaxTurns(int)` | `5` | 后台提取的回合上限 |
 | 沙箱 | `sandboxEnabled(Boolean)` | `true` | 文件系统沙箱 |
 | 沙箱 | `sandboxAllowUserHome(Boolean)` | `false` | 允许访问用户主目录 |
 | 沙箱 | `sandboxSystemRestrict(Boolean)` | `true` | 禁止访问系统路径 |
@@ -143,7 +144,6 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 服务端 | `cwdPolicy(Predicate<String>)` | 不校验 | 会话工作目录的边界策略：`setSessionCwd` 与终端工具使用端都按真实路径校验，不满足抛 `SecurityException` |
 | 服务端 | `runtimeMutable(boolean)` | `true`（SERVER 为 `false`） | 运行期是否允许改引擎级全局配置；为 `false` 时命令与子代理注册表（含子代理禁用名单）在 `build()` 末尾封口 |
 | 资源 | `taskExecutor(ExecutorService)` | 引擎私有，上限 64 线程 | 子代理执行器（引擎池可共用一个有界池）；宿主注入的共享执行器由宿主关闭，引擎 `shutdown` 不动它 |
-| 服务端 | `memorySessionIsolation(boolean)` | `false`（SERVER 为 `true`） | 长期记忆按会话隔离 |
 | 服务端 | `sandboxSelfBootstrap(boolean)` | `true`（SERVER 为 `false`） | 是否由引擎自行初始化进程级 OS 沙盒 |
 | 服务端 | `protectedStatePaths(List<String>)` | `sessions, memory, channels, tasks.json, loop, goal` | 相对 harnessHome，模型文件工具与 bash 都不得读写 |
 
@@ -268,6 +268,29 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
 - **只管项目各层这一通用约定**：用户级规范（如 `~/.xxx/AGENTS.md`）、工具专属目录里的规范、配置里的 instructions 等位置因产品而异，框架不读，由宿主自行读取后并入 `systemPrompt`。
 - 这里的「规范」指项目说明（Project rules），与权限规则（`permissionRuleAdd`）无关，关闭它不影响权限判定。
 
+### 1.6.1 长期记忆（文件型，参照 ZCode）
+
+记忆是挂载来源上的 md 文件：每条记忆一个文件（frontmatter：`name` / `description` / `metadata.type`，类型为 user / feedback / project / reference），另有一份由模型维护的 `MEMORY.md` 索引。没有专用工具：模型用通用文件工具读写删。
+
+```java
+HarnessEngine.of(workspace, ".soloncode/")
+        .memoryWorkspaceSource(FileMountSource.of(Paths.get(workspace, ".soloncode/memory")))   // @workspace-memory
+        .memoryUserSource(FileMountSource.of(Paths.get(userHome, ".soloncode/memory")))       // @user-memory
+        .memoryExtractEnabled(false)   // 每轮结束后的后台提取，缺省关
+        .build();
+```
+
+| 项 | 说明 |
+|---|---|
+| 挂载 | 两个来源包成纯虚拟视图（`VirtualMountSource`）后注册为隐藏挂载：文件工具一律走 `MountSource` 接口，本地目录与数据库等来源同一条路径；不进 shell，模型无法用 bash 绕过 |
+| 加载 | 系统提示词里放固定规则与各作用域的 `MEMORY.md` 索引（去 frontmatter 与 HTML 注释，工作区 200 行 / 25000 字符、用户 100 行 / 12000 字符，超出截断并提示；上限可用 `memoryIndexLimit(scope, 行数, 字符数)` 改）；只随记忆文件变化，与用户输入无关。记忆正文不自动加载，由模型按索引 `read` |
+| 索引对账 | 索引由模型维护、可能漏写。每次加载时顺带比一次索引与实际文件：没进索引的文件（最多列 20 个，超出报总数）、索引里指向的已删文件，都作为提示附在索引块里，模型会顺手补齐；只改记忆正文不影响版本（不会触发指令变化） |
+| 别名 | `@workspace-memory` / `@user-memory` 保留给记忆：构建前已有同名挂载直接报错，运行期 `addMount` / `removeMount` 也拒绝（未启用的作用域不保留别名） |
+| 子代理 | 记忆只挂主代理。分组（`*` / `**`）展开出的 `memory` 不会给子代理；子代理要用须在定义里显式写 `memory`（如内置的 `memory-extract`） |
+| 运行中途 | 记忆在后台被改（提取完成、宿主调用 `getMemory().notifyChanged()`）时，下一步推理前追加一条索引更新消息；代理自己写的不通知 |
+| 后台提取 | `memoryExtractEnabled(true)` 时，主代理一轮正常结束后把本轮新消息交给隐藏的内置代理 `memory-extract`（工具只限读写记忆目录，最多 5 回合）；同一会话同时只跑一个，运行期间的新轮次合并；本轮已直接写过记忆或没有像样的用户发言时跳过；失败时积压留到下一轮 |
+| 旧数据 | 4.2 及以前的 `shared__<key>.md` 用 `MemoryMigrator.migrateIfNeeded(source, type)`（`org.noear.solon.ai.talents.memory.legacy`）原地转换（原文件备份到 `.legacy-<日期>/`），由宿主在构建前调用；同一目录的并发调用串行执行 |
+
 ### 1.7 会话历史策略
 
 缺省（`simple`）新一轮只带往轮的「用户消息 + 最终答复」，与之前的版本逐字节一致。历史策略可以让新一轮带上往轮的工具过程：`digest`（结论后附工具记录）、`tiered`（最近几轮完整、较早摘要、更早只留结论，编码场景推荐）、`full`（完整回放）。策略本身、参数、记录与回放规则在 solon-ai-agent（[README](../solon-ai-agent/READMD.md) 第六章，逐项说明见 [HistoryMode.md](../solon-ai-agent/docs/HistoryMode.md)），这里只讲引擎怎么配。
@@ -313,7 +336,7 @@ if (outcome.getKind() == InputOutcome.Kind.TASK) {
 ├── skills/             # 技能（SKILL.md）
 ├── agents/             # 子代理定义（*.md）
 ├── commands/           # Markdown 自定义命令
-├── memory/             # 长期记忆
+├── memory/             # 旧版记忆目录（4.3.0 起记忆来源由宿主经 memoryWorkspaceSource / memoryUserSource 指定）
 └── channels/           # IM 通道配置
 ```
 
@@ -1771,7 +1794,7 @@ org.noear.solon.ai.harness
 | `solon-ai-talent-todo` | `TodoTalent`（会话级任务清单，经状态来源存储） |
 | `solon-ai-talent-web` | `WebsearchTalent` / `WebfetchTalent` / `CodeSearchTalent` |
 | `solon-ai-talent-lsp` | `LspManager` / `LspTalent` |
-| `solon-ai-talent-memory` | `MemoryTalent` / `MemorySolutionProvider` |
+| `solon-ai-talent-memory` | `MemoryTalent` / `MemoryStore` / `MemoryScope`（`extract` 包为后台提取，`legacy` 包为旧数据迁移） |
 | `solon-ai-talent-gateway` | `McpGatewayTalent` / `OpenApiGatewayTalent` |
 | `solon-lib` | IoC / 配置 / 生命周期 |
 | `solon-serialization-snack4` | JSON 序列化 |

@@ -12,7 +12,7 @@ public class MemoryI18nLintTest {
     @Test
     public void testLint() throws Exception {
         new I18nLint(MemoryI18n.messages(), MemoryI18nKeys.class, "MemoryI18n")
-                .minCalls(15, 20)
+                .minCalls(5, 5)
                 .verify();
     }
 }

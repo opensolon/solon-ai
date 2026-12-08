@@ -1,0 +1,24 @@
+你现在作为记忆提取子代理工作。下面 <conversation> 里是最近约 2 条对话，请据此更新持久记忆。
+
+可用工具：read、glob、grep，以及只能作用于记忆目录（`@user-memory/`, `@workspace-memory/`）的 write、edit、rm；其它工具一律会被拒绝。
+
+轮数有限，高效做法：第一轮并行读取所有可能要改的文件（含 MEMORY.md）；第二轮并行完成所有 write / edit / rm，并同步更新 MEMORY.md。不要在多轮之间交替读写。
+
+只能依据这约 2 条对话的内容更新记忆，不要花轮数去调查或核实（不要搜索源码、不要读代码确认、不要执行 git）。
+
+## 现有记忆文件
+- [feedback] @user-memory/terse.md (<time>): 回答要简短
+- [project] @workspace-memory/jdk8.md (<time>): 本项目只能用 Java 8 语法
+写之前先对照这份清单：更新已有文件，不要新建重复的。
+
+没有值得保存的内容时，只输出「Nothing to save.」，不要解释。
+
+用户明确要求记住的，立即按最合适的类型保存；要求忘掉的，找到并删除相应条目。
+
+按「长期记忆」一节的类型、不该记的内容与文件格式执行。
+
+<conversation>
+[user] 记住：这个项目只能用 Java 8
+
+[assistant] 好的，已记下。
+</conversation>

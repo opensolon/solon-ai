@@ -19,7 +19,6 @@ import org.noear.solon.ai.harness.inbox.RoundResult;
 
 import java.util.Locale;
 import org.noear.solon.ai.harness.agent.TaskTalent;
-import org.noear.solon.ai.talents.memory.MemoryTalent;
 
 /**
  * Goal 调度结局：从收件箱读取真实文本、Token 和工具证据。已开始的失败原样进入异常分级。
@@ -79,7 +78,7 @@ public final class GoalOutcome {
     }
 
     /**
-     * 一次工具调用能否作为行动证据：内部工具（goal 自身、子代理委派 task / task_start 等、记忆）不算。
+     * 一次工具调用能否作为行动证据：内部工具（goal 自身、子代理委派 task / task_start 等）不算。
      *
      * <p>这里只过滤工具类型，调用方还需确保调用成功。</p>
      *
@@ -90,8 +89,7 @@ public final class GoalOutcome {
             return false;
         }
         return GoalTalent.isGoalTool(toolName) == false
-                && TaskTalent.isTaskTool(toolName) == false
-                && MemoryTalent.isMemoryTool(toolName) == false;
+                && TaskTalent.isTaskTool(toolName) == false;
     }
 
     /** 本轮跳过，不计错误。@param reason 日志用原因 */

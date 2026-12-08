@@ -1,0 +1,3 @@
+<memory-index path="@workspace-memory/MEMORY.md">
+(no memories yet)
+</memory-index>

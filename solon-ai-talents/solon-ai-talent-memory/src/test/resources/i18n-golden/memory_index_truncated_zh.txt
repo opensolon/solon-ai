@@ -1,0 +1,7 @@
+<memory-index path="@workspace-memory/MEMORY.md">
+- [m0](m0.md) — 条目 0
+- [m1](m1.md) — 条目 1
+- [m2](m2.md) — 条目 2
+
+> 警告：@workspace-memory/MEMORY.md 超出加载上限（3 行或 25000 字符），后面的部分没有加载。索引每条保持一行、约 200 字以内，细节移到记忆文件里，并精简不再需要的条目。
+</memory-index>

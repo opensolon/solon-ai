@@ -51,6 +51,8 @@ public enum ToolName {
     TOOL_EDIT("edit"),
     TOOL_READ("read"),
     TOOL_WRITE("write"),
+    /** @since 4.3.0 */
+    TOOL_RM("rm"),
 
     TOOL_SKILL("skill"),
     TOOL_MEMORY("memory"),
@@ -82,11 +84,11 @@ public enum ToolName {
     private static final ToolName[] GROUP_PI = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_BASH};
 
     /** 公有工具（不含委派 task 等私有工具） */
-    private static final ToolName[] GROUP_PUBLIC = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_GLOB, TOOL_GREP, TOOL_LS,
+    private static final ToolName[] GROUP_PUBLIC = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_RM, TOOL_GLOB, TOOL_GREP, TOOL_LS,
             TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH, TOOL_LSP};
 
     /** 完整工具（公有 + 私有） */
-    private static final ToolName[] GROUP_FULL = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_GLOB, TOOL_GREP, TOOL_LS,
+    private static final ToolName[] GROUP_FULL = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_RM, TOOL_GLOB, TOOL_GREP, TOOL_LS,
             TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH,
             TOOL_TASK, TOOL_MCP, TOOL_OPENAPI, TOOL_HITL, TOOL_LSP, TOOL_MEMORY};
 
@@ -109,6 +111,7 @@ public enum ToolName {
         runtime("read", "read");
         runtime("write", "write");
         runtime("edit", "edit");
+        runtime("rm", TerminalTalent.TOOL_RM);
         runtime("glob", "glob");
         runtime("grep", "grep");
         runtime("ls", "ls");
@@ -125,7 +128,7 @@ public enum ToolName {
         runtime("webfetch", "webfetch");
         runtime("websearch", "websearch");
         runtime("codesearch", "codesearch");
-        runtime("memory", "memory_search", "memory_recall", "memory_extract", "memory_prune", "memory_consolidate");
+        runtime("memory"); // 只有指令与拦截器，读写走通用文件工具（edit / rm 随之装配）
         runtime("task", TaskTalent.TOOL_TASK, TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP);
         runtime("subagent", TaskTalent.TOOL_TASK, TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP);
         runtime("mcp", "search_tools", "list_server_tools", "get_tool_detail", "call_tool");
@@ -139,6 +142,17 @@ public enum ToolName {
     private static void runtime(String logical, String... runtimeNames) {
         RUNTIME.put(logical, Collections.unmodifiableList(Arrays.asList(runtimeNames)));
         BUILTIN_RUNTIME.addAll(Arrays.asList(runtimeNames));
+    }
+
+    /**
+     * 分组展开出来、但只给主代理的工具：记忆（参照 ZCode 只在主会话启用）。
+     * 子代理要用记忆须在定义里显式写 {@code memory}（如内置的 memory-extract）。
+     *
+     * @param declared 定义里写的名字（可能是分组）
+     * @param expanded 展开后的名字
+     */
+    static boolean isImplicitOnlyForMain(String declared, String expanded, boolean isMain) {
+        return isMain == false && TOOL_MEMORY.name.equals(expanded) && TOOL_MEMORY.name.equals(declared) == false;
     }
 
     /** 是否已登记的逻辑名（与 AgentFactory 装配的工具名同一份；分组名不算） */

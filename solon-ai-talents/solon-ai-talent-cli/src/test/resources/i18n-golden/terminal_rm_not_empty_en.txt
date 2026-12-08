@@ -1,0 +1,1 @@
+Error: g is a non-empty directory; pass recursive=true to delete it together with its contents.

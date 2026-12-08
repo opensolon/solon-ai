@@ -3,7 +3,7 @@
   - "bare": bare desc [available tools: none]
   - "bash": Bash command expert for command-line and terminal tasks such as git operations, builds, and tests [available tools: ls, read, bash]
   - "explore": Exploration expert: capable of deep local file system analysis and web research [available tools: ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
-  - "general": General-purpose all-round expert for researching complex questions and executing multi-step tasks; also suited to handling several independent units of work in parallel [available tools: read, write, edit, glob, grep, ls, bash, skill, todo, codesearch, websearch, webfetch, lsp, mcp]
+  - "general": General-purpose all-round expert for researching complex questions and executing multi-step tasks; also suited to handling several independent units of work in parallel [available tools: read, write, edit, rm, glob, grep, ls, bash, skill, todo, codesearch, websearch, webfetch, lsp, mcp]
   - "plan": Planning expert for designing the logical path, execution steps, and resource plan of complex tasks [available tools: todo, ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
 </available_agents>
 

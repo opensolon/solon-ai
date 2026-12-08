@@ -1,0 +1,1 @@
+Denied: memory extraction may only use read / glob / grep / ls / write / edit / rm on the memory directories (@user-memory/, @workspace-memory/); this call was write src/App.java.

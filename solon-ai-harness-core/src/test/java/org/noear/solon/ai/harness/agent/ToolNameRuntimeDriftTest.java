@@ -75,7 +75,7 @@ class ToolNameRuntimeDriftTest {
 
         // 终端工具：映射内的名字都必须是 TerminalTalent 真实提供的
         Set<String> terminal = namesOf(engine.getTerminalTalent());
-        for (String logical : Arrays.asList("read", "write", "edit", "glob", "grep", "ls", "bash")) {
+        for (String logical : Arrays.asList("read", "write", "edit", "rm", "glob", "grep", "ls", "bash")) {
             assertTrue(terminal.containsAll(ToolName.runtimeNamesOf(logical)),
                     "TerminalTalent 缺少映射内的工具: " + logical + " -> " + ToolName.runtimeNamesOf(logical));
         }

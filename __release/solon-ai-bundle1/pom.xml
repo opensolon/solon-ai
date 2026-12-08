@@ -22,6 +22,7 @@
 
         <module>../../solon-ai-core</module>
         <module>../../solon-ai-agent</module>
+        <module>../../solon-ai-mount</module>
         <module>../../solon-ai-harness-core</module>
         <module>../../solon-ai-harness-goal</module>
         <module>../../solon-ai-harness-host</module>
@@ -30,6 +31,7 @@
         <module>../../solon-ai-talents/solon-ai-talent-cli</module>
         <module>../../solon-ai-talents/solon-ai-talent-gateway</module>
         <module>../../solon-ai-talents/solon-ai-talent-text2sql</module>
+        <module>../../solon-ai-talents/solon-ai-talent-memory</module>
 
         <!-- 稳定 -->
         <module>../../acp-agent-support</module>
@@ -49,7 +51,6 @@
         <module>../../solon-ai-harness-steer</module>
         <module>../../solon-ai-harness-testkit</module>
         <module>../../solon-ai-mcp</module>
-        <module>../../solon-ai-mount</module>
         <module>../../solon-ai-sandbox</module>
         <module>../../solon-ai-loop</module>
 
@@ -101,7 +102,6 @@
         <module>../../solon-ai-talents/solon-ai-talent-generation</module>
         <module>../../solon-ai-talents/solon-ai-talent-lsp</module>
         <module>../../solon-ai-talents/solon-ai-talent-mail</module>
-        <module>../../solon-ai-talents/solon-ai-talent-memory</module>
         <module>../../solon-ai-talents/solon-ai-talent-pdf</module>
         <module>../../solon-ai-talents/solon-ai-talent-social</module>
         <module>../../solon-ai-talents/solon-ai-talent-sys</module>

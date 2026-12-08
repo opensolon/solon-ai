@@ -1,0 +1,29 @@
+<memory-index path="@workspace-memory/MEMORY.md">
+- [a](a.md) — A
+- [gone](gone.md) — 已删
+
+> 以下记忆文件还没有写进 @workspace-memory/MEMORY.md，请用 edit 补上对应的索引行：
+> - `@workspace-memory/o00.md`: 漏写索引 0
+> - `@workspace-memory/o01.md`: 漏写索引 1
+> - `@workspace-memory/o02.md`: 漏写索引 2
+> - `@workspace-memory/o03.md`: 漏写索引 3
+> - `@workspace-memory/o04.md`: 漏写索引 4
+> - `@workspace-memory/o05.md`: 漏写索引 5
+> - `@workspace-memory/o06.md`: 漏写索引 6
+> - `@workspace-memory/o07.md`: 漏写索引 7
+> - `@workspace-memory/o08.md`: 漏写索引 8
+> - `@workspace-memory/o09.md`: 漏写索引 9
+> - `@workspace-memory/o10.md`: 漏写索引 10
+> - `@workspace-memory/o11.md`: 漏写索引 11
+> - `@workspace-memory/o12.md`: 漏写索引 12
+> - `@workspace-memory/o13.md`: 漏写索引 13
+> - `@workspace-memory/o14.md`: 漏写索引 14
+> - `@workspace-memory/o15.md`: 漏写索引 15
+> - `@workspace-memory/o16.md`: 漏写索引 16
+> - `@workspace-memory/o17.md`: 漏写索引 17
+> - `@workspace-memory/o18.md`: 漏写索引 18
+> - `@workspace-memory/o19.md`: 漏写索引 19
+> （另有 2 个未列出，用 glob 查看）
+
+> @workspace-memory/MEMORY.md 里这些行指向的文件已不存在，请删掉对应的行：`gone.md`
+</memory-index>

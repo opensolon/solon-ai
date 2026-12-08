@@ -1,0 +1,1 @@
+Error: deleting many would exceed the per-call limit of 500 entries; cancelled (nothing was deleted). Narrow the scope and delete in several calls.

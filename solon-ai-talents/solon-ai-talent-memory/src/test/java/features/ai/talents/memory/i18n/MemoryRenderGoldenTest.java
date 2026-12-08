@@ -1,26 +1,27 @@
 package features.ai.talents.memory.i18n;
 
 import org.junit.jupiter.api.Test;
-import org.noear.solon.ai.chat.ChatSession;
+import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.i18n.testkit.GoldenFiles;
+import org.noear.solon.ai.mount.source.InMemoryMountSource;
+import org.noear.solon.ai.talents.memory.MemoryScope;
 import org.noear.solon.ai.talents.memory.MemoryTalent;
+import org.noear.solon.ai.talents.memory.extract.MemoryExtraction;
 
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * MemoryTalent 对模型可见文本的渲染快照（描述、指令、工具 schema、各工具返回值）
+ * MemoryTalent 对模型可见文本的渲染快照（描述、指令、索引块、更新通知、提取提示词）
  *
- * <p>中文快照由改造前的代码生成，国际化后必须逐字不变；英文快照经人工审校后生成。
- * 记录时间统一替换为 {@code <time>}。</p>
+ * <p>清单里的修改时间统一替换为 {@code <time>}。</p>
  */
 public class MemoryRenderGoldenTest {
-    static final String CWD = ".";
-    static final String SID = "s1";
-    static final String T0 = "2026-01-02 03:04:05";
 
     @Test
     public void testZh() throws Exception {
@@ -41,131 +42,81 @@ public class MemoryRenderGoldenTest {
     }
 
     static String norm(String text) {
-        return text == null ? null : text.replaceAll("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}", "<time>");
+        return text == null ? null : text.replaceAll("\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z", "<time>");
     }
 
-    static Prompt prompt(String tag, String userContent) {
-        Prompt prompt = Prompt.of(userContent);
+    static Prompt prompt(String tag) {
+        Prompt prompt = Prompt.of("hi");
         if (tag != null) {
             prompt.locale(AiI18n.toLocale(tag));
         }
-        prompt.attrPut("__cwd", CWD);
-        prompt.attrPut(ChatSession.ATTR_SESSIONID, SID);
         return prompt;
     }
 
-    // ---- 工具调用（tag 为工具上下文注入的 __locale；null 表示未注入） ----
-
-    static String ext(MemoryTalent t, String tag, String key, String fact, int imp, String scope) {
-        return norm(t.extract(key, fact, imp, scope, CWD, SID, tag));
+    static InMemoryMountSource workspace() throws Exception {
+        InMemoryMountSource s = new InMemoryMountSource();
+        s.writeString("MEMORY.md", "<!-- 索引，每行一条 -->\n- [JDK 8](jdk8.md) — 本项目只能用 Java 8 语法\n");
+        s.writeString("jdk8.md", "---\nname: jdk8\ndescription: 本项目只能用 Java 8 语法\nmetadata:\n  type: project\n---\n不要用 var、record。\n");
+        return s;
     }
 
-    static String srch(MemoryTalent t, String tag, String query, Integer topK) {
-        return norm(t.search(query, topK, CWD, SID, tag));
+    static InMemoryMountSource user() throws Exception {
+        InMemoryMountSource s = new InMemoryMountSource();
+        s.writeString("MEMORY.md", "- [回答简短](terse.md) — 回答要简短，不要结尾总结\n");
+        s.writeString("terse.md", "---\nname: terse\ndescription: 回答要简短\nmetadata:\n  type: feedback\n---\n不要结尾总结。\n");
+        return s;
     }
 
-    static String rec(MemoryTalent t, String tag, String key) {
-        return norm(t.recall(key, CWD, SID, tag));
-    }
-
-    static String cons(MemoryTalent t, String tag, String newKey, String insight, String... keys) {
-        return norm(t.consolidate(keys == null ? null : Arrays.asList(keys), newKey, insight, null, CWD, SID, tag));
-    }
-
-    static String prn(MemoryTalent t, String tag, String key) {
-        return norm(t.prune(key, CWD, SID, tag));
-    }
-
-    /**
-     * @param tag 工具上下文注入的 __locale（null 表示未注入，用默认语言）；请求语言同 tag
-     */
     static Map<String, String> renderOf(String tag, String suffix) throws Exception {
         Map<String, String> out = new LinkedHashMap<>();
+        Locale locale = tag == null ? AiI18n.getDefaultLocale() : AiI18n.toLocale(tag);
 
-        FakeMemory mem = new FakeMemory();
-        MemoryTalent t = new MemoryTalent(FakeMemory.provider(mem));
-        MemoryTalent none = new MemoryTalent(FakeMemory.provider(null));
+        MemoryTalent both = new MemoryTalent(workspace(), user());
+        MemoryTalent onlyWorkspace = new MemoryTalent(workspace(), null);
+        MemoryTalent onlyUser = new MemoryTalent(null, user());
 
         if (tag == null) {
-            out.put("memory_description" + suffix, t.description(null));
+            out.put("memory_description" + suffix, both.description(null));
         }
-        out.put("memory_tools", GoldenFiles.dumpTools(t.getTools(prompt(tag, "hi"))));
 
-        // ---- 指令 ----
-        out.put("memory_instruction_empty" + suffix, norm(t.getInstruction(prompt(tag, "hi"))));
+        // ---- 指令（规则 + 索引）----
+        out.put("memory_instruction_both" + suffix, both.getInstruction(prompt(tag)));
+        out.put("memory_instruction_workspace" + suffix, onlyWorkspace.getInstruction(prompt(tag)));
+        out.put("memory_instruction_user" + suffix, onlyUser.getInstruction(prompt(tag)));
 
-        // ---- extract ----
-        out.put("memory_extract_blank_key" + suffix, ext(t, tag, " ", "x", 5, null));
-        out.put("memory_extract_blank_fact" + suffix, ext(t, tag, "k", " ", 5, null));
-        out.put("memory_extract_no_solution" + suffix, ext(none, tag, "k", "x", 5, null));
-        out.put("memory_extract_new" + suffix, ext(t, tag, "user-stack", "项目使用 Solon 框架", 8, null));
-        out.put("memory_extract_update" + suffix, ext(t, tag, "user-stack", "项目使用 Solon 4 框架", 8, "user"));
-        out.put("memory_extract_near" + suffix, ext(t, tag, "stack-note", "项目使用 Solon 4 框架，Java 8", 6, null));
-        mem.putThrows.add("broken");
-        out.put("memory_extract_error" + suffix, ext(t, tag, "broken", "x", 5, null));
-
-        out.put("memory_instruction_data" + suffix, norm(t.getInstruction(prompt(tag, "Solon"))));
-
-        //碎片：超过阈值提示整合，超过 8 条折叠计数
-        for (int i = 1; i <= 9; i++) {
-            ext(t, tag, "frag-" + i, "碎片 " + i, 2, null);
+        // ---- 索引截断与更新通知 ----
+        InMemoryMountSource big = new InMemoryMountSource();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 5; i++) {
+            sb.append("- [m").append(i).append("](m").append(i).append(".md) — 条目 ").append(i).append('\n');
+            big.writeString("m" + i + ".md", "m" + i);
         }
-        out.put("memory_extract_fragments" + suffix, ext(t, tag, "frag-10", "碎片 10", 2, null));
+        big.writeString("MEMORY.md", sb.toString());
+        MemoryTalent truncated = new MemoryTalent(big, null);
+        truncated.getStore().indexLimit(MemoryScope.WORKSPACE, 3, 25_000);
+        out.put("memory_index_truncated" + suffix, truncated.renderIndexBlock(truncated.getStore().loadIndex(MemoryScope.WORKSPACE), locale));
+        out.put("memory_index_update" + suffix, both.renderIndexUpdate(both.getStore().loadIndex(MemoryScope.WORKSPACE), locale));
 
-        // ---- search ----
-        out.put("memory_search_blank" + suffix, srch(t, tag, "", null));
-        out.put("memory_search_no_solution" + suffix, srch(none, tag, "x", null));
-        out.put("memory_search_none" + suffix, srch(t, tag, "不存在的内容", 3));
-        out.put("memory_search_hits" + suffix, srch(t, tag, "Solon", 5));
-        mem.seed("no-time", "没有时间的记忆 Solon", 3, null, null);
-        out.put("memory_search_list" + suffix, srch(t, tag, "*", null));
-
-        FakeMemory empty = new FakeMemory();
-        out.put("memory_search_list_empty" + suffix, srch(new MemoryTalent(FakeMemory.provider(empty)), tag, "*", null));
-
-        FakeMemory big = new FakeMemory();
-        for (int i = 0; i < 100; i++) {
-            big.seed(String.format("k%03d", i), "内容 " + i, 5, T0, "workspace");
+        // ---- 对账：漏写索引的文件（超过 20 个只列 20 个）、索引指向的已删文件 ----
+        InMemoryMountSource drift = new InMemoryMountSource();
+        drift.writeString("MEMORY.md", "- [a](a.md) — A\n- [gone](gone.md) — 已删\n");
+        drift.writeString("a.md", "A");
+        for (int i = 0; i < 22; i++) {
+            drift.writeString(String.format("o%02d.md", i), "---\nname: o" + i + "\ndescription: 漏写索引 " + i + "\n---\nx\n");
         }
-        out.put("memory_search_list_full" + suffix, srch(new MemoryTalent(FakeMemory.provider(big)), tag, "*", null));
+        MemoryTalent drifted = new MemoryTalent(drift, null);
+        out.put("memory_index_reconcile" + suffix, drifted.renderIndexBlock(drifted.getStore().loadIndex(MemoryScope.WORKSPACE), locale));
+        MemoryTalent nothing = new MemoryTalent(new InMemoryMountSource(), null);
+        out.put("memory_index_empty" + suffix, nothing.renderIndexBlock(nothing.getStore().loadIndex(MemoryScope.WORKSPACE), locale));
 
-        // ---- recall ----
-        out.put("memory_recall_no_solution" + suffix, rec(none, tag, "k"));
-        out.put("memory_recall_found" + suffix, rec(t, tag, "user-stack"));
-        mem.seed("bare", "只有内容", null, null, null);
-        out.put("memory_recall_bare" + suffix, rec(t, tag, "bare"));
-        out.put("memory_recall_missing" + suffix, rec(t, tag, "nope"));
-
-        // ---- consolidate ----
-        out.put("memory_consolidate_blank_key" + suffix, cons(t, tag, " ", "x", "a"));
-        out.put("memory_consolidate_blank_insight" + suffix, cons(t, tag, "n", " ", "a"));
-        out.put("memory_consolidate_no_keys" + suffix, cons(t, tag, "n", "x", (String[]) null));
-        out.put("memory_consolidate_no_solution" + suffix, cons(none, tag, "n", "x", "a"));
-        out.put("memory_consolidate_unreadable" + suffix, cons(t, tag, "n", "x", "nope1", "nope2"));
-
-        mem.getThrows.add("busy-target");
-        out.put("memory_consolidate_target_error" + suffix, cons(t, tag, "busy-target", "x", "frag-1"));
-        out.put("memory_consolidate_target_exists" + suffix, cons(t, tag, "user-stack", "x", "frag-1"));
-        mem.putThrows.add("cant-write");
-        out.put("memory_consolidate_write_failed" + suffix, cons(t, tag, "cant-write", "x", "frag-1"));
-        mem.putDrops.add("lost");
-        out.put("memory_consolidate_verify_failed" + suffix, cons(t, tag, "lost", "x", "frag-1"));
-
-        mem.removeThrows.add("frag-2");
-        out.put("memory_consolidate_partial" + suffix, cons(t, tag, "insight-a", "碎片整合", "frag-1", "frag-2"));
-        mem.seed("rule", "永久定论", 10, T0, "user");
-        out.put("memory_consolidate_partial_protected" + suffix, cons(t, tag, "insight-b", "碎片整合", "frag-3", "frag-2", "rule"));
-        out.put("memory_consolidate_in_place" + suffix, cons(t, tag, "insight-a", "碎片整合 v2", "insight-a"));
-        out.put("memory_consolidate_in_place_protected" + suffix, cons(t, tag, "insight-c", "整合", "rule"));
-        out.put("memory_consolidate_ok" + suffix, cons(t, tag, "insight-d", "碎片整合", "frag-4", "frag-5"));
-        out.put("memory_consolidate_ok_protected" + suffix, cons(t, tag, "insight-e", "碎片整合", "frag-6", "rule"));
-
-        // ---- prune ----
-        out.put("memory_prune_no_solution" + suffix, prn(none, tag, "k"));
-        out.put("memory_prune_missing" + suffix, prn(t, tag, "nope"));
-        out.put("memory_prune_ok" + suffix, prn(t, tag, "frag-7"));
-        out.put("memory_prune_failed" + suffix, prn(t, tag, "frag-2"));
-
+        // ---- 后台提取提示词 ----
+        List<ChatMessage> messages = Arrays.asList(
+                ChatMessage.ofUser("记住：这个项目只能用 Java 8"),
+                ChatMessage.ofAssistant("好的，已记下。"));
+        out.put("memory_extract_prompt" + suffix, norm(new MemoryExtraction(both.getStore()).buildPrompt(messages, locale)));
+        MemoryTalent blank = new MemoryTalent(new InMemoryMountSource(), null);
+        out.put("memory_extract_prompt_empty" + suffix, norm(new MemoryExtraction(blank.getStore()).buildPrompt(messages, locale)));
+        out.put("memory_extract_denied" + suffix, new MemoryExtraction(both.getStore()).checkCall("write", "src/App.java", locale));
         return out;
     }
 }

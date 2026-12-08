@@ -1,0 +1,7 @@
+<memory-index path="@workspace-memory/MEMORY.md">
+- [m0](m0.md) — 条目 0
+- [m1](m1.md) — 条目 1
+- [m2](m2.md) — 条目 2
+
+> WARNING: @workspace-memory/MEMORY.md exceeds the load limit (3 lines or 25000 characters); the rest was not loaded. Keep each index entry to one line under ~200 characters, move detail into the memory files, and prune entries that are no longer needed.
+</memory-index>

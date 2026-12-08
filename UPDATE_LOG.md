@@ -14,6 +14,11 @@
 
 ### v4.3.0
 
+* 添加 solon-ai-mount `VirtualMountSource`：包装任意来源为纯虚拟视图（隐藏本地路径、shell 与物化能力），文件工具一律走 `MountSource` 接口
+* 添加 solon-ai-talent-cli `rm` 工具：删除文件或目录（非空目录需 `recursive=true`），虚拟来源直接走 `MountSource#delete`（不落盘、不经 shell），本地路径与 write/edit 同一套安全解析，递归时逐项复核；工作区根、挂载根不可删，单次最多 500 项；harness 将其纳入 `*` / `**` 工具组并按路径审批（`WriteToolStrategy("rm")`）
+* 重构 solon-ai-talent-memory 为文件型记忆（参照 ZCode）：`MemoryTalent(workspace, user)` 只出指令（固定规则 + `MEMORY.md` 索引），不再提供工具，读写删用通用文件工具访问隐藏挂载 `@workspace-memory` / `@user-memory`；新增 `MemoryStore`（索引、清单、索引与文件对账）、`MemoryScope`、`MemoryIndex`、`MemoryManifestEntry`、`MemoryTranscript`、`MemoryExtractionScheduler`、`MemoryMigrator`；删除 `MemorySolution` / `MemorySolutionProvider` / `MemoryStorer` / `MemorySearcher` 及 Md / Redis / Rogue / Lucene / 向量库实现与 5 个 `memory_*` 工具（**不兼容变更**）
+* 调整 solon-ai-harness 记忆接线：`Builder.memoryWorkspaceSource` / `memoryUserSource` / `memoryIndexLimit` / `memoryExtractEnabled` / `memoryExtractModel` / `memoryExtractMaxTurns`，`HarnessEngine.getMemory()`（`HarnessMemory`：拦截器、后台提取、`notifyChanged()`）；删除 `memoryProvider`、`memoryRelevanceCount`、`memoryPriorityCount`、`memorySummaryLength`、`memorySessionIsolation` 与 `getMemoryProvider()`（**不兼容变更**）；新增隐藏内置代理 `memory-extract`
+* 调整记忆命名与边界（内部自查后的收尾）：项目作用域改名为 `@workspace-memory`（与 `@workspace-skills` / `@workspace-agents` 一致），`MemoryScope.PROJECT` → `WORKSPACE`、`Builder.memoryProjectSource` → `memoryWorkspaceSource`（**未发布，不留旧名**）；记忆只挂主代理（`*` / `**` 展开出的 `memory` 不给子代理，子代理要用须显式声明）；`@workspace-memory` / `@user-memory` 成为保留别名（构建时同名冲突报错、运行期不可替换或移除）；索引块附带与文件的对账提示（漏写索引的文件、索引指向的已删文件，只改正文不影响版本）；新增 `Builder.memoryIndexLimit(scope, 行数, 字符数)`；`MemoryTalent` 拆出 `MemoryStore`（索引/清单/对账）、`extract` 包（提示词、沙箱、调度、转写）、`legacy` 包（旧数据迁移，同一目录并发调用串行）；`MemoryMigrator` 迁到 `org.noear.solon.ai.talents.memory.legacy`
 * 添加 solon-ai-core 才能（Talent）按 index 顺序激活，
 * 修复 solon-ai-talent-text2sql Text2SqlTalent 手动 schemaMode 被覆盖问题、支持非只读写操作，补充相关单测
 * 添加 solon-ai-agent `StopLoopInterceptor.excludeTools(...)`，被排除工具的调用不参与循环检测（原生与文本 Action 两种模式）

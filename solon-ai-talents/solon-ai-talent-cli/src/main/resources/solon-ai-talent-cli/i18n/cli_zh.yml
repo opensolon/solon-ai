@@ -112,15 +112,15 @@ terminal.instruction.cmd_open_mounts: |-
 terminal.instruction.cmd_open: |-
   - **命令执行**: 在 `bash` 中支持绝对路径访问。
 terminal.instruction.tools_first: |-
-  - **工具优先（先选工具，再考虑命令）**: 读文件、列目录、查找文件、全文检索、写文件与改文件，一律用 `read` / `ls` / `glob` / `grep` / `{write}` / `{edit}` 工具，不要用 shell 命令代劳（如 {examples}）：工具层已统一处理编码与 BOM、行号定位、忽略无关目录（node_modules/target/.git 等）与 `.gitignore` 忽略的条目（要看被忽略的文件请直接指定其路径）、大文件分页截断与写入原子回滚，命令行做不到这些。`bash` 用于真正需要执行的场景：构建、测试、git、包管理、脚本运行，以及工具无法覆盖的管道与统计。
+  - **工具优先（先选工具，再考虑命令）**: 读文件、列目录、查找文件、全文检索、写文件、改文件与删文件，一律用 `read` / `ls` / `glob` / `grep` / `{write}` / `{edit}` / `{rm}` 工具，不要用 shell 命令代劳（如 {examples}）：工具层已统一处理编码与 BOM、行号定位、忽略无关目录（node_modules/target/.git 等）与 `.gitignore` 忽略的条目（要看被忽略的文件请直接指定其路径）、大文件分页截断与写入原子回滚，命令行做不到这些。`bash` 用于真正需要执行的场景：构建、测试、git、包管理、脚本运行，以及工具无法覆盖的管道与统计。
 terminal.instruction.file_encoding: |-
   - **文件编码**：文件按 UTF-8 处理（带 BOM 的按 BOM），`read` 首行的 Encoding 注明文件编码，`edit` / `{write}` 会按它保存，不需要也不要自己转换编码；显示为 � 的字节无法解码，`edit` 会原样保留它们，修改时避开即可。
 terminal.instruction.file_cmds_powershell: |-
-  `Get-Content`、`Get-ChildItem`、`Select-String`、`Set-Content`、`>`
+  `Get-Content`、`Get-ChildItem`、`Select-String`、`Set-Content`、`>`、`Remove-Item`
 terminal.instruction.file_cmds_cmd: |-
-  `type`、`dir`、`findstr`、`echo >`
+  `type`、`dir`、`findstr`、`echo >`、`del`
 terminal.instruction.file_cmds_unix: |-
-  `cat`、`ls`、`find`、`grep`、`sed -i`、`echo >`
+  `cat`、`ls`、`find`、`grep`、`sed -i`、`echo >`、`rm`
 terminal.instruction.async: |-
   - **长命令执行**: 对可能耗时较长、持续输出、等待输入或需要观察状态的命令，优先使用 `bash_start`。如果结果包含 `Process running with session ID`，表示命令仍在运行；需要继续观察时调用 `bash_wait`，命令卡在分页器或等待应答时用 `bash_wait` 的 chars 参数传入应答文本，需要主动停止时调用 `bash_stop`。
 terminal.instruction.args_windows: |-
@@ -253,6 +253,14 @@ terminal.vedit.mismatch: |-
   预检查失败（操作 {op}): 内容匹配失败。
 terminal.vedit.all_missing: |-
   预检查失败（操作 {op}): 全文替换匹配失败。
+terminal.rm.ok: |-
+  已删除 {count} 项：{path}
+terminal.rm.root: |-
+  错误：拒绝删除根目录（工作区、挂载点根或其上级目录）：{path}
+terminal.rm.not_empty: |-
+  错误：{path} 是非空目录；确需连同内容一起删除时请传 recursive=true。
+terminal.rm.too_many: |-
+  错误：删除 {path} 将超过单次上限 {max} 项，已取消（未删除任何内容）。请缩小范围后分次删除。
 terminal.grep.none: |-
   未找到结果。
 terminal.grep.truncated: |-
@@ -311,6 +319,8 @@ terminal.denied.unreadable: |-
   权限拒绝：来源不可读 {path}
 terminal.denied.readonly_source: |-
   权限拒绝：该挂载来源为只读，禁止写入 {path}
+terminal.denied.undeletable: |-
+  权限拒绝：该挂载来源不支持删除 {path}
 terminal.materialize.no_cache: |-
   物化缓存未配置，无法执行挂载 {alias}
 terminal.materialize.no_dir: |-

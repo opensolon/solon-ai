@@ -1,0 +1,1 @@
+Error: refusing to delete a root directory (the workspace, a mount root or one of their ancestors): .

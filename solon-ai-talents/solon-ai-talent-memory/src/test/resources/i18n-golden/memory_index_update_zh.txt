@@ -1,0 +1,4 @@
+[记忆更新] @workspace-memory/MEMORY.md 在后台有变化（如自动提取），以下为最新索引；此前读过的记忆文件可能已过期，需要时请重新读取。
+<memory-index path="@workspace-memory/MEMORY.md">
+- [JDK 8](jdk8.md) — 本项目只能用 Java 8 语法
+</memory-index>

@@ -1,0 +1,1 @@
+已拒绝：记忆提取只能用 read / glob / grep / ls / write / edit / rm 访问记忆目录（@user-memory/, @workspace-memory/），本次调用为 write src/App.java。
