@@ -313,6 +313,43 @@ providers.getModernProvider("weather-modern");  //新协议提供者
 > MCP 网关（`McpGatewayTalent.addMcpServer(name, McpServerParameters)`）与 harness 的 mcpServers 配置走的是 `fromMcpServer`，目前只能连接旧协议服务；
 > 配置为 `protocol: modern` 时该服务会创建失败，并在日志中给出上述原因。
 
+### 4.4 示例：连接 Floo 远程 MCP 服务
+
+[Floo](https://getfloo.com) 是供智能体构建和运行生产级 Web 应用的平台（托管、Postgres、人员与智能体登录、定时任务、文件存储），通过 MCP 管理。它的 MCP 服务是远程服务（Streamable HTTP），用 Floo API 密钥（环境变量 `FLOO_KEY`）以 Bearer 头鉴权。用 4.1 的 `McpClientProvider` 即可接入：
+
+```java
+McpClientProvider mcpClient = McpClientProvider.builder()
+        .channel(McpChannel.STREAMABLE)
+        .url("https://api.getfloo.com/mcp")
+        .header("Authorization", "Bearer " + System.getenv("FLOO_KEY"))
+        .build();
+
+ChatModel chatModel = ChatModel.of(...)
+        .defaultToolAdd(mcpClient)   //list_orgs、create_app、plan_deploy、get_logs、set_env_var 等工具
+        .build();
+
+//也可以直接调用
+mcpClient.callTool("list_apps", Collections.emptyMap());
+```
+
+也可以写进 4.3 的 mcpServers 配置：
+
+```json
+{
+  "mcpServers": {
+    "floo": {
+      "type": "streamable",
+      "url": "https://api.getfloo.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <your FLOO_KEY>"
+      }
+    }
+  }
+}
+```
+
+更多说明见 Floo 的 MCP 指南：https://getfloo.com/docs/guides/mcp
+
 ---
 
 ## 5. 新协议配置项（`McpServerProperties.Modern`）
