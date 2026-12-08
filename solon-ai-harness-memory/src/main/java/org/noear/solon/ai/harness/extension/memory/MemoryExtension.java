@@ -17,6 +17,7 @@ package org.noear.solon.ai.harness.extension.memory;
 
 import org.noear.solon.ai.agent.react.ReActAgent;
 import org.noear.solon.ai.agent.react.ReActInterceptor;
+import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.harness.AbsHarnessExtension;
 import org.noear.solon.ai.harness.HarnessEngine;
@@ -53,14 +54,16 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li><b>不提供工具</b>：模型用通用文件工具（read / write / edit / rm / glob / grep）读写；才能只出指令（固定规则 + 索引）。</li>
  *   <li><b>只挂主代理</b>（与 ZCode 只在主会话启用一致）：才能与拦截器经 {@code onAgentBuild} 挂到 {@code main}；
  *   主代理需要有 write / edit / rm（宿主全局禁用时记忆退化为只读，挂接时告警）。</li>
- *   <li><b>后台提取</b>（缺省关）：主代理一轮正常结束后，由受限子代理只依据本轮新对话更新记忆（读写都只限记忆目录）。</li>
+ *   <li><b>后台提取</b>（缺省关，与 ZCode 同）：主代理一轮正常结束后，在后台接着主会话的上下文再问一句——用主代理、
+ *   按本轮配置，消息为本轮上下文加一条提取指令（前缀与主会话一致，能命中提示词缓存）；只依据最近约 N 条更新记忆，
+ *   读写都只限记忆目录，在临时会话里跑。</li>
  *   <li><b>命令</b>：{@code /memory} 整理记忆（合并重复、删除过时、修复索引），按实际启用的目录生成。</li>
  * </ul>
  *
  * <p><b>开关语义</b>：{@link #setEnabled} 同时控制才能、拦截器、后台提取与 {@code /memory} 命令；挂载保留不动。</p>
  *
  * <p><b>钩子</b>：{@code onAttach} 添加挂载并注册命令；{@code onAgentBuild} 给主代理挂才能与拦截器；
- * {@code onSessionRemove} 丢弃该会话的提取积压；{@code onDetach} 停止后台提取并撤掉挂载。</p>
+ * {@code onSessionRemove} 丢弃该会话待处理的提取并中止正在进行的那次；{@code onDetach} 停止后台提取并撤掉挂载。</p>
  *
  * @author noear
  * @since 4.3.0
@@ -69,7 +72,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class MemoryExtension extends AbsHarnessExtension {
     private static final Logger LOG = LoggerFactory.getLogger(MemoryExtension.class);
 
-    /** 后台提取用的代理名（代码内定义，不进代理目录，不可委派） */
+    /** 后台提取的运行名（临时会话标识前缀；提取用主代理，不是另一个代理定义） */
     public static final String EXTRACT_AGENT = "memory-extract";
     /** 每个记忆目录的索引文件名（由模型维护，每次运行加载进指令） */
     public static final String INDEX_FILE = MemoryStore.INDEX_FILE;
@@ -141,7 +144,7 @@ public class MemoryExtension extends AbsHarnessExtension {
         }
     }
 
-    /** 只给主代理挂（子代理与后台提取代理不带记忆的规则与索引） */
+    /** 只给主代理挂（子代理不带记忆的规则与索引） */
     @Override
     public void onAgentBuild(HarnessEngine engine, String agentName, ReActAgent.Builder agentBuilder) {
         if (AgentDefinition.AGENT_MAIN.equals(agentName)) {
@@ -150,7 +153,7 @@ public class MemoryExtension extends AbsHarnessExtension {
         }
     }
 
-    /** 会话被永久删除：丢弃其提取积压（清理类，不判开关；幂等） */
+    /** 会话被永久删除：丢弃待处理的提取、中止正在进行的那次（清理类，不判开关；幂等） */
     @Override
     public void onSessionRemove(HarnessEngine engine, String sessionId) {
         MemoryExtractor x = extractor;
@@ -232,7 +235,7 @@ public class MemoryExtension extends AbsHarnessExtension {
         this.extractEnabled = extractEnabled;
     }
 
-    /** 后台提取用的模型（null 用引擎默认模型） */
+    /** 后台提取用的模型（null 时与本轮主会话同一模型，前缀缓存才能命中） */
     public @Nullable String getExtractModel() {
         return extractModel;
     }
@@ -270,13 +273,13 @@ public class MemoryExtension extends AbsHarnessExtension {
         return generation.get();
     }
 
-    /** 主代理一轮正常结束：交来本轮新消息（后台提取关闭或未挂接时直接返回） */
-    void onTurnEnd(String sessionId, List<ChatMessage> newMessages, boolean memoryWritten) {
+    /** 主代理一轮正常结束：交来本轮上下文与新消息（后台提取关闭或未挂接时直接返回） */
+    void onTurnEnd(ReActTrace trace, List<ChatMessage> fresh, boolean memoryWritten) {
         MemoryExtractor x = extractor;
         if (x == null || extractEnabled == false || talent.isEnabled() == false) {
             return;
         }
-        x.schedule(sessionId, newMessages, memoryWritten);
+        x.onTurnEnd(trace, fresh, memoryWritten);
     }
 
     @Nullable
@@ -319,7 +322,7 @@ public class MemoryExtension extends AbsHarnessExtension {
             return this;
         }
 
-        /** 后台提取用的模型（缺省用引擎默认模型） */
+        /** 后台提取用的模型（缺省与本轮主会话同一模型；换模型就命中不了主会话的提示词缓存） */
         public Builder extractModel(@Nullable String extractModel) {
             this.extractModel = extractModel;
             return this;

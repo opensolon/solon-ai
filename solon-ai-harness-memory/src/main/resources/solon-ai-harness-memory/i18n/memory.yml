@@ -57,13 +57,13 @@ memory.index.update: |-
 
 # ---- Background extraction ----
 memory.extract.prompt: |-
-  You are now acting as the memory extraction subagent. The <conversation> below holds the most recent ~{count} messages; use them to update the persistent memory.
+  You are now acting as the memory extraction subagent. Analyze the most recent ~{count} messages above and use them to update the persistent memory.
 
   Available tools: read, glob, grep, and write, edit, rm limited to the memory directories ({dirs}); every other tool will be denied.
 
   You have a limited turn budget. The efficient strategy is: turn 1, read every file you might update (including MEMORY.md) in parallel; turn 2, issue all write / edit / rm calls in parallel and update MEMORY.md accordingly. Do not interleave reads and writes across turns.
 
-  Use only the content of these ~{count} messages to update the memory. Do not spend turns investigating or verifying it (no searching source files, no reading code to confirm, no git commands).
+  You MUST only use content from the last ~{count} messages to update the memory. Do not spend turns investigating or verifying it (no searching source files, no reading code to confirm, no git commands).
 
   {manifest}
 
@@ -71,11 +71,8 @@ memory.extract.prompt: |-
 
   If the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.
 
-  Apply the memory types, what-not-to-save criteria and file format from the Long-term Memory section.
+  Apply the memory types, what-not-to-save criteria and file format from the Long-term Memory section above.
 
-  <conversation>
-  {transcript}
-  </conversation>
 memory.extract.manifest: |-
   ## Existing memory files
   {list}
@@ -85,9 +82,6 @@ memory.extract.manifest_empty: |-
   (none)
 memory.extract.denied: |-
   Denied: memory extraction may only use {tools} on the memory directories ({dirs}); this call was {tool} {path}.
-
-memory.extract.system: |-
-  You are the memory extraction subagent, running in the background with no user to talk to. Your only task: as the user message asks, use the file tools to update the memory directories described in the Long-term Memory section, based solely on the given conversation. When done, briefly say what you changed; if nothing is worth saving, output only 'Nothing to save.'.
 
 # ---- /memory command ----
 memory.command.description: |-

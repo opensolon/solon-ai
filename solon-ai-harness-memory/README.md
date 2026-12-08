@@ -34,7 +34,7 @@ HarnessEngine engine = HarnessEngine.of(workspace, ".soloncode/")
 | `userSource(MountSource)` | — | 跨项目的用户记忆，挂为隐藏的 `@user-memory`；两个来源至少配一个，否则 `build()` 抛出 |
 | `indexLimit(scope, 行数, 字符数)` | 工作区 200 / 25000，用户 100 / 12000 | `MEMORY.md` 索引的加载上限，超出截断并提示 |
 | `extractEnabled(boolean)` | `false` | 每轮结束后后台提取（每轮多一次模型调用） |
-| `extractModel(String)` | 引擎默认模型 | 后台提取用的模型 |
+| `extractModel(String)` | 本轮主会话的模型 | 后台提取用的模型（换成别的模型就命中不了主会话的提示词缓存） |
 | `extractMaxTurns(int)` | `5` | 后台提取的回合上限 |
 | `command(boolean)` | `true` | 是否注册 `/memory` 命令 |
 
@@ -51,7 +51,7 @@ HarnessEngine engine = HarnessEngine.of(workspace, ".soloncode/")
 | 加载 | 系统提示词里放固定规则与各作用域的 `MEMORY.md` 索引（去 frontmatter 与 HTML 注释，超出上限截断并提示）；只随记忆文件变化，与用户输入无关。记忆正文不自动加载，由模型按索引 `read` |
 | 索引对账 | 索引由模型维护、可能漏写。每次加载时顺带比一次索引与实际文件：没进索引的文件（最多列 20 个）、索引里指向的已删文件，作为提示附在索引块里；只改记忆正文不影响版本 |
 | 运行中途 | 记忆在后台被改（提取完成、宿主调用 `notifyChanged()`）时，下一步推理前追加一条索引更新消息；代理自己写的不通知 |
-| 后台提取 | `extractEnabled(true)` 时，主代理一轮正常结束后把本轮新消息交给代码内定义的受限子代理 `memory-extract`（不进代理目录、不可委派；工具只有 read / glob / grep / ls / write / edit / rm，且读写都只限记忆目录）；同一会话同时只跑一个，运行期间的新轮次合并；本轮已直接写过记忆或没有像样的用户发言时跳过；失败时积压留到下一轮；有提取在执行时 `isQuiescent` 为 false |
+| 后台提取 | `extractEnabled(true)` 时，主代理一轮正常结束后在后台**接着主会话的上下文再问一句**（与 ZCode 同）：用主代理、按本轮生效的配置（模型、语言、系统提示词、才能、工具、工具上下文、作用域），消息是本轮结束时的工作记忆（深拷贝）加一条提取指令（「分析上面最近约 N 条」，附现有记忆清单）。请求前缀与主会话最后一次请求一致，能命中提示词缓存，模型也看得到前文。工具清单与主会话相同，执行时只放行 read / glob / grep / ls / write / edit / rm 且只限记忆目录，其余以拒绝结果返回；在临时会话里跑，不写进主会话；最多 5 回合。调度与 ZCode 一致：同一会话同时只跑一个，运行期间只留最新快照（快照是完整上下文，不会漏），「最近约 N 条」按游标之后的新消息累计；本轮已直接写过记忆或没有像样的用户发言时跳过；失败不推进游标，下一次连同新消息一起处理。本轮中途被压缩、本轮第一条消息已不在时，本轮新消息从最后一条用户发言算起。删除会话或关闭引擎时中止正在进行的那次。有提取在执行时 `isQuiescent` 为 false |
 | `/memory` | 整理记忆（合并重复、删除过时、修复索引、纠正放错目录的条目并汇报），相当于手动触发的整合；正文按启用的目录生成，参数作为补充要求（如 `/memory 删掉关于 JDK 的`）；只声明任务意图，由引擎按普通消息执行。宿主在构建期 `commandLoad` 的同名 md 命令先注册，会覆盖内置的 |
 
 ## 三、宿主管理面板
@@ -78,8 +78,8 @@ memory.notifyChanged();   // 运行中的会话下一步收到索引更新
 | `context/sections/memory.ts`、`dynamic-sections.ts`（规则） | `MemoryTalent`（i18n 规则段） |
 | `memory/index-content.ts`（截断、去注释、警告） | `MemoryStore#loadIndex` |
 | `memory/recall/manifest.ts`（清单） | `MemoryStore#scanManifest` |
-| `memory/extraction.ts`（提示词、游标、单任务、合并、跳过） | `MemoryExtraction`、`MemoryExtractionScheduler`、`MemoryTranscript` |
-| `memory/memory-agent-loop.ts`（沙箱、回合上限） | `MemoryExtractor`、`MemoryExtractGuard` |
+| `memory/extraction.ts`（提示词、游标、单任务、合并、跳过） | `MemoryExtraction`、`MemoryExtractionScheduler` |
+| `runtime/helpers/project-memory-agent.ts`、`memory/memory-agent-loop.ts`（复制主会话上下文、沙箱、回合上限） | `MemoryExtractor`、`MemoryExtractGuard` |
 | `runtime/helpers/project-memory*.ts`（只在主会话、后台改动后重新公告） | `MemoryExtension`、`MemoryInterceptor` |
 | Dream 整合 | `/memory`（手动触发） |
 

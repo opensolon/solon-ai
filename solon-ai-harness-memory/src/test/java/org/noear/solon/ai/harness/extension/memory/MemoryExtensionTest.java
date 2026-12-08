@@ -2,10 +2,14 @@ package org.noear.solon.ai.harness.extension.memory;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.noear.solon.ai.agent.react.AbsReActInterceptor;
 import org.noear.solon.ai.agent.react.ReActAgent;
+import org.noear.solon.ai.agent.react.ReActOptions;
+import org.noear.solon.ai.agent.react.ReActOptionsAmend;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.task.ToolExchanger;
 import org.noear.solon.ai.chat.message.AssistantMessage;
+import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.ToolCall;
@@ -114,18 +118,82 @@ class MemoryExtensionTest {
     }
 
     @Test
-    void extractAgentIsDefinedInCode() {
-        AgentDefinition zh = MemoryExtractor.definitionOf(Locale.CHINESE);
-        assertEquals(MemoryExtension.EXTRACT_AGENT, zh.getName());
-        assertTrue(zh.isHidden());
-        assertEquals(Arrays.asList("read", "glob", "grep", "ls", "write", "edit", "rm"), new ArrayList<>(zh.getMetadata().getTools()));
-        assertNotEquals(zh.getSystemPrompt(), MemoryExtractor.definitionOf(Locale.ENGLISH).getSystemPrompt(), "系统提示词随语言");
+    void freshFallsBackToLastUserMessageWhenAnchorWasCompressed() {
+        ChatMessage summary = ChatMessage.ofUser("[压缩摘要] 之前的对话");
+        summary.addMetadata("source", "compression");
+        ChatMessage oldUser = ChatMessage.ofUser("上一轮 的 用户 发言");
+        ChatMessage user = ChatMessage.ofUser("请记住 只用 Java 8");
+        ChatMessage rules = ChatMessage.ofUser("项目规范更新");
+        rules.addMetadata("source", "project_rules");
+        ChatMessage answer = ChatMessage.ofAssistant("好的");
+        List<ChatMessage> all = Arrays.asList(summary, oldUser, ChatMessage.ofAssistant("嗯"), user, rules, answer);
+
+        // 锚点还在：从锚点起
+        assertEquals(Arrays.asList(user, rules, answer), MemoryInterceptor.freshOf(all, user));
+        // 锚点被压缩掉了：从最后一条用户本人的发言起（注入消息不算），不退回取全部
+        assertEquals(Arrays.asList(user, rules, answer), MemoryInterceptor.freshOf(all, ChatMessage.ofUser("已被压缩")));
+        // 连用户发言都没有：本轮视为没有新消息
+        assertTrue(MemoryInterceptor.freshOf(Arrays.asList(summary, answer), null).isEmpty());
     }
 
     @Test
-    void extractAgentIsNotInCatalog() throws Exception {
-        HarnessEngine e = engine(memory(false));
-        assertNull(e.resolveAgent(null, MemoryExtension.EXTRACT_AGENT), "代码内定义，不进代理目录，不可委派");
+    void extractionPromptIsMainContextPlusInstruction() throws Exception {
+        MemoryExtension memory = memory(true);
+        HarnessEngine e = engine(memory);
+        try {
+            Prompt original = Prompt.of("请记住 这个 项目 只能 用 Java 8");
+            ReActTrace trace = MemoryFixtures.trace(original);
+            ChatMessage context = trace.getWorkingMemory().getMessages().get(0);
+            context.addMetadata("mark", "main");
+            trace.getWorkingMemory().addMessage(ChatMessage.ofAssistant("好的"));
+
+            MemoryExtractor.Turn turn = MemoryExtractor.Turn.capture(trace);
+            Prompt prompt = new MemoryExtractor(memory, e).promptOf(turn, 99);
+            List<ChatMessage> messages = prompt.getMessages();
+
+            assertEquals(3, messages.size(), "本轮上下文 + 一条提取指令");
+            assertEquals(context.getContent(), messages.get(0).getContent());
+            assertNotSame(context, messages.get(0), "深拷贝：提取运行改元数据不影响主会话");
+            assertEquals("main", messages.get(0).getMetadata().get("mark"));
+            messages.get(0).addMetadata("mark", "copy");
+            assertEquals("main", context.getMetadata().get("mark"));
+            assertTrue(messages.get(2).getContent().contains("最近约 2 条"), "N 不超过上下文里的对话条数：" + messages.get(2).getContent());
+        } finally {
+            e.shutdown();
+        }
+    }
+
+    @Test
+    void turnReplaysRequestConfigWithoutInterceptors() throws Exception {
+        ReActTrace trace = MemoryFixtures.trace(Prompt.of("hi"));
+        ReActOptions turnOptions = trace.getOptions();
+        new ReActOptionsAmend(turnOptions)
+                .locale(Locale.ENGLISH)
+                .toolContextPut("__cwd", "/w")
+                .attrPut("scope", "s")
+                .interceptorAdd(new AbsReActInterceptor() {
+                });
+
+        ReActOptions replayed = new ReActOptions((ChatModel) null);
+        MemoryExtractor.Turn.capture(trace).applyTo(new ReActOptionsAmend(replayed));
+        assertEquals(Locale.ENGLISH, replayed.getLocale());
+        assertEquals("/w", replayed.getToolContext().get("__cwd"));
+        assertEquals("s", replayed.getAttr("scope"));
+        assertTrue(replayed.getInterceptors().isEmpty(), "拦截器不复制");
+    }
+
+    @Test
+    void extractionRunIsIgnoredByInterceptor() throws Exception {
+        MemoryExtension memory = memory(true);
+        HarnessEngine e = engine(memory);
+        try {
+            ReActTrace trace = turn(memory, "请记住 这个 项目 只能 用 Java 8", false);
+            new ReActOptionsAmend(trace.getOptions()).attrPut(MemoryInterceptor.ATTR_EXTRACTING, Boolean.TRUE);
+            memory.getInterceptor().onAgentEnd(trace);
+            assertFalse(memory.isExtracting("s1"), "提取运行结束时不再调度自己");
+        } finally {
+            e.shutdown();
+        }
     }
 
     @Test

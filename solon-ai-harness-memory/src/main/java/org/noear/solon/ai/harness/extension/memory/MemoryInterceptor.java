@@ -20,6 +20,7 @@ import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.task.ToolExchanger;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
+import org.noear.solon.ai.chat.message.UserMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.tool.ToolResult;
@@ -44,7 +45,9 @@ import java.util.WeakHashMap;
  * <ul>
  *   <li><b>索引更新</b>：每步推理前，若记忆在后台有改动（代数变化），重读各作用域索引，与模型当前看到的版本比较，
  *   不同就追加一条更新消息（只进工作记忆）。代理自己写记忆不触发（写完后静默同步可见版本：它知道自己写了什么）。</li>
- *   <li><b>后台提取</b>：一轮正常结束后，把本轮新消息交给后台提取（关闭时什么都不做）。</li>
+ *   <li><b>后台提取</b>：一轮正常结束后，把本轮上下文与新消息交给后台提取（关闭时什么都不做）。</li>
+ *   <li><b>提取运行</b>：后台提取是接着主会话上下文、用主代理再问一句（见 {@link MemoryExtractor}），本拦截器也在其中；
+ *   认出 {@link #ATTR_EXTRACTING} 后什么都不做（不公告、不再调度自己）。</li>
  * </ul>
  *
  * @author noear
@@ -57,9 +60,11 @@ final class MemoryInterceptor extends AbsReActInterceptor {
     static final String MESSAGE_SOURCE = "memory_index";
     /** 本次运行已看过的记忆代数（记在提示词属性上） */
     static final String ATTR_SEEN_GENERATION = "memory.seenGeneration";
+    /** 后台提取运行的标记（请求选项属性） */
+    static final String ATTR_EXTRACTING = "memory.extracting";
 
     private final MemoryExtension memory;
-    /** 本轮第一条新消息（按对象身份找回本轮新增的部分；压缩掉了就取全部） */
+    /** 本轮第一条新消息（按对象身份找回本轮新增的部分；压缩掉了就从最后一条用户发言起） */
     private final Map<ReActTrace, ChatMessage> runAnchors = Collections.synchronizedMap(new WeakHashMap<>());
 
     MemoryInterceptor(MemoryExtension memory) {
@@ -71,8 +76,15 @@ final class MemoryInterceptor extends AbsReActInterceptor {
         return memory.getTalent().isEnabled();
     }
 
+    static boolean isExtracting(ReActTrace trace) {
+        return trace.getOptions() != null && Boolean.TRUE.equals(trace.getOptions().getAttr(ATTR_EXTRACTING));
+    }
+
     @Override
     public void onAgentStart(ReActTrace trace) {
+        if (isExtracting(trace)) {
+            return;
+        }
         Prompt prompt = trace.getOriginalPrompt();
         if (prompt != null) {
             prompt.attrPut(ATTR_SEEN_GENERATION, memory.getGeneration());
@@ -90,7 +102,7 @@ final class MemoryInterceptor extends AbsReActInterceptor {
 
     @Override
     public void onReasonStart(ReActTrace trace, StringBuilder systemPromptBuf) {
-        if (trace.getWorkingMemory() == null || hasOpenToolCalls(trace)) {
+        if (trace.getWorkingMemory() == null || hasOpenToolCalls(trace) || isExtracting(trace)) {
             return;
         }
         Prompt prompt = trace.getOriginalPrompt();
@@ -130,7 +142,7 @@ final class MemoryInterceptor extends AbsReActInterceptor {
 
     @Override
     public void onActionEnd(ReActTrace trace, Collection<ToolExchanger> toolCalls) {
-        if (toolCalls == null || toolCalls.isEmpty()) {
+        if (toolCalls == null || toolCalls.isEmpty() || isExtracting(trace)) {
             return;
         }
         boolean wrote = false;
@@ -168,26 +180,42 @@ final class MemoryInterceptor extends AbsReActInterceptor {
     public void onAgentEnd(ReActTrace trace) {
         ChatMessage anchor = runAnchors.remove(trace);
         if (trace.isAbnormal() || trace.isCancelled() || trace.getSession() == null
-                || trace.getWorkingMemory() == null) {
+                || trace.getWorkingMemory() == null || isExtracting(trace)) {
             return;
         }
 
         try {
-            List<ChatMessage> all = trace.getWorkingMemory().getMessages();
-            int from = 0;
-            if (anchor != null) {
-                for (int i = 0; i < all.size(); i++) {
-                    if (all.get(i) == anchor) {
-                        from = i;
-                        break;
-                    }
-                }
-            }
-            List<ChatMessage> fresh = new ArrayList<>(all.subList(from, all.size()));
-            memory.onTurnEnd(trace.getSession().getSessionId(), fresh, wroteMemory(fresh));
+            List<ChatMessage> fresh = freshOf(trace.getWorkingMemory().getMessages(), anchor);
+            memory.onTurnEnd(trace, fresh, wroteMemory(fresh));
         } catch (Throwable e) {
             LOG.warn("Memory extraction scheduling failed: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 本轮新增的消息：从本轮第一条起；本轮中途被压缩、那一条已不在时，从最后一条用户本人的发言起
+     * （压缩会保留当前这轮的用户输入；不退回取全部，否则会把已提取过的历史再提取一遍）
+     */
+    static List<ChatMessage> freshOf(List<ChatMessage> all, @Nullable ChatMessage anchor) {
+        int from = -1;
+        if (anchor != null) {
+            for (int i = 0; i < all.size(); i++) {
+                if (all.get(i) == anchor) {
+                    from = i;
+                    break;
+                }
+            }
+        }
+        if (from < 0) {
+            for (int i = all.size() - 1; i >= 0; i--) {
+                ChatMessage m = all.get(i);
+                if (m instanceof UserMessage && MemoryExtraction.isInjected(m) == false) {
+                    from = i;
+                    break;
+                }
+            }
+        }
+        return from < 0 ? Collections.<ChatMessage>emptyList() : new ArrayList<>(all.subList(from, all.size()));
     }
 
     /** 本轮是否直接写过记忆（write / edit / rm 作用于记忆目录） */

@@ -346,6 +346,15 @@ public class ReActOptions implements NonSerializable {
     }
 
     /**
+     * 系统提示词生成器（本轮生效的，含请求级覆盖；用于按同一配置再发起一次请求）
+     *
+     * @since 4.3.0
+     */
+    public AgentSystemPrompt<ReActTrace> getSystemPrompt() {
+        return systemPrompt;
+    }
+
+    /**
      * 根据当前上下文获取动态渲染的系统提示词
      */
     public String getSystemPromptFor(ReActTrace trace, FlowContext context) {

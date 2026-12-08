@@ -1,15 +1,12 @@
 package org.noear.solon.ai.harness.extension.memory;
 
 import org.junit.jupiter.api.Test;
-import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.i18n.testkit.GoldenFiles;
 import org.noear.solon.ai.mount.source.InMemoryMountSource;
 
-import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -107,14 +104,10 @@ public class MemoryRenderGoldenTest {
         out.put("memory_index_empty" + suffix, nothing.renderIndexBlock(nothing.getStore().loadIndex(MemoryScope.WORKSPACE), locale));
 
         // ---- 后台提取提示词 ----
-        List<ChatMessage> messages = Arrays.asList(
-                ChatMessage.ofUser("记住：这个项目只能用 Java 8"),
-                ChatMessage.ofAssistant("好的，已记下。"));
-        out.put("memory_extract_prompt" + suffix, norm(new MemoryExtraction(both.getStore()).buildPrompt(messages, locale)));
+        out.put("memory_extract_prompt" + suffix, norm(new MemoryExtraction(both.getStore()).buildPrompt(2, locale)));
         MemoryTalent blank = new MemoryTalent(new InMemoryMountSource(), null);
-        out.put("memory_extract_prompt_empty" + suffix, norm(new MemoryExtraction(blank.getStore()).buildPrompt(messages, locale)));
+        out.put("memory_extract_prompt_empty" + suffix, norm(new MemoryExtraction(blank.getStore()).buildPrompt(2, locale)));
         out.put("memory_extract_denied" + suffix, new MemoryExtraction(both.getStore()).checkCall("write", "src/App.java", locale));
-        out.put("memory_extract_system" + suffix, MemoryExtractor.definitionOf(locale).getSystemPrompt());
 
         // ---- /memory 命令（按启用的目录生成；参数作为补充要求） ----
         MemoryCommand bothCmd = new MemoryCommand(MemoryExtension.builder().workspaceSource(workspace()).userSource(user()).build());

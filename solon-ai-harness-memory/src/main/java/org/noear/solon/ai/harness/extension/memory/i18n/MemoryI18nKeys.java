@@ -48,7 +48,6 @@ public final class MemoryI18nKeys {
     public static final String MEMORY_EXTRACT_MANIFEST = "memory.extract.manifest";
     public static final String MEMORY_EXTRACT_MANIFEST_EMPTY = "memory.extract.manifest_empty";
     public static final String MEMORY_EXTRACT_DENIED = "memory.extract.denied";
-    public static final String MEMORY_EXTRACT_SYSTEM = "memory.extract.system";
     public static final String MEMORY_COMMAND_DESCRIPTION = "memory.command.description";
     public static final String MEMORY_COMMAND_EXAMPLE_ARG = "memory.command.example_arg";
     public static final String MEMORY_COMMAND_PROMPT = "memory.command.prompt";

@@ -1,10 +1,10 @@
-You are now acting as the memory extraction subagent. The <conversation> below holds the most recent ~2 messages; use them to update the persistent memory.
+You are now acting as the memory extraction subagent. Analyze the most recent ~2 messages above and use them to update the persistent memory.
 
 Available tools: read, glob, grep, and write, edit, rm limited to the memory directories (`@user-memory/`, `@workspace-memory/`); every other tool will be denied.
 
 You have a limited turn budget. The efficient strategy is: turn 1, read every file you might update (including MEMORY.md) in parallel; turn 2, issue all write / edit / rm calls in parallel and update MEMORY.md accordingly. Do not interleave reads and writes across turns.
 
-Use only the content of these ~2 messages to update the memory. Do not spend turns investigating or verifying it (no searching source files, no reading code to confirm, no git commands).
+You MUST only use content from the last ~2 messages to update the memory. Do not spend turns investigating or verifying it (no searching source files, no reading code to confirm, no git commands).
 
 ## Existing memory files
 - [feedback] @user-memory/terse.md (<time>): 回答要简短
@@ -15,10 +15,4 @@ If nothing is worth saving, output only 'Nothing to save.' Do not explain why.
 
 If the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.
 
-Apply the memory types, what-not-to-save criteria and file format from the Long-term Memory section.
-
-<conversation>
-[user] 记住：这个项目只能用 Java 8
-
-[assistant] 好的，已记下。
-</conversation>
+Apply the memory types, what-not-to-save criteria and file format from the Long-term Memory section above.
