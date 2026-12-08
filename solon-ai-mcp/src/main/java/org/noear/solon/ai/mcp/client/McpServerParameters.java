@@ -31,6 +31,8 @@ import java.util.function.Consumer;
 public class McpServerParameters implements Serializable {
     private String transport;
     private String type;
+    // 协议（legacy 或 modern；默认 legacy）
+    private String protocol;
     // 服务描述（给人和模型看的功能说明，不参与连接）
     private String description;
 
@@ -83,6 +85,22 @@ public class McpServerParameters implements Serializable {
 
     public void setType(String type) {
         this.type = type;
+    }
+
+    /**
+     * 协议（legacy 或 modern；为空表示 legacy）
+     *
+     * @since 4.3
+     */
+    public String getProtocol() {
+        return protocol;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public void setProtocol(String protocol) {
+        this.protocol = protocol;
     }
 
     /**

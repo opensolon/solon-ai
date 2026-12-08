@@ -20,6 +20,7 @@ import org.noear.solon.Utils;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.ToolProvider;
 import org.noear.solon.ai.mcp.McpChannel;
+import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.ai.chat.prompt.FunctionPrompt;
 import org.noear.solon.ai.chat.prompt.PromptProvider;
 import org.noear.solon.ai.chat.resource.FunctionResource;
@@ -41,20 +42,29 @@ import java.util.*;
  */
 public class McpClientProviders implements ToolProvider, ResourceProvider, PromptProvider, Closeable {
     private final Map<String, McpClientProvider> providers;
+    private final Map<String, ModernMcpClientProvider> modernProviders;
 
     public McpClientProviders(Map<String, McpClientProvider> providers) {
-        this.providers = providers;
+        this(providers, new HashMap<>());
     }
 
     /**
-     * 获取所有提供者
+     * @since 4.3
+     */
+    public McpClientProviders(Map<String, McpClientProvider> providers, Map<String, ModernMcpClientProvider> modernProviders) {
+        this.providers = providers;
+        this.modernProviders = modernProviders;
+    }
+
+    /**
+     * 获取所有提供者（旧协议）
      */
     public Map<String, McpClientProvider> getProviders() {
         return Collections.unmodifiableMap(providers);
     }
 
     /**
-     * 获取提供者
+     * 获取提供者（旧协议）
      *
      * @param key 服务名
      */
@@ -63,10 +73,29 @@ public class McpClientProviders implements ToolProvider, ResourceProvider, Promp
     }
 
     /**
-     * 数量
+     * 获取所有新协议提供者（protocol=modern）
+     *
+     * @since 4.3
+     */
+    public Map<String, ModernMcpClientProvider> getModernProviders() {
+        return Collections.unmodifiableMap(modernProviders);
+    }
+
+    /**
+     * 获取新协议提供者（protocol=modern）
+     *
+     * @param key 服务名
+     * @since 4.3
+     */
+    public ModernMcpClientProvider getModernProvider(String key) {
+        return modernProviders.get(key);
+    }
+
+    /**
+     * 数量（新旧协议合计）
      */
     public int size() {
-        return providers.size();
+        return providers.size() + modernProviders.size();
     }
 
     /**
@@ -75,6 +104,10 @@ public class McpClientProviders implements ToolProvider, ResourceProvider, Promp
     @Override
     public void close() throws IOException {
         for (Map.Entry<String, McpClientProvider> entry : providers.entrySet()) {
+            entry.getValue().close();
+        }
+
+        for (Map.Entry<String, ModernMcpClientProvider> entry : modernProviders.entrySet()) {
             entry.getValue().close();
         }
     }
@@ -86,6 +119,9 @@ public class McpClientProviders implements ToolProvider, ResourceProvider, Promp
     public Collection<FunctionTool> getTools() {
         List<FunctionTool> tools = new ArrayList<>();
         for (Map.Entry<String, McpClientProvider> entry : providers.entrySet()) {
+            tools.addAll(entry.getValue().getTools());
+        }
+        for (Map.Entry<String, ModernMcpClientProvider> entry : modernProviders.entrySet()) {
             tools.addAll(entry.getValue().getTools());
         }
         return tools;
@@ -100,6 +136,9 @@ public class McpClientProviders implements ToolProvider, ResourceProvider, Promp
         for (Map.Entry<String, McpClientProvider> entry : providers.entrySet()) {
             prompts.addAll(entry.getValue().getPrompts());
         }
+        for (Map.Entry<String, ModernMcpClientProvider> entry : modernProviders.entrySet()) {
+            prompts.addAll(entry.getValue().getPrompts());
+        }
         return prompts;
     }
 
@@ -110,6 +149,9 @@ public class McpClientProviders implements ToolProvider, ResourceProvider, Promp
     public Collection<FunctionResource> getResources() {
         List<FunctionResource> resources = new ArrayList<>();
         for (Map.Entry<String, McpClientProvider> entry : providers.entrySet()) {
+            resources.addAll(entry.getValue().getResources());
+        }
+        for (Map.Entry<String, ModernMcpClientProvider> entry : modernProviders.entrySet()) {
             resources.addAll(entry.getValue().getResources());
         }
         return resources;
@@ -183,27 +225,84 @@ public class McpClientProviders implements ToolProvider, ResourceProvider, Promp
      */
     public static McpClientProviders fromMcpServers(Map<String, McpServerParameters> mcpServers) throws IOException {
         Map<String, McpClientProvider> mcpClients = new HashMap<>();
+        Map<String, ModernMcpClientProvider> modernClients = new HashMap<>();
 
         if (Utils.isNotEmpty(mcpServers)) {
             for (Map.Entry<String, McpServerParameters> kv : mcpServers.entrySet()) {
                 if (kv.getValue().isEnabled()) {
-                    McpClientProvider mcpClient = fromMcpServer(kv.getValue());
-
-                    mcpClients.put(kv.getKey(), mcpClient);
+                    if (McpProtocol.isModern(kv.getValue().getProtocol())) {
+                        modernClients.put(kv.getKey(), fromModernMcpServer(kv.getValue()));
+                    } else {
+                        McpClientProvider mcpClient = fromMcpServer(kv.getValue());
+                        mcpClients.put(kv.getKey(), mcpClient);
+                    }
                 }
             }
         }
 
-        return new McpClientProviders(mcpClients);
+        return new McpClientProviders(mcpClients, modernClients);
     }
 
     /**
-     * 根据 serverParameters 配置加载客户端
+     * 根据 serverParameters 配置加载新协议客户端（protocol=modern）
      *
      * @param serverParameters 配置参数
+     * @since 4.3
+     */
+    public static ModernMcpClientProvider fromModernMcpServer(McpServerParameters serverParameters) {
+        Assert.notNull(serverParameters, "serverParameters is null");
+
+        String type = serverParameters.getTypeOrTransport();
+
+        if (Utils.isEmpty(type)) {
+            type = Utils.isNotEmpty(serverParameters.getUrl()) ? McpChannel.STREAMABLE : McpChannel.STDIO;
+        }
+
+        ModernMcpClientProvider.Builder builder = ModernMcpClientProvider.builder();
+
+        builder.channel(type);
+        builder.description(serverParameters.getDescription());
+
+        if (McpChannel.STDIO.equalsIgnoreCase(type)) {
+            builder.command(serverParameters.getCommand());
+            builder.args(serverParameters.getArgs());
+            builder.env(serverParameters.getEnv());
+        } else {
+            builder.url(serverParameters.getUrl());
+            builder.headers(serverParameters.getEnv());
+            builder.headers(serverParameters.getHeaders());
+
+            if (serverParameters.getTimeout() != null) {
+                builder.timeout(serverParameters.getTimeout());
+            }
+        }
+
+        ModernMcpClientProvider provider = builder.build();
+
+        provider.setAllowedTools(serverParameters.getAllowedTools());
+        provider.setDisallowedTools(serverParameters.getDisallowedTools());
+
+        return provider;
+    }
+
+    /**
+     * 根据 serverParameters 配置加载客户端（仅旧协议）
+     *
+     * <p>返回的是旧协议客户端，不支持 {@code protocol=modern}：遇到时抛出 {@link IllegalArgumentException}
+     * （而不是悄悄按旧协议连接、再以握手失败告终）。新协议请用 {@link #fromModernMcpServer(McpServerParameters)}，
+     * 或用 {@link #fromMcpServers(Map)} 同时加载新旧两种协议。</p>
+     *
+     * @param serverParameters 配置参数
+     * @throws IllegalArgumentException 配置为 protocol=modern 时
      */
     public static McpClientProvider fromMcpServer(McpServerParameters serverParameters) throws IOException {
         Assert.notNull(serverParameters, "serverParameters is null");
+
+        if (McpProtocol.isModern(serverParameters.getProtocol())) {
+            throw new IllegalArgumentException("The mcp server is configured with protocol=modern, "
+                    + "which McpClientProviders.fromMcpServer (legacy McpClientProvider) does not support; "
+                    + "use McpClientProviders.fromModernMcpServer(..) or McpClientProviders.fromMcpServers(..) instead");
+        }
 
         String type = serverParameters.getTypeOrTransport();
 

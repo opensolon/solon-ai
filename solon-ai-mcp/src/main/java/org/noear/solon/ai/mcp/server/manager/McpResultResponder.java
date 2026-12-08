@@ -33,6 +33,7 @@ import org.noear.solon.ai.chat.prompt.FunctionPrompt;
 import org.noear.solon.ai.chat.resource.FunctionResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.publisher.Mono;
 import reactor.core.publisher.MonoSink;
 
 import java.util.*;
@@ -45,6 +46,40 @@ import java.util.*;
  */
 public class McpResultResponder {
     private final static Logger LOG = LoggerFactory.getLogger(McpResultResponder.class);
+
+    /**
+     * 构建工具调用结果
+     *
+     * <p>不阻塞：可在任意线程（包括 Reactor 非阻塞线程）上组合使用。</p>
+     *
+     * @since 4.3
+     */
+    public static Mono<McpSchema.CallToolResult> buildToolResult(McpServerProperties serverProps, FunctionTool fun, Object rst, Throwable err) {
+        return Mono.create(sink -> doToolResultResponse(sink, serverProps, fun, rst, err));
+    }
+
+    /**
+     * 构建资源读取结果（出错时以错误信号结束）
+     *
+     * <p>不阻塞：可在任意线程（包括 Reactor 非阻塞线程）上组合使用。</p>
+     *
+     * @since 4.3
+     */
+    public static Mono<McpSchema.ReadResourceResult> buildResourceResult(McpServerProperties serverProps, String reqUri, FunctionResource fun, Object rst, Throwable err) {
+        McpSchema.ReadResourceRequest req = new McpSchema.ReadResourceRequest(reqUri);
+        return Mono.create(sink -> doResourceResultResponse(sink, serverProps, req, fun, rst, err));
+    }
+
+    /**
+     * 构建提示词获取结果（出错时以错误信号结束）
+     *
+     * <p>不阻塞：可在任意线程（包括 Reactor 非阻塞线程）上组合使用。</p>
+     *
+     * @since 4.3
+     */
+    public static Mono<McpSchema.GetPromptResult> buildPromptResult(McpServerProperties serverProps, FunctionPrompt fun, Object rst, Throwable err) {
+        return Mono.create(sink -> doPromptResultResponse(sink, serverProps, fun, rst, err));
+    }
 
     /**
      * 工具调用结果响应

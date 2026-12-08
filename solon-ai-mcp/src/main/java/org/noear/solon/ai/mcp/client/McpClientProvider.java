@@ -43,6 +43,7 @@ import org.noear.solon.ai.chat.resource.FunctionResource;
 import org.noear.solon.ai.chat.resource.FunctionResourceDesc;
 import org.noear.solon.ai.chat.resource.ResourceProvider;
 import org.noear.solon.ai.mcp.McpChannel;
+import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.ai.chat.resource.ResourcePack;
 import org.noear.solon.core.Props;
 import org.noear.solon.core.util.Assert;
@@ -996,13 +997,24 @@ public class McpClientProvider implements AiSwitchable, ToolProvider, ResourcePr
 
 
     /**
-     * 根据 mcpServers 配置加载客户端
+     * 根据 mcpServers 配置加载客户端（仅旧协议）
+     *
+     * <p>只能返回旧协议客户端；配置中含有启用的 {@code protocol=modern} 服务时抛出
+     * {@link IllegalArgumentException}（而不是悄悄丢弃它们），请改用 {@link McpClientProviders#fromMcpServers(String)}。</p>
      *
      * @param uri 配置资源地址
      * @deprecated 3.3 {@link McpClientProviders#fromMcpServers(String)}
      */
     @Deprecated
     public static Map<String, McpClientProvider> fromMcpServers(String uri) throws IOException {
+        for (Map.Entry<String, McpServerParameters> kv : McpClientProviders.parseMcpServers(uri).entrySet()) {
+            if (kv.getValue().isEnabled() && McpProtocol.isModern(kv.getValue().getProtocol())) {
+                throw new IllegalArgumentException("The mcp server '" + kv.getKey() + "' is configured with protocol=modern, "
+                        + "which McpClientProvider.fromMcpServers (deprecated, legacy only) does not support; "
+                        + "use McpClientProviders.fromMcpServers(..) instead");
+            }
+        }
+
         return McpClientProviders.fromMcpServers(uri).getProviders();
     }
 

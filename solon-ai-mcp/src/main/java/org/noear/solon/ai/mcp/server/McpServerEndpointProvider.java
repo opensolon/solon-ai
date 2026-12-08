@@ -23,6 +23,7 @@ import org.noear.solon.Utils;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.ToolProvider;
 import org.noear.solon.ai.mcp.McpChannel;
+import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.ai.mcp.server.annotation.McpServerEndpoint;
 import org.noear.solon.ai.mcp.server.manager.*;
 import org.noear.solon.ai.chat.prompt.FunctionPrompt;
@@ -35,6 +36,7 @@ import org.noear.solon.core.util.ConvertUtil;
 
 import java.time.Duration;
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * Mcp 服务端点提供者
@@ -70,7 +72,10 @@ public class McpServerEndpointProvider implements LifecycleBean {
 
         this.serverProperties = serverProps;
 
-        if (McpChannel.STREAMABLE_STATELESS.equals(serverProps.getChannel())) {
+        if (McpProtocol.isModern(serverProps.getProtocol())) {
+            //新协议（MCP 2026-07-28；无状态）
+            this.serverHost = new ModernMcpServerHost(serverProps, securityValidator);
+        } else if (McpChannel.STREAMABLE_STATELESS.equals(serverProps.getChannel())) {
             //无状态
             this.serverHost = new StatelessMcpServerHost(serverCapabilities, serverProps, securityValidator);
         } else {
@@ -105,6 +110,15 @@ public class McpServerEndpointProvider implements LifecycleBean {
      */
     public String getChannel() {
         return serverProperties.getChannel();
+    }
+
+    /**
+     * 协议（legacy 或 modern）
+     *
+     * @since 4.3
+     */
+    public String getProtocol() {
+        return serverProperties.getProtocol();
     }
 
     /**
@@ -314,6 +328,8 @@ public class McpServerEndpointProvider implements LifecycleBean {
             String name = Solon.cfg().getByTmpl(endpointAnno.name());
             String version = Solon.cfg().getByTmpl(endpointAnno.version());
             String channel = Solon.cfg().getByTmpl(endpointAnno.channel());
+            String protocol = Solon.cfg().getByTmpl(endpointAnno.protocol());
+            String requestStateSecret = Solon.cfg().getByTmpl(endpointAnno.requestStateSecret());
             String heartbeatInterval = Solon.cfg().getByTmpl(endpointAnno.heartbeatInterval());
 
             String mcpEndpoint = Solon.cfg().getByTmpl(endpointAnno.mcpEndpoint());
@@ -330,6 +346,12 @@ public class McpServerEndpointProvider implements LifecycleBean {
 
             props.setVersion(version);
             props.setChannel(channel);
+            if (Utils.isNotEmpty(protocol)) {
+                props.setProtocol(protocol);
+            }
+            if (Utils.isNotEmpty(requestStateSecret)) {
+                props.getModern().setRequestStateSecret(requestStateSecret);
+            }
             props.setMcpEndpoint(mcpEndpoint);
             props.setSseEndpoint(sseEndpoint);
             props.setMessageEndpoint(messageEndpoint);
@@ -365,6 +387,26 @@ public class McpServerEndpointProvider implements LifecycleBean {
          */
         public Builder channel(String channel) {
             props.setChannel(channel);
+            return this;
+        }
+
+        /**
+         * 协议（{@link McpProtocol#LEGACY} 或 {@link McpProtocol#MODERN}）
+         *
+         * @since 4.3
+         */
+        public Builder protocol(String protocol) {
+            props.setProtocol(protocol);
+            return this;
+        }
+
+        /**
+         * 新协议专属配置（如 requestStateSecret、listTtl、blocking 等）
+         *
+         * @since 4.3
+         */
+        public Builder modern(Consumer<McpServerProperties.Modern> customizer) {
+            customizer.accept(props.getModern());
             return this;
         }
 

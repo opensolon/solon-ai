@@ -16,6 +16,7 @@
 package org.noear.solon.ai.mcp.server.annotation;
 
 import org.noear.solon.ai.mcp.McpChannel;
+import org.noear.solon.ai.mcp.McpProtocol;
 
 import java.lang.annotation.*;
 
@@ -43,6 +44,20 @@ public @interface McpServerEndpoint {
      * 通道
      */
     String channel();
+
+    /**
+     * 协议（{@link McpProtocol#LEGACY} 或 {@link McpProtocol#MODERN}，支持 ${配置}）
+     *
+     * @since 4.3
+     */
+    String protocol() default McpProtocol.LEGACY;
+
+    /**
+     * 新协议多轮往返 requestState 的签名密钥（支持 ${配置}；多实例部署时必须一致）
+     *
+     * @since 4.3
+     */
+    String requestStateSecret() default "";
 
     /**
      * MCP 端点
