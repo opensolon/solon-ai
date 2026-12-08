@@ -236,6 +236,70 @@ class MemoryStore {
         return out;
     }
 
+    /**
+     * 按对账结果增量修复索引：给没写进索引的记忆文件各补一行 {@code - [name](path) — description}（按路径排序追加在末尾），
+     * 去掉只链接到已不存在文件的行；其余内容（模型写的标题、钩子、顺序、分组与注释）原样保留。
+     *
+     * <p>不整份重生成：索引由模型维护，重生成会冲掉它的措辞与组织。超出上限的精简不在这里做（交给模型整理）。</p>
+     *
+     * @return 是否改动了索引（未启用的作用域返回 false）
+     */
+    public boolean syncIndex(MemoryScope scope) throws IOException {
+        MountSource source = sources.get(scope);
+        if (source == null) {
+            return false;
+        }
+        String raw = source.readStringOrNull(INDEX_FILE);
+        List<MountEntry> files = new ArrayList<>(listMemoryFiles(source, scope));
+        files.sort(Comparator.comparing(MountEntry::getPath));
+        Set<String> present = new LinkedHashSet<>();
+        for (MountEntry e : files) {
+            present.add(e.getPath());
+        }
+
+        boolean changed = false;
+        List<String> out = new ArrayList<>();
+        boolean fence = false;
+        String text = raw == null ? "" : raw.replace("\r\n", "\n");
+        for (String line : text.isEmpty() ? new String[0] : text.split("\n", -1)) {
+            String t = line.trim();
+            if (t.startsWith("```") || t.startsWith("~~~")) {
+                fence = !fence;
+            }
+            if (!fence) {
+                Set<String> links = linksOf(line, scope);
+                if (!links.isEmpty() && Collections.disjoint(links, present)) {
+                    changed = true; // 只指向已不存在的文件
+                    continue;
+                }
+            }
+            out.add(line);
+        }
+        while (!out.isEmpty() && out.get(out.size() - 1).trim().isEmpty()) {
+            out.remove(out.size() - 1);
+        }
+
+        Set<String> linked = linksOf(String.join("\n", out), scope);
+        for (MountEntry e : files) {
+            if (!linked.contains(e.getPath())) {
+                out.add(indexLineOf(entryOf(source, scope, e)));
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            source.writeString(INDEX_FILE, out.isEmpty() ? "" : String.join("\n", out) + "\n");
+        }
+        return changed;
+    }
+
+    /** 一条索引行：{@code - [name](path) — description}（与规则里要求模型写的格式一致） */
+    static String indexLineOf(MemoryManifestEntry e) {
+        String title = e.getName().replace('[', ' ').replace(']', ' ').trim();
+        String desc = e.getDescription() == null ? "" : e.getDescription().trim();
+        return "- [" + (title.isEmpty() ? e.getPath() : title) + "](" + e.getPath() + ")" + (desc.isEmpty() ? "" : " — " + desc);
+    }
+
     // ---------------- 清单 ----------------
 
     /**

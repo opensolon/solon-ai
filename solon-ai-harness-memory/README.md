@@ -65,7 +65,12 @@ for (MemoryScope scope : memory.getScopes()) {
 }
 // 增删改之后：
 memory.notifyChanged();   // 运行中的会话下一步收到索引更新
+
+// 索引与文件对不上时（index.getOrphans() / getMissing()）增量修复：
+memory.syncIndex(scope);  // 补上漏写的文件、去掉指向已删文件的行，模型写的行原样保留；改动后自动通知
 ```
+
+索引由模型维护，面板不宜整份重生成或直接编辑它：增删改一条记忆时只跟着改它那一行，对不上时用 `syncIndex`。
 
 ## 四、旧数据
 

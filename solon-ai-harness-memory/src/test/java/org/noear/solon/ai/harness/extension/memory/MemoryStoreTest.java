@@ -48,6 +48,33 @@ public class MemoryStoreTest {
     }
 
     @Test
+    public void syncIndexRepairsIncrementallyAndKeepsModelLines() throws Exception {
+        InMemoryMountSource ws = new InMemoryMountSource();
+        ws.writeString("MEMORY.md", "# 项目记忆\n<!-- 模型维护 -->\n- [JDK 8 限制](jdk8.md) — 模型写的钩子\n- [已删](gone.md) — 指向已删文件\n\n");
+        ws.writeString("jdk8.md", "---\nname: jdk8\ndescription: 文件里的描述\n---\nx\n");
+        ws.writeString("b-new.md", "---\nname: b [new]\ndescription: 漏写索引\n---\nx\n");
+        ws.writeString("a-new.md", "正文第一行\n");
+        MemoryStore store = new MemoryStore(ws, null);
+
+        assertTrue(store.syncIndex(MemoryScope.WORKSPACE));
+        assertEquals("# 项目记忆\n<!-- 模型维护 -->\n- [JDK 8 限制](jdk8.md) — 模型写的钩子\n"
+                        + "- [a-new](a-new.md) — 正文第一行\n- [b  new](b-new.md) — 漏写索引\n",
+                ws.readStringOrNull("MEMORY.md"), "模型写的行原样保留；补的行按路径排序追加；指向已删文件的行去掉");
+        MemoryIndex index = store.loadIndex(MemoryScope.WORKSPACE);
+        assertEquals(0, index.getOrphanTotal());
+        assertTrue(index.getMissing().isEmpty());
+
+        assertFalse(store.syncIndex(MemoryScope.WORKSPACE), "已一致：不改");
+        assertFalse(store.syncIndex(MemoryScope.USER), "未启用的作用域");
+
+        InMemoryMountSource fresh = new InMemoryMountSource();
+        fresh.writeString("x.md", "---\nname: x\n---\n第一行\n");
+        MemoryStore noIndex = new MemoryStore(fresh, null);
+        assertTrue(noIndex.syncIndex(MemoryScope.WORKSPACE));
+        assertEquals("- [x](x.md) — 第一行\n", fresh.readStringOrNull("MEMORY.md"), "没有索引时新建");
+    }
+
+    @Test
     public void defaultLimitsPerScope() {
         MemoryStore store = new MemoryStore(new InMemoryMountSource(), new InMemoryMountSource());
         assertEquals(200, store.getIndexMaxLines(MemoryScope.WORKSPACE));

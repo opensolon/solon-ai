@@ -30,6 +30,7 @@ import org.noear.solon.lang.Preview;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -217,6 +218,21 @@ public class MemoryExtension extends AbsHarnessExtension {
     /** 扫描作用域的记忆文件清单（每个文件只读 frontmatter；按修改时间倒序，有上限） */
     public List<MemoryManifestEntry> scanManifest(MemoryScope scope) {
         return getStore().scanManifest(scope);
+    }
+
+    /**
+     * 按对账结果增量修复索引（补上漏写的文件、去掉指向已删文件的行，其余原样保留）；改动后通知运行中的会话。
+     *
+     * <p>供宿主的管理面板「同步索引」使用；索引本身仍由模型维护，这里不整份重生成。</p>
+     *
+     * @return 是否改动了索引
+     */
+    public boolean syncIndex(MemoryScope scope) throws IOException {
+        boolean changed = getStore().syncIndex(scope);
+        if (changed) {
+            notifyChanged();
+        }
+        return changed;
     }
 
     /**
