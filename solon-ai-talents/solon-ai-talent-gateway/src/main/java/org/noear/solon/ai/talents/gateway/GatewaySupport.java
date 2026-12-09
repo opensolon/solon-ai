@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.talents.gateway;
 
+import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.spec.McpError;
 import org.noear.snack4.ONode;
 import org.noear.solon.Utils;
@@ -178,13 +179,13 @@ final class GatewaySupport {
     /**
      * 请求是否确定没有送达目标（连接被拒、域名解析失败、无路由、连接阶段超时），只有这类失败重试才安全。
      *
-     * <p>目标已应答的错误（如 MCP 的 {@link McpError}）重试结果不变；读超时、传输中断、5xx 时请求可能已经执行，
+     * <p>目标已应答的错误（MCP 旧协议的 {@link McpError}、新协议的 {@link McpException}）重试结果不变；读超时、传输中断、5xx 时请求可能已经执行，
      * 对创建、转账一类非幂等操作重发会重复执行，交给模型看到报错后自行决定。
      */
     static boolean isNotDelivered(Throwable e) {
         int depth = 0;
         for (Throwable t = e; t != null && depth < 10; t = t.getCause(), depth++) {
-            if (t instanceof McpError) {
+            if (t instanceof McpError || t instanceof McpException) {
                 return false;
             }
 

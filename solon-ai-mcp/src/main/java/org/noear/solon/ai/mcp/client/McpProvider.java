@@ -63,7 +63,8 @@ interface McpProvider extends AiSwitchable, ToolProvider, ResourceProvider, Prom
     /**
      * 服务端上报的使用说明（instructions）。
      *
-     * <p>旧协议只读已完成的握手结果，不会为此建立连接；新协议在尚未取得时发一次 server/discover 并记住结果。</p>
+     * <p>只读已知结果，不会为此建立连接或发请求：旧协议取握手结果；新协议取 server/discover 的结果
+     * （在协商探测或第一次拉取工具列表时取得）。尚未取得时返回 null。</p>
      */
     @Nullable
     String getServerInstructions();

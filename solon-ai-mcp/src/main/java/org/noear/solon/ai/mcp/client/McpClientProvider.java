@@ -396,6 +396,10 @@ public class McpClientProvider implements McpProvider {
         return info == null ? null : info.description();
     }
 
+    /**
+     * 服务端上报的使用说明（只读已知结果，不会为此建立连接或发请求；尚未协商、尚未取得时返回 null）。
+     * 旧协议取握手结果，新协议取 server/discover 的结果（协商探测或第一次拉取工具列表时取得）。
+     */
     @Override
     public String getServerInstructions() {
         McpProvider current = delegate;

@@ -20,6 +20,7 @@ import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.FunctionToolDesc;
 import org.noear.solon.ai.chat.tool.ToolResult;
+import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.solon.ai.mcp.client.McpClientProvider;
@@ -933,6 +934,11 @@ public class McpGatewayTalentScopeTest {
                         .doHandle(args -> {
                             throw McpError.builder(McpSchema.ErrorCodes.INVALID_PARAMS).message("Invalid params").build();
                         }),
+                // 新协议服务端报参数非法（io.modelcontextprotocol.modern.McpException，-32602）
+                new FunctionToolDesc("bad_params_modern").description("d").inputSchema(schema)
+                        .doHandle(args -> {
+                            throw McpException.invalidParams("Invalid params");
+                        }),
                 new FunctionToolDesc("timeout").description("d").inputSchema(schema)
                         .doHandle(args -> {
                             throw new IllegalStateException("timeout");
@@ -952,6 +958,10 @@ public class McpGatewayTalentScopeTest {
         String invalid = invalidResult.getContent();
         assertTrue(invalidResult.isError(), invalid);
         assertTrue(invalid.contains("执行异常") && invalid.contains("yyyy-MM-dd"), invalid);
+
+        ToolResult invalidModern = talent.callTool("cal", "bad_params_modern", new HashMap<>());
+        assertTrue(invalidModern.isError(), invalidModern.getContent());
+        assertTrue(invalidModern.getContent().contains("yyyy-MM-dd"), "新协议的参数非法同样附定义：" + invalidModern.getContent());
 
         // 与参数无关的异常：不加定义，但仍标为报错；成功结果原样
         ToolResult timeoutResult = talent.callTool("cal", "timeout", new HashMap<>());
@@ -974,6 +984,7 @@ public class McpGatewayTalentScopeTest {
         AtomicInteger timeout = new AtomicInteger();
         AtomicInteger invalid = new AtomicInteger();
         AtomicInteger refusedByServer = new AtomicInteger();
+        AtomicInteger refusedByModernServer = new AtomicInteger();
 
         McpGatewayTalent talent = new McpGatewayTalent().retryConfig(3, 100);
         talent.addMcpServer("svc", new FakeProvider(Arrays.asList(
@@ -999,6 +1010,12 @@ public class McpGatewayTalentScopeTest {
                         .doHandle(args -> {
                             refusedByServer.incrementAndGet();
                             throw McpError.builder(McpSchema.ErrorCodes.INTERNAL_ERROR).message("upstream: Connection refused").build();
+                        }),
+                // 同上，新协议服务端应答的错误（io.modelcontextprotocol.modern.McpException）
+                new FunctionToolDesc("downstream_refused_modern").description("d").inputSchema("{}")
+                        .doHandle(args -> {
+                            refusedByModernServer.incrementAndGet();
+                            throw new McpException(McpSchema.ErrorCodes.INTERNAL_ERROR, "upstream: Connection refused");
                         }))));
 
         assertEquals("created", talent.callTool("svc", "refused_once", new HashMap<>()).getContent());
@@ -1012,5 +1029,8 @@ public class McpGatewayTalentScopeTest {
 
         talent.callTool("svc", "downstream_refused", new HashMap<>());
         assertEquals(1, refusedByServer.get());
+
+        talent.callTool("svc", "downstream_refused_modern", new HashMap<>());
+        assertEquals(1, refusedByModernServer.get(), "新协议服务端已应答：不重试");
     }
 }

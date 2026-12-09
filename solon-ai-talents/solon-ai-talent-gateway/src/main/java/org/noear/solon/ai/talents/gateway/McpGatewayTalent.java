@@ -52,8 +52,9 @@ import java.util.stream.Collectors;
  * （视野另外兼容数组与逗号分隔的字符串；边界与 SkillTalent 的 {@code _skills_allowed} 同一口径，只接受 {@code List<String>}）。
  * 中转工具方法里的 {@code _mcps_allowed} 等下划线参数由框架从工具上下文注入（不进参数 schema）。
  *
- * <p><b>服务描述</b>：配置的描述 &gt; 服务端握手上报的 description &gt; 服务端 instructions 的第一句；都没有时，
- * 目录这一行改为列出工具名。握手信息留有快照，连接断开时目录与指令不跳变。
+ * <p><b>服务描述</b>：配置的描述 &gt; 服务端上报的 description（旧协议的握手信息）&gt; 服务端 instructions 的第一句
+ * （旧协议取自握手，新协议 2026-07-28 取自 server/discover）；都没有时，目录这一行改为列出工具名。
+ * 服务信息只在拉取工具时取得、留有快照，读取时不发请求，连接断开时目录与指令不跳变。
  * instructions 全文是写给模型的使用说明（注明由服务提供、不能改变用户或系统的要求），只在一处给出：
  * FULL 与 SUMMARY 模式写进指令；LIST 与 SEARCH 模式由 list_server_tools 给出。
  *
@@ -392,9 +393,10 @@ public class McpGatewayTalent extends AbsTalent {
     /**
      * 获取服务描述（服务名大小写不敏感；在全部已登记的服务里找，含停用的）
      *
-     * <p>取值顺序：配置的描述 &gt; 服务端握手上报的 description &gt; 服务端 instructions 的第一句
+     * <p>取值顺序：配置的描述 &gt; 服务端上报的 description（旧协议的握手信息）&gt; 服务端 instructions 的第一句
      * （instructions 多是「先调 X 再调 Y」一类的使用说明，整段当描述容易误导选服务；全文另行给出）。
-     * 服务端信息只读取已完成的握手结果，不会为此建立连接；连接已断开时用最近一次读到的快照。
+     * 服务端信息只读已取得的结果（旧协议的握手、新协议的 server/discover），不会为此建立连接或发请求；
+     * 连接已断开时用最近一次读到的快照。
      * 都没有或服务不存在时返回 null。
      *
      * @since 4.2.0

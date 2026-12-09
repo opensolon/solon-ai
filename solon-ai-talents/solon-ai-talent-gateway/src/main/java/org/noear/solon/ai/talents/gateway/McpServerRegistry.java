@@ -348,8 +348,8 @@ final class McpServerRegistry {
     /**
      * 服务端握手信息：读得到时用实时值并更新快照；读不到（尚未连接，或出错后连接已被清掉）时用同一 provider 的快照。
      *
-     * <p>描述与 instructions 都为 null 视为「读不到」。旧协议不会为此建立连接；新协议没有握手，
-     * 说明取自 server/discover（客户端只取一次并记住）。
+     * <p>描述与 instructions 都为 null 视为「读不到」。只读客户端已知的结果，不会为此建立连接或发请求
+     * （指令每轮都要渲染）：旧协议取握手信息，新协议取 server/discover 的结果（拉取工具时取得）。
      *
      * @param server 规范服务名
      */

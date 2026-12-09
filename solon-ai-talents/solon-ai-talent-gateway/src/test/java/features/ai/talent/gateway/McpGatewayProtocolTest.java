@@ -26,10 +26,15 @@ import org.noear.solon.ai.mcp.client.McpClientProvider;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
 import org.noear.solon.ai.talents.gateway.McpGatewayTalent;
 
+import java.io.InputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -101,6 +106,61 @@ public class McpGatewayProtocolTest {
 
         talent.addMcpServer("bad", remote("v9"));
         assertNull(talent.getMcpServer("bad"), "无法识别的 protocol：创建失败，不登记");
+    }
+
+    /**
+     * 只接受连接、从不答复的服务（记录连接数）
+     */
+    private static ServerSocket silentServer(AtomicInteger accepted) throws Exception {
+        ServerSocket silent = new ServerSocket(0);
+        Thread acceptor = new Thread(() -> {
+            try {
+                while (true) {
+                    Socket socket = silent.accept();
+                    accepted.incrementAndGet();
+                    InputStream in = socket.getInputStream();
+                    Thread reader = new Thread(() -> {
+                        try {
+                            while (in.read() >= 0) {
+                                //吞掉请求，不答复
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    });
+                    reader.setDaemon(true);
+                    reader.start();
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        acceptor.setDaemon(true);
+        acceptor.start();
+        return silent;
+    }
+
+    @Test
+    void disabledModernServerDescriptionDoesNotConnect() throws Exception {
+        //停用的服务只登记：查描述不应为此连接服务端（固定新协议时客户端在构建时就已创建）
+        AtomicInteger accepted = new AtomicInteger();
+        try (ServerSocket silent = silentServer(accepted)) {
+            McpServerParameters params = new McpServerParameters();
+            params.setUrl("http://localhost:" + silent.getLocalPort() + "/mcp");
+            params.setProtocol(McpProtocol.MODERN);
+            params.setTimeout(Duration.ofSeconds(2));
+            params.setEnabled(false);
+
+            McpGatewayTalent talent = new McpGatewayTalent();
+            talent.addMcpServer("off", params);
+            try {
+                long start = System.currentTimeMillis();
+                assertNull(talent.getMcpServerDescription("off"));
+                assertTrue(System.currentTimeMillis() - start < 1000, "不应等待服务端超时");
+                Thread.sleep(200);
+                assertEquals(0, accepted.get(), "不应连接服务端");
+            } finally {
+                talent.removeMcpServer("off");
+            }
+        }
     }
 
     @Test

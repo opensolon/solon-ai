@@ -343,22 +343,15 @@ class ModernMcpClientProvider implements McpProvider {
     }
 
     /**
-     * 服务端说明（instructions）：取最近一次 server/discover 的结果；尚未取得时发一次请求并记住（失败时返回 null）。
-     * {@link #clearCache()} 后下次会重新获取。
+     * 服务端说明（instructions）：只读已取得的 server/discover 结果，不会为此发请求（与旧协议只读握手结果一致；
+     * 调用方常在每轮渲染时读取，服务端不可达时每次发请求会拖慢每一轮）。尚未取得时返回 null。
+     *
+     * <p>结果在协商探测、第一次拉取工具列表（{@link #clearCache()} 之后的第一次同样）或显式调用 {@link #discover()} 时取得。</p>
      */
     @Override
     public String getServerInstructions() {
         McpSchema.DiscoverResult known = lastDiscover;
-        if (known != null) {
-            return known.instructions();
-        }
-
-        try {
-            return discover().instructions();
-        } catch (Throwable e) {
-            log.debug("Mcp-Client modern discover failed: {}", e.getMessage());
-            return null;
-        }
+        return known == null ? null : known.instructions();
     }
 
     /**
@@ -553,6 +546,15 @@ class ModernMcpClientProvider implements McpProvider {
 
         //读取全部分页（SDK 会按服务端 ttlMs 保留列表）
         McpSchema.ListToolsResult result = getClient().listTools().list();
+
+        //顺带取一次服务信息（新协议没有握手；与旧协议在第一次连接时取得握手信息对应），失败不影响工具列表
+        if (lastDiscover == null) {
+            try {
+                discover();
+            } catch (Throwable e) {
+                log.debug("Mcp-Client modern discover failed: {}", e.getMessage());
+            }
+        }
 
         for (McpSchema.Tool tool : result.tools()) {
             boolean returnDirect = tool.meta() != null && Boolean.TRUE.equals(tool.meta().get("returnDirect"));

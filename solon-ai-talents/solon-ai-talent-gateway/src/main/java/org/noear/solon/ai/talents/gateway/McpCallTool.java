@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.talents.gateway;
 
+import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.snack4.codec.TypeRef;
@@ -126,13 +127,20 @@ final class McpCallTool extends AbsTool {
         }
     }
 
-    /** 异常链里是否有 JSON-RPC「参数非法」（-32602） */
+    /**
+     * 异常链里是否有服务端应答的 JSON-RPC「参数非法」（-32602；旧协议为 {@link McpError}，新协议为 {@link McpException}）
+     */
     private static boolean isInvalidParams(Throwable e) {
         int depth = 0;
         for (Throwable t = e; t != null && depth < 10; t = t.getCause(), depth++) {
             if (t instanceof McpError) {
                 McpSchema.JSONRPCResponse.JSONRPCError error = ((McpError) t).getJsonRpcError();
                 return error != null && error.code() == McpSchema.ErrorCodes.INVALID_PARAMS;
+            }
+
+            if (t instanceof McpException) {
+                //错误码是 JSON-RPC 标准码，新旧协议相同
+                return ((McpException) t).error() != null && ((McpException) t).error().code() == McpSchema.ErrorCodes.INVALID_PARAMS;
             }
         }
         return false;

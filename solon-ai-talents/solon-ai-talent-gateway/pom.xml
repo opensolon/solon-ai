@@ -108,6 +108,13 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- 端到端测试：本地启动 MCP 服务（http） -->
+        <dependency>
+            <groupId>org.noear</groupId>
+            <artifactId>solon-server-smarthttp</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- 测试工具（i18n 覆盖率/lint/golden）：由 solon-ai-testkit 提供（内部模块，不发布） -->
         <dependency>
             <groupId>org.noear</groupId>
