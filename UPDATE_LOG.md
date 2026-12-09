@@ -38,6 +38,9 @@
 * 调整 solon-ai-dialect-openai Responses 对其他模型产生的思考不再写成无 id 的 `reasoning_text` 项（官方 `ReasoningItem.id` 必填，原来会被拒），缺省只对 DeepSeek 保留，可用选项 `responses_foreign_reasoning_replay` 显式指定；同一模型与产生者未知的消息不受影响
 * 添加 solon-ai-core `CacheControl.resolvePromptCacheKey(..)`、`SESSION_PLACEHOLDER`、`ATTR_CACHE_AFFINITY`：`prompt_cache_key` 缺省按会话——OpenAI 官方端点（Chat Completions 与 Responses）没配置缓存键时，用会话标识的摘要作缓存键（**行为变更**：官方端点请求多一个字段；其他兼容服务不缺省发送）；配置的缓存键可写 `{session}` 占位（如 `ofPromptKey("app:{session}")`）；options 里显式写的 `prompt_cache_key` 优先；只发摘要不暴露原始会话标识。solon-ai-harness-core 子代理沿用父会话的亲和标识，整棵任务树共用一个缓存键。solon-ai-agent 推理结束输出一行 debug 日志（模型、缓存命中率、是否换模型后的第一个请求）
 * 调整 solon-ai-dialect-anthropic 向接受空签名的 Anthropic 兼容端点（Kimi / Moonshot、MiniMax、Qwen、MiMo，按提供者、模型名与地址识别）回放没有签名的思考（`signature` 为空串），带工具调用的多轮里不再丢掉之前的思考；官方 Claude、DeepSeek 等仍只回放有效签名；可用选项 `anthropic_thinking_require_signature` 显式指定（**行为变更**）
+* 修复 solon-ai-core Chat Completions 方言向 Kimi（Moonshot）回放历史时不带思考，思考模式下带工具的第二次请求返回 400（`reasoning_content is missing in assistant tool call message`）：Kimi 目标（按提供者或接口地址识别为 Moonshot 自己的接口；其他平台托管的 Kimi 模型不受影响）改为以 `reasoning_content` 回传思考（老会话会有一次提示词缓存不命中）
+* 修复 solon-ai-core Chat Completions 方言向 DeepSeek、Kimi 回放没有思考的助手消息（其他模型产生的，或本模型这一步没想）时缺 `reasoning_content`，思考模式下返回 400：这类消息补占位值（DeepSeek 为空串，Kimi 为一个空格）；有思考的消息与其他目标的请求不变；子类可覆写 `requiredThinkingPlaceholder(config)`（老会话里有没有思考的助手消息时，DeepSeek、Kimi 会有一次提示词缓存不命中）
+* 修复 solon-ai-dialect-openai 经 OpenAI 兼容端点使用 Gemini 3 及以上时，带工具的第二次请求因缺思考签名返回 400：每条带调用的助手消息的第一个调用补官方占位签名 `extra_content.google.thought_signature = skip_thought_signature_validator`（同一模型与切换后一样处理；不保存端点返回的真实签名；OpenRouter 与 Gemini 2.5 不受影响）
 * 添加 solon-ai-agent `ReActOptions.getSystemPrompt()`：取本轮生效的系统提示词生成器（按同一配置再发起一次请求时用）
 * 添加 solon-ai-core 才能（Talent）按 index 顺序激活，
 * 修复 solon-ai-talent-text2sql Text2SqlTalent 手动 schemaMode 被覆盖问题、支持非只读写操作，补充相关单测

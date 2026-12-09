@@ -177,6 +177,13 @@ public abstract class AbstractChatDialect implements ChatDialect {
             if (thinkingField != null) {
                 oNode.set(thinkingField, msg.getThinking());
             }
+        } else {
+            // 思考模式下要求每条助手消息都带思考字段的目标（DeepSeek、Kimi）：没有思考（其他模型产生的、
+            // 或本模型这一步恰好没想）时写占位值，否则服务端拒绝整个请求
+            String placeholder = requiredThinkingPlaceholder(config);
+            if (placeholder != null) {
+                oNode.set("reasoning_content", placeholder);
+            }
         }
 
         if (Utils.isNotEmpty(outboundToolCalls)) {
@@ -814,7 +821,7 @@ public abstract class AbstractChatDialect implements ChatDialect {
     /**
      * 解析目标 Chat Completions 协议用于回放历史思考的消息字段。
      * <p>字段由目标配置决定，禁止把历史消息的任意 {@code reasoningFieldName} 直接作为 JSON key。
-     * 未知目标默认不回放；DeepSeek-compatible 使用 {@code reasoning_content}，OpenRouter 使用 {@code reasoning}。</p>
+     * 未知目标默认不回放；DeepSeek、Kimi（Moonshot）使用 {@code reasoning_content}，OpenRouter 使用 {@code reasoning}。</p>
      *
      * @since 4.1
      */
@@ -826,12 +833,46 @@ public abstract class AbstractChatDialect implements ChatDialect {
             return "reasoning";
         }
 
+        return isDeepSeekTarget(config) || isMoonshotTarget(config) ? "reasoning_content" : null;
+    }
+
+    /**
+     * 目标要求每条助手消息都带 {@code reasoning_content} 时，消息没有思考所写的占位值；不要求时返回 null。
+     * <p>DeepSeek（思考模式下请求带工具时）与 Kimi（思考模式下的工具调用消息）缺这个字段会返回 400。
+     * DeepSeek 用空串；Kimi 用一个空格（与常见客户端一致）。OpenRouter 自行转换，不补。</p>
+     *
+     * @since 4.3.0
+     */
+    protected @Nullable String requiredThinkingPlaceholder(ChatConfig config) {
+        if (config == null || isOpenRouterEndpoint(config)) {
+            return null;
+        }
+        if (isDeepSeekTarget(config)) {
+            return "";
+        }
+        if (isMoonshotTarget(config)) {
+            return " ";
+        }
+        return null;
+    }
+
+    private static boolean isDeepSeekTarget(ChatConfig config) {
         String model = config.getModel() == null ? "" : config.getModel().toLowerCase(Locale.ROOT);
         String provider = config.getProvider() == null ? "" : config.getProvider().toLowerCase(Locale.ROOT);
         String apiUrl = config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
         return containsAny(model, "deepseek")
                 || containsAny(provider, "deepseek")
-                || containsAny(apiUrl, "deepseek") ? "reasoning_content" : null;
+                || containsAny(apiUrl, "deepseek");
+    }
+
+    /**
+     * Moonshot 自己的接口（按提供者或地址识别）。不按模型名：其他平台托管的 Kimi 模型未必认这个字段
+     */
+    private static boolean isMoonshotTarget(ChatConfig config) {
+        String provider = config.getProvider() == null ? "" : config.getProvider().toLowerCase(Locale.ROOT);
+        String apiUrl = config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+        return containsAny(provider, "moonshot", "kimi")
+                || containsAny(apiUrl, "moonshot");
     }
 
     /**

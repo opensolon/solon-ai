@@ -424,4 +424,5 @@ getContentRaw() == null
 - 方言构建请求前调用 `ProtocolStateReplay.filter(...)`：同一模型或产生者未知原样保留（请求字节不变）；同一端点换模型只留端点级的键；换端点去掉全部键但保留空状态（避免转读旧字段）。只复制需要改动的消息。
 - 端点级的键：Anthropic 为服务端工具块、容器；Responses 为 message 分段与 phase；Gemini 无。其余一律视为模型级。
 - 配套：工具调用 id 按目标规则改写或补齐（`ToolCallIdNormalizer`，合规的不动）；Gemini 3+ 给无签名调用补 `skip_thought_signature_validator`（generateContent 与 Interactions）；Responses 不再把其他模型的思考写成无 id 的 reasoning 项（DeepSeek 除外，选项 `responses_foreign_reasoning_replay`）；Anthropic 兼容端点中接受空签名的（Kimi、MiniMax、Qwen、MiMo）以空签名回放无签名思考（选项 `anthropic_thinking_require_signature`）。
+- Chat Completions 系没有协议状态，另按目标补字段：DeepSeek、Kimi（Moonshot 自己的接口，按提供者或地址识别，不按模型名）要求每条助手消息都带 `reasoning_content`，没有思考的补占位值（DeepSeek 空串、Kimi 一个空格，见 `AbstractChatDialect#requiredThinkingPlaceholder`），Kimi 的思考也照常回传；经 OpenAI 兼容端点的 Gemini 3+ 给每条助手消息的第一个调用补 `extra_content.google.thought_signature = skip_thought_signature_validator`（不保存真实签名）。
 - 回归：`solon-ai` 的 `features.ai.dialect.DialectPrefixStabilityTest`（前缀稳定，改动前后都通过）与 `DialectSwitchCompatTest`（跨模型、跨端点、调用 id）。

@@ -483,6 +483,103 @@ public class DialectSwitchCompatTest {
                 .get("prompt_cache_key").getString(), "options 里显式写的优先");
     }
 
+    // ------------------------------------------------------------ reasoning_content 占位（DeepSeek、Kimi）
+
+    /** 历史：gpt-4o 产生、没有思考的工具调用，结果后再有一条带思考的回答 */
+    static List<ChatMessage> reasoningHistory() {
+        ChatConfig gpt = cfg("openai", "https://api.openai.com/v1/chat/completions", "gpt-4o");
+        return Arrays.asList(ChatMessage.ofUser("weather?"),
+                assistant("", "", Collections.singletonList(call("call_1", "get_weather")), null, null, origin(gpt)),
+                ChatMessage.ofTool("sunny", "get_weather", "call_1"),
+                assistant("It is sunny", "read the result", null, null, null, origin(gpt)),
+                ChatMessage.ofUser("thanks"));
+    }
+
+    static List<ONode> assistantNodes(ONode root) {
+        List<ONode> list = new ArrayList<>();
+        for (ONode msg : root.get("messages").getArray()) {
+            if ("assistant".equals(msg.get("role").getString())) {
+                list.add(msg);
+            }
+        }
+        return list;
+    }
+
+    @Test
+    public void deepseekGetsEmptyReasoningForMessagesWithoutThinking() {
+        ChatConfig deepseek = cfg("deepseek", "https://api.deepseek.com/chat/completions", "deepseek-v4-flash");
+        ONode root = OpenaiChatDialect.getInstance().buildRequestJson(deepseek, ChatOptions.of(), reasoningHistory(), false);
+        List<ONode> assistants = assistantNodes(root);
+
+        assertEquals(2, assistants.size(), root.toJson());
+        assertTrue(assistants.get(0).hasKey("reasoning_content"), "没有思考的助手消息也要带字段: " + root.toJson());
+        assertEquals("", assistants.get(0).get("reasoning_content").getString());
+        assertEquals("read the result", assistants.get(1).get("reasoning_content").getString());
+    }
+
+    @Test
+    public void kimiReplaysThinkingAndFillsPlaceholder() {
+        ChatConfig kimi = cfg("moonshot", "https://api.moonshot.cn/v1/chat/completions", "kimi-k2.6");
+        ONode root = OpenaiChatDialect.getInstance().buildRequestJson(kimi, ChatOptions.of(), reasoningHistory(), false);
+        List<ONode> assistants = assistantNodes(root);
+
+        assertEquals(2, assistants.size(), root.toJson());
+        assertEquals(" ", assistants.get(0).get("reasoning_content").getString(), "Kimi 的工具调用消息必须带字段: " + root.toJson());
+        assertEquals("read the result", assistants.get(1).get("reasoning_content").getString(), "历史思考要回传");
+    }
+
+    @Test
+    public void otherTargetsGetNoReasoningField() {
+        ChatConfig gpt = cfg("openai", "https://api.openai.com/v1/chat/completions", "gpt-4o");
+        String openai = build(OpenaiChatDialect.getInstance(), gpt, reasoningHistory());
+        assertFalse(openai.contains("reasoning_content"), openai);
+
+        ChatConfig openrouter = cfg("openrouter", "https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-v4-flash");
+        String routed = build(OpenaiChatDialect.getInstance(), openrouter, reasoningHistory());
+        assertFalse(routed.contains("reasoning_content"), "OpenRouter 不补占位: " + routed);
+
+        ChatConfig groqKimi = cfg("groq", "https://api.groq.com/openai/v1/chat/completions", "moonshotai/kimi-k2-instruct");
+        String groq = build(OpenaiChatDialect.getInstance(), groqKimi, reasoningHistory());
+        assertFalse(groq.contains("reasoning_content"), "其他平台托管的 Kimi 不按 Moonshot 处理: " + groq);
+    }
+
+    // ------------------------------------------------------------ Gemini 3（OpenAI 兼容端点）占位签名
+
+    static List<ChatMessage> parallelCallHistory() {
+        ChatConfig claude = cfg("anthropic", ANTHROPIC_URL, "claude-a");
+        return Arrays.asList(ChatMessage.ofUser("weather?"),
+                assistant("", "", Arrays.asList(call("call_1", "get_weather"), call("call_2", "get_weather")),
+                        null, null, origin(claude)),
+                ChatMessage.ofTool("sunny", "get_weather", "call_1"),
+                ChatMessage.ofTool("rainy", "get_weather", "call_2"));
+    }
+
+    static final String GEMINI_COMPAT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+
+    @Test
+    public void gemini3CompatGetsPlaceholderOnFirstCall() {
+        ChatConfig gemini3 = cfg("google", GEMINI_COMPAT_URL, "gemini-3-flash-preview");
+        ONode root = OpenaiChatDialect.getInstance().buildRequestJson(gemini3, ChatOptions.of(), parallelCallHistory(), false);
+        ONode calls = assistantNodes(root).get(0).get("tool_calls");
+
+        assertEquals("skip_thought_signature_validator",
+                calls.get(0).get("extra_content").get("google").get("thought_signature").getString(), root.toJson());
+        assertFalse(calls.get(1).hasKey("extra_content"), "并行调用只给第一个: " + root.toJson());
+        assertEquals(root.toJson(), OpenaiChatDialect.getInstance()
+                .buildRequestJson(gemini3, ChatOptions.of(), parallelCallHistory(), false).toJson(), "同一段历史每次相同");
+    }
+
+    @Test
+    public void noPlaceholderSignatureForOtherTargets() {
+        for (ChatConfig target : Arrays.asList(
+                cfg("google", GEMINI_COMPAT_URL, "gemini-2.5-pro"),
+                cfg("openai", "https://api.openai.com/v1/chat/completions", "gpt-4o"),
+                cfg("openrouter", "https://openrouter.ai/api/v1/chat/completions", "google/gemini-3-pro-preview"))) {
+            String json = build(OpenaiChatDialect.getInstance(), target, parallelCallHistory());
+            assertFalse(json.contains("extra_content"), target.getModel() + ": " + json);
+        }
+    }
+
     static String repeat(char c, int n) {
         StringBuilder buf = new StringBuilder(n);
         for (int i = 0; i < n; i++) buf.append(c);

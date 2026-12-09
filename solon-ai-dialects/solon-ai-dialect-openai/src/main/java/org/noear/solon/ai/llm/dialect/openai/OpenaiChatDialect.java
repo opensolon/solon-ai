@@ -36,6 +36,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Openai 聊天模型方言
@@ -212,7 +214,64 @@ public class OpenaiChatDialect extends AbstractChatDialect {
             }
         }
 
+        if (requiresGeminiThoughtSignature(config)) {
+            applyGeminiSignaturePlaceholder(oNode.getOrNull("messages"));
+        }
+
         return oNode;
+    }
+
+    /**
+     * Gemini 官方占位签名（调用没有本模型的真实签名时，用它跳过思考签名校验）
+     */
+    static final String GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+    private static final Pattern GEMINI_MAJOR_PATTERN = Pattern.compile("gemini-(\\d+)");
+
+    /**
+     * 目标是否为经 OpenAI 兼容端点的 Gemini 3 及以上：它校验工具调用的思考签名
+     * （{@code tool_calls[].extra_content.google.thought_signature}），缺了返回 400。
+     * OpenRouter 用自己的字段传递签名，不在此列。
+     */
+    private boolean requiresGeminiThoughtSignature(ChatConfig config) {
+        if (config == null || config.getModel() == null
+                || isGeminiChatCompletionsModel(config) == false || isOpenRouterEndpoint(config)) {
+            return false;
+        }
+
+        Matcher matcher = GEMINI_MAJOR_PATTERN.matcher(config.getModel().toLowerCase(Locale.ROOT));
+        if (matcher.find()) {
+            try {
+                return Integer.parseInt(matcher.group(1)) >= 3;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 给每条带工具调用的助手消息的第一个调用补占位签名（已有 {@code extra_content} 的不动）。
+     * <p>本方言不保存兼容端点返回的真实签名，所以同一模型与切换后一样处理。Gemini 只校验当前轮里每一步的
+     * 第一个调用，历史轮带上也无害；占位值固定，不影响提示词缓存。</p>
+     */
+    private static void applyGeminiSignaturePlaceholder(ONode messagesNode) {
+        if (messagesNode == null || messagesNode.isArray() == false) {
+            return;
+        }
+
+        for (ONode msg : messagesNode.getArray()) {
+            ONode toolCalls = msg.getOrNull("tool_calls");
+            if (toolCalls == null || toolCalls.isArray() == false || toolCalls.getArray().isEmpty()) {
+                continue;
+            }
+
+            ONode first = toolCalls.get(0);
+            if (first.hasKey("extra_content") == false) {
+                first.getOrNew("extra_content").getOrNew("google")
+                        .set("thought_signature", GEMINI_SKIP_THOUGHT_SIGNATURE);
+            }
+        }
     }
 
     /**
