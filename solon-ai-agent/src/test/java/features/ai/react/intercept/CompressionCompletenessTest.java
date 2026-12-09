@@ -246,7 +246,7 @@ public class CompressionCompletenessTest {
         }
     }
 
-    /** 最新一组（并行读多个大文件）超过预算：截短其中的工具结果，不整组删除（参照 opencode：最新一轮只缩短不省略） */
+    /** 最新一组（并行读多个大文件）超过预算：截短其中的工具结果，不整组删除（最新一轮只缩短不省略） */
     @Test
     public void newestOversizedGroupIsShrunkNotDropped() {
         for (boolean nativeTool : new boolean[]{true, false}) {

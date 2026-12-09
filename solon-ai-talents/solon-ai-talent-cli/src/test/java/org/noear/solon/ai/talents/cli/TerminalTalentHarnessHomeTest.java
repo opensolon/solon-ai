@@ -85,7 +85,7 @@ class TerminalTalentHarnessHomeTest {
 
         TerminalTalent talent = new TerminalTalent(new MountManager(tmp.toString()), ".solon");
         assertEquals(".solon/", talent.getHarnessHome());
-        // 排除规则只来自应用侧配置（参照 opencode / deepseek-harness 都不排除自身目录）；
+        // 排除规则只来自应用侧配置（不排除自身目录）；
         // 状态数据由受保护路径读写拒绝，不靠排除规则
         assertFalse(talent.getIgnoreRules().isIgnored(".solon", true));
         assertFalse(talent.getIgnoreRules().getAlwaysIgnored().contains(".solon"));

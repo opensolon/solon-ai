@@ -25,7 +25,7 @@ import java.util.Set;
 /**
  * 技能 / 智能体目录扫描与技能文件清单共用的跳过名单（包内使用）。
  *
- * <p>参照 opencode 扫描配置目录时的做法：版本库目录 + {@code node_modules .venv venv __pycache__}。
+ * <p>版本库目录 + {@code node_modules .venv venv __pycache__}。
  * 只收不可能放定义、又可能很大的目录；不收 {@code build}、{@code dist}，
  * 它们可能就是某个技能的名字，或者是技能自己的产物目录。</p>
  *

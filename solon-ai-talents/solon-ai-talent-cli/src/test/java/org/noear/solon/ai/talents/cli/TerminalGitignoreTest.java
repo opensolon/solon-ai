@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 终端文件工具遵守 .gitignore（参照 ripgrep / opencode）：递归 ls/grep/glob 跳过被忽略的条目，
+ * 终端文件工具遵守 .gitignore（参照 ripgrep）：递归 ls/grep/glob 跳过被忽略的条目，
  * 显式指定的搜索根本身不过滤；关闭开关后照常可见。
  */
 class TerminalGitignoreTest {

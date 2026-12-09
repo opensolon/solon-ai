@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
 /**
  * Bash 命令分类器
  *
- * <p>参考 claude-code-java 的 BashPermissions + BashTool 设计，对 bash 命令进行三级分类：
+ * <p>对 bash 命令进行三级分类：
  * <ul>
  * <li><b>DENY</b> — 空命令或不完整命令（尾部有 |, &&, ||, ;）</li>
  * <li><b>ALLOW</b> — 只读/搜索命令（50+ 条白名单，串联的每一段都必须只读）</li>

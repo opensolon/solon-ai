@@ -195,7 +195,7 @@ public class AgentDefinition {
         // 模型配置
         private String model;
 
-        // 最大推理回合数（与 Claude Code 代理定义同名）：正数生效，不配或 ≤ 0 时沿用引擎的值（缺省不限）。
+        // 最大推理回合数：正数生效，不配或 ≤ 0 时沿用引擎的值（缺省不限）。
         // 到上限后停用工具、让模型用文字收尾，子代理结果标 failure_kind=max_turns，可续跑
         private Integer maxTurns;
 
@@ -217,7 +217,7 @@ public class AgentDefinition {
         private List<String> skills;
         private List<String> mcpServers;
 
-        // ---- 以下为兼容 Claude Code 代理格式的保留字段：只做解析与回写，引擎暂不据此改变行为 ----
+        // ---- 以下为兼容常见代理定义格式的保留字段：只做解析与回写，引擎暂不据此改变行为 ----
         // （原样保留，避免读改写时丢失用户配置）
 
         private Object hooks;          // 暂不解析

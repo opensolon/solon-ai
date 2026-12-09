@@ -56,7 +56,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code HarnessInput.systemPrompt} 任一整段替换角色段都不会把它丢掉，内容里的 {@code #{...}} 也原样保留。</p>
  *
  * <p><b>读取</b>：一律经工作区来源（{@link MountSource}）读取，不直接访问本地磁盘——工作区来源可以是本地目录，
- * 也可以是数据库等实现。文件名写死为 {@code AGENTS.md}（不读 CLAUDE.md——那是 Claude Code 的规范，不是本约定）。
+ * 也可以是数据库等实现。文件名写死为 {@code AGENTS.md}（不读 CLAUDE.md，它不是本约定的规范）。
  * 从本轮工作目录（{@code __cwd}）往上到工作区根，由近及远收集每一层；
  * 工作目录在工作区外时只读工作区根（以工作区为界，不读工作区之外的文件）。</p>
  *

@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 基于 Markdown 模板的自定义命令（兼容 Claude Code 的 Custom Commands 规范）
+ * 基于 Markdown 模板的自定义命令
  * <p>
  * 支持的 Markdown 格式：
  * <pre>
@@ -86,7 +86,7 @@ public class MarkdownCommand extends AbsCommand implements Command {
     /**
      * 获取替换变量后的 prompt 文本
      * <p>
-     * 替换规则（兼容 Claude Code）：
+     * 替换规则：
      * - $ARGUMENTS → 所有参数拼接为单个字符串
      * - $1, $2, $3 ... → 按位置取单个参数
      */

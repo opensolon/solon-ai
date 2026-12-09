@@ -193,7 +193,7 @@ class AgentDefinitionTest {
         assertTrue(d.getSystemPrompt().contains("parsed-agent"));
     }
 
-    // ---------- maxTurns（与 Claude Code 代理定义同名） ----------
+    // ---------- maxTurns ----------
 
     @Test
     void maxTurnsParsesAndRoundTrips() {

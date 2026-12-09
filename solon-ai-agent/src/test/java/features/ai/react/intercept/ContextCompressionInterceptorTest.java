@@ -1209,8 +1209,7 @@ public class ContextCompressionInterceptorTest {
 
     /**
      * 测试 CompressionUtil.formatMessageForCompression 保留工具调用参数。
-     * <p>对应改进：claude-code-java 保留完整 ToolUseBlock.input，
-     * 本框架也应在格式化时保留工具调用参数（如文件路径），避免压缩后"白读"。
+     * <p>格式化时应完整保留工具调用参数（如文件路径），避免压缩后"白读"。
      */
     @Test
     public void testCompressionUtil_PreservesToolCallArgs() {

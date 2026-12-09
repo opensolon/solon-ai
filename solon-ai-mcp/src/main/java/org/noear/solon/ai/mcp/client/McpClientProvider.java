@@ -63,7 +63,7 @@ import static io.modelcontextprotocol.modern.McpSchema.LATEST_PROTOCOL_VERSION;
 /**
  * Mcp 客户端提供者（MCP 客户端的唯一入口；新旧协议的差异由它内部处理）
  *
- * <p>按 {@code protocol} 选择协议，不填即自动协商（与 opencode、ZCode 及官方 TypeScript SDK 的 {@code auto} 一致）：</p>
+ * <p>按 {@code protocol} 选择协议，不填即自动协商（与官方 TypeScript SDK 的 {@code auto} 一致）：</p>
  * <ul>
  *     <li>{@code auto}（缺省）：第一次使用时用新协议的 {@code server/discover} 探测（限时 min(5 秒, timeout / 2)），
  *         服务端声明支持 2026-07-28 就用新协议；超时、HTTP 错误、JSON-RPC 错误、连接被关闭都回退旧协议并完成握手。
@@ -97,7 +97,7 @@ public class McpClientProvider implements McpProvider {
     private static final Logger log = LoggerFactory.getLogger(McpClientProvider.class);
 
     /**
-     * 新协议探测限时的上限（与 opencode、ZCode 一致）
+     * 新协议探测限时的上限
      */
     public static final Duration PROBE_TIMEOUT_MAX = Duration.ofSeconds(5);
 

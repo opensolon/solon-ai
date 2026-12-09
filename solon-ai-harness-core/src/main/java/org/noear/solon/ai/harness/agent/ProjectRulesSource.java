@@ -24,11 +24,11 @@ import java.util.Objects;
  * 用户级项目规范的来源（由宿主登记，见 {@code HarnessEngine.Builder#projectRulesSourceAdd}）。
  *
  * <p>引擎自己只读项目各层的 {@code AGENTS.md}；用户级规范（如 {@code ~/.xxx/AGENTS.md}，所有工作区都生效）
- * 的位置因产品而异，由宿主登记（参考 opencode / pi / deepseek-harness 的全局 AGENTS.md）。
+ * 的位置因产品而异，由宿主登记。
  * 登记后排在项目各层之前，与项目各层一样：主代理与所有子代理都带上、每次运行现读、运行中途的变更以消息追加、计入总预算。</p>
  *
- * <p>不支持项目内工具专属目录里的规范（如 {@code .xxx/AGENTS.md}）：同行都没有这种位置，
- * 它与工作区根的 {@code AGENTS.md} 作用重复。</p>
+ * <p>不支持项目内工具专属目录里的规范（如 {@code .xxx/AGENTS.md}）：它与工作区根的
+ * {@code AGENTS.md} 作用重复。</p>
  *
  * @author noear
  * @since 4.3.0

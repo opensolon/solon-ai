@@ -28,7 +28,7 @@ import java.util.regex.PatternSyntaxException;
  *   <li>开头或中间带 {@code /} 的规则相对所在 {@code .gitignore} 的目录锚定；否则在任意深度按名字匹配；</li>
  *   <li>{@code *}、{@code ?}、{@code [...]} 都不跨 {@code /}；开头 {@code **}{@code /}、结尾 {@code /**}、
  *   中间 {@code /**}{@code /} 跨目录；其余连续星号等同 {@code *}；</li>
- *   <li>区分大小写（与 deepseek-harness 一致，不读 {@code core.ignorecase}）。</li>
+ *   <li>区分大小写（不读 {@code core.ignorecase}）。</li>
  * </ul>
  *
  * @author noear 2026-11-30

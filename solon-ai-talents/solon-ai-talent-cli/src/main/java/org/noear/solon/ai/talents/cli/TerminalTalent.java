@@ -65,7 +65,7 @@ import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.lang.Nullable;
 
 /**
- * Claude Code 规范对齐的 CLI 基础执行才能
+ * CLI 基础执行才能
  *
  * @author noear
  * @since 3.9.1
@@ -123,7 +123,7 @@ public class TerminalTalent extends AbsTalent {
     private volatile boolean sandboxSelfBootstrap = true;
     /**
      * 单次读取/搜索的最大物理长度限制（字符数）。
-     * 默认 50KB (50 * 1024)，与 opencode read 一致：大文件整份进入上下文后会被之后每轮重传（gitee IL057J），
+     * 默认 50KB (50 * 1024)：大文件整份进入上下文后会被之后每轮重传（gitee IL057J），
      * 超出时提示模型用 offset 分页。
      */
     private int maxCharacterLimit = 50 * 1024;

@@ -106,7 +106,7 @@ public class CompressionFrequencyTest {
     }
 
     /**
-     * 默认比例（0.3，参照 deepseek-harness 只留近期一小部分原文）比旧默认 0.7 压缩次数更少、间隔更长：
+     * 默认比例（0.3，只留近期一小部分原文）比旧默认 0.7 压缩次数更少、间隔更长：
      * 每次压缩都会改写摘要、使之后的缓存失效（gitee IL057J）。
      */
     @Test

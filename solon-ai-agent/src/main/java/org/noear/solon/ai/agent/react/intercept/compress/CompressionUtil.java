@@ -57,14 +57,14 @@ public class CompressionUtil {
     private static final int MAX_PTL_RETRIES = 3;
 
     /**
-     * 默认 ToolMessage 内容截断长度（对齐 claude-code-java 的 TRUNCATION_THRESHOLD = 10,000 字符）
+     * 默认 ToolMessage 内容截断长度（10,000 字符）
      *
      * @see #formatMessageForCompression(ChatMessage)
      */
     public static final int DEFAULT_MAX_TOOL_RESULT_LENGTH = 10000;
 
     /**
-     * 工具调用内容的截断后缀标记（对齐 claude-code-java 的 "... [truncated, N chars total]" 格式）
+     * 工具调用内容的截断后缀标记（格式为 "... [truncated, N chars total]"）
      */
     public static final String TRUNCATION_SUFFIX = "... [truncated";
 
@@ -116,10 +116,7 @@ public class CompressionUtil {
 
     /**
      * 将消息格式化为供 LLM 压缩或归档用的文本行。
-     * <p>对应 claude-code-java 的消息格式化逻辑：工具调用参数完整保留，
-     * 工具结果按阈值截断。与 claude-code-java 的差异是：claude-code-java
-     * 直接把原始 Message 对象（含完整 ToolUseBlock.input）发给 LLM，
-     * 而本框架将其序列化为文本行格式。
+     * <p>工具调用参数完整保留，工具结果按阈值截断，统一序列化为文本行格式。
      * <ul>
      *     <li>Assistant(thinking + text + tool_calls) → 分别输出 {@code [Thought]}、{@code [Text]}、{@code [Action]}</li>
      *     <li>Assistant(only tool_calls) → {@code "[Action]: 调用工具 <name>，参数: <args>"}</li>
@@ -156,7 +153,7 @@ public class CompressionUtil {
                 if (sb.length() > 0) sb.append('\n');
                 sb.append("[Text]: ").append(am.getText());
             }
-            // 保留所有工具调用及其完整参数（对应 claude-code-java 保留完整 ToolUseBlock.input）
+            // 保留所有工具调用及其完整参数
             if (Assert.isNotEmpty(am.getToolCalls())) {
                 for (ToolCall tc : am.getToolCalls()) {
                     if (sb.length() > 0) sb.append('\n');

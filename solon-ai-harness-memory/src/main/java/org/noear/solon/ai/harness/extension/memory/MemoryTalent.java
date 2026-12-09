@@ -33,7 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 长期记忆才能（文件型记忆，参照 ZCode / Claude Code 的 auto memory）
+ * 长期记忆才能（文件型记忆）
  *
  * <ul>
  *   <li><b>存储</b>：{@link MemoryStore}，每个作用域一个挂载来源（{@link MemoryScope#WORKSPACE} 为 {@code @workspace-memory}、

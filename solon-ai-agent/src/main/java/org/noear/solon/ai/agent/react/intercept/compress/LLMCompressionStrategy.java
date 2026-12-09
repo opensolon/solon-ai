@@ -37,7 +37,7 @@ import java.util.Locale;
  * <ul>
  *   <li>使用 {@link CompressionUtil} 统一格式化消息，消除截断逻辑重复</li>
  *   <li>PTL (Prompt-Too-Long) 自动重试：当待压缩历史过大导致 LLM 调用失败时，
- *       逐步收窄范围后重试（对应 claude-code-java 的 PTL 重试机制，最多重试 3 次）</li>
+ *       逐步收窄范围后重试（最多重试 3 次）</li>
  * </ul>
  *
  * @author noear

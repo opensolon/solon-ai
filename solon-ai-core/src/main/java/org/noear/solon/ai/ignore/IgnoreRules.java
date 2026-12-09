@@ -48,7 +48,7 @@ import java.util.Set;
 public final class IgnoreRules {
 
     /**
-     * 官方默认排除表：只收录版本库目录（参照 opencode、VS Code、Zed 的默认排除）。
+     * 官方默认排除表：只收录版本库目录（参照 VS Code、Zed 的默认排除）。
      */
     private static final String[] DEFAULT_IGNORED_NAMES = {
             ".git", ".svn", ".hg", ".jj"

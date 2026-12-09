@@ -118,12 +118,12 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         this.defaultContextLength = defaultContextLength;
     }
 
-    // 注：只按 Token 估算比例触发压缩，不按消息条数（参考 opencode；条数与花费、窗口压力都不对应，
+    // 注：只按 Token 估算比例触发压缩，不按消息条数（条数与花费、窗口压力都不对应，
     //    大窗口模型下会早早触发、反复改写摘要，gitee IL057J）。构造器与 setter 里的 maxMessages 只为接口兼容保留，不再生效。
     // ⭐ Token 维度的压缩目标比例（滞后带）。
     //    非强制压缩时，压缩后总量（固定开销 + 摘要 + 保留原文）的目标 = 触发阈值 × tokenTargetRatio，
     //    为后续轮次留出增长空间；否则压缩后贴着阈值，下一两轮就会再次触发，摘要被反复改写（gitee IKZUUD）。
-    //    默认 0.3（约为窗口的 22%），参照 deepseek-harness（保留约 16% 窗口的近期原文 + 摘要）：
+    //    默认 0.3（约为窗口的 22%）：
     //    压缩后少留原文、长时间不再压缩，摘要改写少、缓存更稳（gitee IL057J）。收敛阶段仍按完整预算兜底。
     private double tokenTargetRatio = TOKEN_TARGET_RATIO_DEFAULT;
     // maxContextLengthRatio: 模型上下文窗口比例（默认 75%），用于计算最终 Token 阈值：contextLength × maxContextLengthRatio
@@ -137,8 +137,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     // 作用：防止 Token 维度截断导致保留窗口被压缩到只剩 1~2 条消息。
     private int minReservedMessages;
     // 单条消息硬上限（0 表示由系统自动推导，见 enforcePerMessageCap，自动值不超过 MAX_AUTO_PER_MESSAGE_CAP）
-    // ⭐ 对应 claude-code 的 MicroCompact TRUNCATION_THRESHOLD（10000 chars）
-    //    与 claude-code 按字符数不同，此处按 Token 数截断，更精确。
+    //    按 Token 数截断（不按字符数），更精确。
     private int perMessageCap = 0;
 
     // 压缩策略
@@ -498,7 +497,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             return microCompacted;
         }
         // 压缩后可变部分（摘要 + 保留窗口）的目标。
-        // 非强制压缩压到触发阈值的 tokenTargetRatio（默认 0.3，参照 deepseek-harness 只留近期一小部分原文），给后续轮次留空间：
+        // 非强制压缩压到触发阈值的 tokenTargetRatio（默认 0.3，只留近期一小部分原文），给后续轮次留空间：
         // 按含固定开销的总量计算 compressionBudget × tokenTargetRatio。只按可变部分打折时，固定开销大（系统提示与工具定义
         // 占阈值三四成）的小窗口压完只空出一两步的空间（gitee IKZUUD 实测）。固定开销超过预算 (1-ratio) 时，
         // 可变部分至少留可用预算的一半。强制模式已按失败次数收紧，不再叠加。收敛阶段仍用 compressionBudget 兜底。
@@ -622,12 +621,11 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
 
         // 7. 重构 WorkingMemory
         //    过期区与保护段（minReserved 保护起效且超预算时的 [targetIdx..rawTargetByTokens)）合并为一次摘要调用：
-        //    只产生一份摘要、独占摘要预算。原来两段各调一次模型、各分一半预算，摘要容易被截断
-        //    （参照 opencode：保留尾部之前的历史一次总结）。
+        //    只产生一份摘要、独占摘要预算。原来两段各调一次模型、各分一半预算，摘要容易被截断。
         int summarizeEnd = protectedSummaryApplied ? rawTargetByTokens : targetIdx;
 
         // 7.0 最新一组（最后一条消息所在的原子组）始终原样保留，不交给策略：模型刚执行的动作及其结果是继续执行最需要的上下文。
-        //     它单独就超过窗口预算时（如一轮并行读多个大文件），由收敛阶段截短其中的工具结果（参照 opencode：最新一轮只缩短不省略）。
+        //     它单独就超过窗口预算时（如一轮并行读多个大文件），由收敛阶段截短其中的工具结果（最新一轮只缩短不省略）。
         //     条数预算放不下这一组时不做保护，仍按条数切分。
         int newestGroupStart = alignStartToToolCallGroup(messages, messages.size() - 1, firstList.size(), nativeToolMode);
         if (newestGroupStart > firstList.size() && summarizeEnd > newestGroupStart
@@ -727,7 +725,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
                         trace.getAgentName(), beforeSize, compressed.size(), firstList.size());
             }
 
-            // ⭐ 压缩效果警告（对应 claude-code 的 CompactWarningHook）
+            // ⭐ 压缩效果警告
             //    如果压缩后消息数 >= 原始 90%，说明压缩效果不显著。
             //    常见原因：保留窗口已占满，或被 minReserved 保护覆盖。
             if (compressed.size() >= beforeSize * 0.9) {
@@ -978,7 +976,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
 
             int[] removeRange = findAtomicRemovalRange(result, removableIdx, nativeToolMode, protectedMessages);
 
-            // 最新一轮只缩短、不省略（参照 opencode：最新一轮是继续执行最需要的上下文）：
+            // 最新一轮只缩短、不省略（最新一轮是继续执行最需要的上下文）：
             // 要删的是最后一组普通消息、且超的只是 Token 时，先按比例截短其中的工具结果，仍超才删除。
             // 否则模型一轮并行读多个大文件时，整组结果会被删掉（既没进摘要也没留下），只能重读（gitee IKZUUD 实测）。
             if (!newestShrunk && tokens > budget

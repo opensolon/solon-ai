@@ -97,7 +97,7 @@ public class ReasonTask {
             }
         }
 
-        // [逻辑 1: 回合上限] maxTurns <= 0 表示不限。用完上限后再给一个收尾回合：停用工具、让模型用文字总结（参考 opencode 的 steps）；
+        // [逻辑 1: 回合上限] maxTurns <= 0 表示不限。用完上限后再给一个收尾回合：停用工具、让模型用文字总结；
         // 收尾回合也没收住（如空响应重试顺延）时直接结束
         int currentTurn = trace.nextTurn();
         int maxTurns = trace.getOptions().getMaxTurns();

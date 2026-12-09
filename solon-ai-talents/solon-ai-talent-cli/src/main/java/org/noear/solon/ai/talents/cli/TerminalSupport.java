@@ -74,7 +74,7 @@ public class TerminalSupport {
 
     /**
      * 设置单次读取/搜索的最大物理长度限制（字符数）。
-     * 默认 50KB (50 * 1024)，与 opencode read 一致；超出时提示模型分页。
+     * 默认 50KB (50 * 1024)，超出时提示模型分页。
      */
     public void setMaxCharacterLimit(int maxCharacterLimit) {
         this.maxCharacterLimit = maxCharacterLimit;

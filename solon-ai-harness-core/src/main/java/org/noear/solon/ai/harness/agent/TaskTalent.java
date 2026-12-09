@@ -96,7 +96,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 子代理（任务）才能：把子代理暴露为 {@code task}（同步）与 {@code task_start} / {@code task_wait} / {@code task_stop}（后台）工具。
  *
- * <p><b>后台任务</b>（对齐 Claude Code）：{@code task_start} 一次启动一个子代理并立即返回 task_id。结果三条路送达：</p>
+ * <p><b>后台任务</b>：{@code task_start} 一次启动一个子代理并立即返回 task_id。结果三条路送达：</p>
  * <ul>
  *   <li>主代理自己 {@code task_wait}（不带 task_id 时等全部结束、一次返回）；</li>
  *   <li>本轮内：父代理每次推理前，把已结束、未取回的结果合成一条自动通知（user 角色，开头写明不是用户消息，
@@ -2446,7 +2446,7 @@ public class TaskTalent extends AbsTalent {
             buf.append("<failure_kind>").append(escapeXml(failureKind)).append("</failure_kind>");
         }
         if (showTaskId) {
-            // 子代理读到的网页 / 文件里可能夹着写给主代理的指令：标明来源（同 Claude Code 的子代理报告说明）
+            // 子代理读到的网页 / 文件里可能夹着写给主代理的指令：标明来源
             buf.append("<result_note>").append(escapeXml(HarnessI18n.get(locale, HarnessI18nKeys.TASK_RESULT_NOTE)))
                     .append("</result_note>");
         }
