@@ -31,6 +31,23 @@ public final class McpClientTestAccess {
     }
 
     /**
+     * 当前委托的实现是否已关闭（没有委托时返回 false；未关闭的旧协议实现会因此建立连接）
+     */
+    public static boolean delegateClosed(McpClientProvider provider) {
+        McpProvider delegate = provider.getDelegate();
+        try {
+            if (delegate instanceof LegacyMcpClientProvider) {
+                ((LegacyMcpClientProvider) delegate).getClient();
+            } else if (delegate instanceof ModernMcpClientProvider) {
+                ((ModernMcpClientProvider) delegate).getClient();
+            }
+            return false;
+        } catch (IllegalStateException e) {
+            return true;
+        }
+    }
+
+    /**
      * 新协议的 SDK 客户端（会完成协商；实际不是新协议时抛出）
      */
     public static McpSyncClient modernClient(McpClientProvider provider) {

@@ -174,7 +174,7 @@ public class McpClientProvider implements McpProvider {
         if (McpProtocol.LEGACY.equals(protocol)) {
             this.delegate = createLegacy();
         } else if (McpProtocol.MODERN.equals(protocol)) {
-            this.delegate = createModern();
+            this.delegate = adopt(createModern());
         }
     }
 
@@ -235,10 +235,7 @@ public class McpClientProvider implements McpProvider {
 
             if (delegate == null) {
                 McpProvider resolved = negotiate();
-                resolved.setEnabled(isEnabled.get());
-                resolved.setAllowedTools(new ArrayList<>(allowedTools));
-                resolved.setDisallowedTools(new ArrayList<>(disallowedTools));
-                delegate = resolved;
+                delegate = adopt(resolved);
 
                 //协商期间被关闭（close 不等协商完成）：收尾并报告已关闭
                 if (isClosed.get()) {
@@ -321,6 +318,19 @@ public class McpClientProvider implements McpProvider {
 
     private ModernMcpClientProvider createModern() {
         return new ModernMcpClientProvider(clientProps);
+    }
+
+    /**
+     * 启用实际客户端：带上门面上的启用状态与黑白名单；新协议按配置开启监听（探测阶段不开）
+     */
+    private McpProvider adopt(McpProvider provider) {
+        provider.setEnabled(isEnabled.get());
+        provider.setAllowedTools(new ArrayList<>(allowedTools));
+        provider.setDisallowedTools(new ArrayList<>(disallowedTools));
+        if (provider instanceof ModernMcpClientProvider) {
+            ((ModernMcpClientProvider) provider).startListenIfConfigured();
+        }
+        return provider;
     }
 
     private LegacyMcpClientProvider createLegacy() {
@@ -546,14 +556,30 @@ public class McpClientProvider implements McpProvider {
     }
 
     /**
-     * 重新打开（旧协议重建连接；新协议没有连接，只清缓存）
+     * 重新打开（{@link #close()} 之后可再用；未关闭时不做任何事）
+     *
+     * <p>显式旧协议：与旧版一样重新连接；显式新协议：重新创建客户端（没有握手，不发生网络请求）；
+     * 自动协商：下次使用时重新协商（服务端在此期间换了协议也能用上）。</p>
      */
     public void reopen() {
-        McpProvider current = delegate;
-        if (current instanceof LegacyMcpClientProvider) {
-            ((LegacyMcpClientProvider) current).reopen();
-        } else if (current != null) {
-            current.clearCache();
+        lock.lock();
+        try {
+            if (isClosed.get() == false) {
+                return;
+            }
+
+            isClosed.set(false);
+
+            McpProvider current = delegate;
+            if (McpProtocol.LEGACY.equals(protocol) && current instanceof LegacyMcpClientProvider) {
+                ((LegacyMcpClientProvider) current).reopen();
+            } else if (McpProtocol.MODERN.equals(protocol)) {
+                delegate = adopt(createModern());
+            } else {
+                delegate = null;
+            }
+        } finally {
+            lock.unlock();
         }
     }
 

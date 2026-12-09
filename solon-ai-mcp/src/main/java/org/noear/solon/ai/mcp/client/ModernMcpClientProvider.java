@@ -103,8 +103,14 @@ class ModernMcpClientProvider implements McpProvider {
         this.clientProps = clientProps;
         this.transport = buildTransport();
         this.client = buildClient();
+    }
 
-        if (clientProps.isListen()) {
+    /**
+     * 按配置开启 subscriptions/listen（由门面在确定使用新协议后调用：自动协商的探测阶段不开，
+     * 避免服务端只说旧协议时白发一次监听请求）
+     */
+    void startListenIfConfigured() {
+        if (clientProps.isListen() && listening == null && isClosed.get() == false) {
             openListen();
         }
     }

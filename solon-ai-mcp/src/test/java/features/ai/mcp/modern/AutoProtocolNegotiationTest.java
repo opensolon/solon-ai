@@ -1,6 +1,7 @@
 package features.ai.mcp.modern;
 
 import demo.ai.mcp.modern.ModernServerApp;
+import demo.ai.mcp.modern.server.McpMethodCounter;
 import org.junit.jupiter.api.Test;
 import org.noear.snack4.ONode;
 import org.noear.solon.ai.chat.tool.FunctionTool;
@@ -292,6 +293,64 @@ public class AutoProtocolNegotiationTest {
                 .channel(McpChannel.SSE).url(LEGACY_URL).protocol(McpProtocol.MODERN).build());
         assertThrows(IllegalArgumentException.class, () -> new McpClientProvider(new McpClientProperties()),
                 "stdio（未给 url）缺 command");
+    }
+
+    @Test
+    public void reopen_after_close_for_each_protocol() {
+        //显式旧协议：重新连接；之后 close 要真正关掉实际客户端（不泄漏连接与心跳）
+        McpClientProvider legacy = client(LEGACY_URL, McpProtocol.LEGACY);
+        //显式新协议：重新创建
+        McpClientProvider modern = client(MODERN_URL, McpProtocol.MODERN);
+        //自动协商（已协商成旧协议）：重新协商
+        McpClientProvider negotiated = client(LEGACY_URL, null);
+        //自动协商（尚未协商就关闭）
+        McpClientProvider fresh = client(MODERN_URL, null);
+
+        for (McpClientProvider p : new McpClientProvider[]{legacy, modern, negotiated, fresh}) {
+            if (p != fresh) {
+                assertTrue(names(p).contains("getWeather"));
+            }
+
+            p.close();
+            p.reopen();
+            try {
+                assertTrue(names(p).contains("getWeather"), "reopen 后可再用：" + p);
+            } finally {
+                p.close();
+            }
+            assertTrue(McpClientTestAccess.delegateClosed(p), "reopen 后再 close 要关掉实际客户端：" + p);
+        }
+
+        assertEquals(McpProtocol.LEGACY, negotiated.getProtocol());
+        assertEquals(McpProtocol.MODERN, fresh.getProtocol());
+    }
+
+    @Test
+    public void listen_starts_only_after_negotiating_modern() throws Exception {
+        //服务端只说旧协议：探测阶段不开监听（此前会先向旧协议端点发一次 subscriptions/listen）
+        int before = McpMethodCounter.count("subscriptions/listen");
+        McpClientProvider legacy = McpClientProvider.builder().url(LEGACY_URL).listen(true).build();
+        try {
+            assertTrue(names(legacy).contains("getWeather"));
+            assertEquals(McpProtocol.LEGACY, legacy.getProtocol());
+            Thread.sleep(300);
+            assertEquals(before, McpMethodCounter.count("subscriptions/listen"), "协商成旧协议：不应发监听请求");
+        } finally {
+            legacy.close();
+        }
+
+        //服务端说新协议：协商完成后开启监听
+        McpClientProvider modern = McpClientProvider.builder().url(MODERN_URL).listen(true).build();
+        try {
+            assertTrue(names(modern).contains("getWeather"));
+            long deadline = System.currentTimeMillis() + 5000;
+            while (McpMethodCounter.count("subscriptions/listen") == before && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            assertTrue(McpMethodCounter.count("subscriptions/listen") > before, "协商成新协议：应开启监听");
+        } finally {
+            modern.close();
+        }
     }
 
     @Test
