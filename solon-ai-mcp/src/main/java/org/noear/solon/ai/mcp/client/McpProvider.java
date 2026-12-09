@@ -33,16 +33,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Mcp 客户端提供者（新旧协议共用的能力面）
- *
- * <p>实现：{@link LegacyMcpClientProvider}（旧协议）、{@link ModernMcpClientProvider}（新协议 2026-07-28），
- * 以及二者之上的协商门面 {@link McpClientProvider}（缺省自动协商，日常使用它即可）。
- * 要用协议专属能力（如旧协议的 sampling、新协议的 elicitation）时再用具体类。</p>
+ * Mcp 客户端能力面（内部接口：新旧协议实现与协商门面 {@link McpClientProvider} 共用；对外只用 {@link McpClientProvider}）
  *
  * @author noear
  * @since 4.3
  */
-public interface McpProvider extends AiSwitchable, ToolProvider, ResourceProvider, PromptProvider, Closeable {
+interface McpProvider extends AiSwitchable, ToolProvider, ResourceProvider, PromptProvider, Closeable {
     /**
      * 实际使用的协议（{@link org.noear.solon.ai.mcp.McpProtocol#LEGACY} 或 {@link org.noear.solon.ai.mcp.McpProtocol#MODERN}）；
      * 自动协商尚未完成时返回 null

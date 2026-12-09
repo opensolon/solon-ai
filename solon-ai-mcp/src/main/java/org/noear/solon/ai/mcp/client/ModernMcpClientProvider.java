@@ -16,11 +16,9 @@
 package org.noear.solon.ai.mcp.client;
 
 import io.modelcontextprotocol.client.transport.ServerParameters;
-import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.client.McpClient;
 import io.modelcontextprotocol.modern.client.McpSyncClient;
-import io.modelcontextprotocol.modern.client.McpSyncElicitationHandler;
 import io.modelcontextprotocol.modern.client.SubscriptionEvent;
 import io.modelcontextprotocol.modern.client.McpSyncSubscriptionListener;
 import io.modelcontextprotocol.modern.client.transport.McpClientTransport;
@@ -28,65 +26,45 @@ import io.modelcontextprotocol.modern.client.transport.StdioMcpClientTransport;
 import io.modelcontextprotocol.modern.client.transport.WebRxModernClientTransport;
 import org.noear.snack4.ONode;
 import org.noear.solon.Utils;
-import org.noear.solon.ai.AiSwitchable;
 import org.noear.solon.ai.chat.content.*;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.prompt.FunctionPrompt;
 import org.noear.solon.ai.chat.prompt.FunctionPromptDesc;
 import org.noear.solon.ai.chat.prompt.Prompt;
-import org.noear.solon.ai.chat.prompt.PromptProvider;
 import org.noear.solon.ai.chat.resource.FunctionResource;
 import org.noear.solon.ai.chat.resource.FunctionResourceDesc;
 import org.noear.solon.ai.chat.resource.ResourcePack;
-import org.noear.solon.ai.chat.resource.ResourceProvider;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.FunctionToolDesc;
-import org.noear.solon.ai.chat.tool.ToolProvider;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.mcp.McpChannel;
 import org.noear.solon.ai.mcp.McpProtocol;
-import org.noear.solon.core.Props;
 import org.noear.solon.core.util.RunUtil;
 import org.noear.solon.net.http.HttpUtilsBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.Closeable;
 import java.net.URI;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * 新协议（MCP 2026-07-28，modern）客户端提供者
+ * 新协议（MCP 2026-07-28，modern）客户端（内部实现，由 {@link McpClientProvider} 按协议委托）
  *
- * <p>与 {@link LegacyMcpClientProvider}（旧协议）用法一致，可直接作为 ChatModel 的工具源。
- * 不确定服务端说哪一版时用 {@link McpClientProvider}（缺省自动协商）。区别：</p>
  * <ul>
  *     <li>构建时不发生任何网络请求（新协议没有 initialize 握手），也就不需要心跳与重连</li>
  *     <li>服务端要用户输入时（elicitation），由客户端处理器回答后自动重发同一请求（多轮往返）</li>
- *     <li>变更通知走 subscriptions/listen（{@link Builder#listen(boolean)}）</li>
+ *     <li>变更通知走 subscriptions/listen（{@link McpClientProperties#setListen(boolean)}）</li>
  *     <li>不支持 sampling、roots、logging（新规范已弃用）</li>
  * </ul>
- *
- * <pre>{@code
- * ModernMcpClientProvider mcpClient = ModernMcpClientProvider.builder()
- *         .url("http://localhost:8080/mcp")
- *         .build();
- *
- * ChatModel chatModel = ChatModel.of(...)
- *         .defaultToolAdd(mcpClient)
- *         .build();
- * }</pre>
  *
  * @author noear
  * @since 4.3
  */
-public class ModernMcpClientProvider implements McpProvider {
+class ModernMcpClientProvider implements McpProvider {
     private static final Logger log = LoggerFactory.getLogger(ModernMcpClientProvider.class);
 
     private static final String cache_tools = "tools";
@@ -98,7 +76,6 @@ public class ModernMcpClientProvider implements McpProvider {
     private final AtomicBoolean isClosed = new AtomicBoolean(false);
 
     private final McpClientProperties clientProps;
-    private final Options options;
     private final McpClientTransport transport;
     private final McpSyncClient client;
     private McpSyncClient.Listening listening;
@@ -112,28 +89,7 @@ public class ModernMcpClientProvider implements McpProvider {
     // 禁用工具（空表示不禁）
     private Set<String> disallowedTools = new HashSet<>();
 
-    /**
-     * 用于支持注入
-     */
-    public ModernMcpClientProvider(Properties clientProps) {
-        this(Props.from(clientProps).bindTo(new McpClientProperties()));
-    }
-
-    /**
-     * 用于简单构建（streamable）
-     */
-    public ModernMcpClientProvider(String url) {
-        this(new McpClientProperties().then(p -> {
-            p.setChannel(McpChannel.STREAMABLE);
-            p.setUrl(url);
-        }));
-    }
-
-    public ModernMcpClientProvider(McpClientProperties clientProps) {
-        this(clientProps, new Options());
-    }
-
-    protected ModernMcpClientProvider(McpClientProperties clientProps, Options options) {
+    ModernMcpClientProvider(McpClientProperties clientProps) {
         if (Utils.isEmpty(clientProps.getChannel())) {
             clientProps.setChannel(McpChannel.STREAMABLE);
         }
@@ -145,11 +101,10 @@ public class ModernMcpClientProvider implements McpProvider {
         clientProps.prepare();
 
         this.clientProps = clientProps;
-        this.options = options;
         this.transport = buildTransport();
         this.client = buildClient();
 
-        if (options.listen) {
+        if (clientProps.isListen()) {
             openListen();
         }
     }
@@ -246,7 +201,7 @@ public class ModernMcpClientProvider implements McpProvider {
         WebRxModernClientTransport.Builder transportBuilder = WebRxModernClientTransport.builder(webBuilder)
                 .endpoint(endpoint);
 
-        for (WebRxModernClientTransport.RequestCustomizer customizer : options.requestCustomizers) {
+        for (WebRxModernClientTransport.RequestCustomizer customizer : clientProps.getRequestCustomizers()) {
             transportBuilder.requestCustomizer(customizer);
         }
 
@@ -258,28 +213,28 @@ public class ModernMcpClientProvider implements McpProvider {
                 .clientInfo(McpSchema.Implementation.builder(clientProps.getName(), clientProps.getVersion()).build())
                 .roundTimeout(clientProps.getRequestTimeout());
 
-        if (options.callTimeout != null) {
-            builder.callTimeout(options.callTimeout);
+        if (clientProps.getCallTimeout() != null) {
+            builder.callTimeout(clientProps.getCallTimeout());
         }
 
-        if (options.formElicitation != null) {
-            builder.formElicitation(options.formElicitation);
+        if (clientProps.getFormElicitation() != null) {
+            builder.formElicitation(clientProps.getFormElicitation());
         }
 
-        if (options.urlElicitation != null) {
-            builder.urlElicitation(options.urlElicitation);
+        if (clientProps.getUrlElicitation() != null) {
+            builder.urlElicitation(clientProps.getUrlElicitation());
         }
 
-        if (options.progress != null) {
-            builder.progress(options.progress);
+        if (clientProps.getProgress() != null) {
+            builder.progress(clientProps.getProgress());
         }
 
-        if (options.transportContextProvider != null) {
-            builder.transportContextProvider(options.transportContextProvider);
+        if (clientProps.getTransportContextProvider() != null) {
+            builder.transportContextProvider(clientProps.getTransportContextProvider());
         }
 
-        if (options.clientCustomizer != null) {
-            options.clientCustomizer.accept(builder);
+        if (clientProps.getModernClientCustomizer() != null) {
+            clientProps.getModernClientCustomizer().accept(builder);
         }
 
         return builder.build();
@@ -324,7 +279,7 @@ public class ModernMcpClientProvider implements McpProvider {
                     reopenListenLater();
                 }
             }
-        }, options.listenRetryInterval.toMillis());
+        }, clientProps.getListenRetryInterval().toMillis());
     }
 
     private void onChange(SubscriptionEvent event) {
@@ -340,9 +295,9 @@ public class ModernMcpClientProvider implements McpProvider {
             cache.remove(cache_resource_templates);
         }
 
-        if (options.changeListener != null) {
+        if (clientProps.getChangeListener() != null) {
             try {
-                options.changeListener.accept(event);
+                clientProps.getChangeListener().accept(event);
             } catch (Throwable e) {
                 log.warn("Mcp-Client modern change listener failed: {}", e.getMessage(), e);
             }
@@ -777,237 +732,6 @@ public class ModernMcpClientProvider implements McpProvider {
         CacheItem(Object value, long expireAt) {
             this.value = value;
             this.expireAt = expireAt;
-        }
-    }
-
-    /// ///////////////////
-
-    /**
-     * 新协议专属选项
-     */
-    protected static class Options {
-        private Duration callTimeout;
-        private McpSyncElicitationHandler<McpSchema.ElicitFormRequest> formElicitation;
-        private McpSyncElicitationHandler<McpSchema.ElicitUrlRequest> urlElicitation;
-        private Consumer<McpSchema.ProgressParams> progress;
-        private Supplier<McpTransportContext> transportContextProvider;
-        private Consumer<McpClient.SyncBuilder> clientCustomizer;
-        private final List<WebRxModernClientTransport.RequestCustomizer> requestCustomizers = new ArrayList<>();
-        private boolean listen;
-        private Duration listenRetryInterval = Duration.ofSeconds(5);
-        private Consumer<SubscriptionEvent> changeListener;
-    }
-
-    public static Builder builder() {
-        return new Builder();
-    }
-
-    public static class Builder {
-        private final McpClientProperties props;
-        private final Options options = new Options();
-
-        public Builder() {
-            props = new McpClientProperties();
-            props.setChannel(McpChannel.STREAMABLE);
-        }
-
-        /**
-         * 基于已有属性构建（协商门面 {@link McpClientProvider} 用：新旧协议共用同一份连接属性）
-         */
-        Builder(McpClientProperties props) {
-            this.props = props;
-        }
-
-        /**
-         * 客户端名称（clientInfo）
-         */
-        public Builder name(String name) {
-            props.setName(name);
-            return this;
-        }
-
-        /**
-         * 客户端版本（clientInfo）
-         */
-        public Builder version(String version) {
-            props.setVersion(version);
-            return this;
-        }
-
-        /**
-         * 服务描述（给人和模型看；不参与连接）
-         */
-        public Builder description(String description) {
-            props.setDescription(description);
-            return this;
-        }
-
-        /**
-         * 通道（streamable 或 stdio；默认 streamable）
-         */
-        public Builder channel(String channel) {
-            props.setChannel(channel);
-            return this;
-        }
-
-        /**
-         * 完整地址（如 http://localhost:8080/mcp）
-         */
-        public Builder url(String url) {
-            props.setUrl(url);
-            return this;
-        }
-
-        public Builder header(String name, String value) {
-            props.getHeaders().put(name, value);
-            return this;
-        }
-
-        public Builder headers(Map<String, String> headers) {
-            if (headers != null) {
-                props.getHeaders().putAll(headers);
-            }
-            return this;
-        }
-
-        /**
-         * 总超时（http 超时与轮次超时的默认值）
-         */
-        public Builder timeout(Duration timeout) {
-            props.setTimeout(timeout);
-            return this;
-        }
-
-        /**
-         * 一次网络往返的超时（默认随 timeout）
-         */
-        public Builder roundTimeout(Duration roundTimeout) {
-            props.setRequestTimeout(roundTimeout);
-            return this;
-        }
-
-        /**
-         * 一次完整调用的超时（含多轮往返与等待用户输入；默认不限）
-         */
-        public Builder callTimeout(Duration callTimeout) {
-            options.callTimeout = callTimeout;
-            return this;
-        }
-
-        /**
-         * 列表缓存秒数（默认 30；0 表示不缓存）
-         */
-        public Builder cacheSeconds(int cacheSeconds) {
-            props.setCacheSeconds(cacheSeconds);
-            return this;
-        }
-
-        /**
-         * http 构建定制（代理、ssl、工厂等可通过 McpClientProperties 配置）
-         */
-        public Builder props(Consumer<McpClientProperties> customizer) {
-            customizer.accept(props);
-            return this;
-        }
-
-        /**
-         * stdio 命令
-         */
-        public Builder command(String command) {
-            props.setCommand(command);
-            return this;
-        }
-
-        /**
-         * stdio 参数
-         */
-        public Builder args(String... args) {
-            props.setArgs(new ArrayList<>(Arrays.asList(args)));
-            return this;
-        }
-
-        /**
-         * stdio 参数
-         */
-        public Builder args(List<String> args) {
-            props.setArgs(args);
-            return this;
-        }
-
-        /**
-         * stdio 环境变量
-         */
-        public Builder env(Map<String, String> env) {
-            props.setEnv(env);
-            return this;
-        }
-
-        /**
-         * 表单式 elicitation 处理器（服务端要求用户填写表单时调用）
-         */
-        public Builder formElicitation(McpSyncElicitationHandler<McpSchema.ElicitFormRequest> handler) {
-            options.formElicitation = handler;
-            return this;
-        }
-
-        /**
-         * URL 式 elicitation 处理器（服务端要求用户打开链接时调用）
-         */
-        public Builder urlElicitation(McpSyncElicitationHandler<McpSchema.ElicitUrlRequest> handler) {
-            options.urlElicitation = handler;
-            return this;
-        }
-
-        /**
-         * 进度监听
-         */
-        public Builder progress(Consumer<McpSchema.ProgressParams> listener) {
-            options.progress = listener;
-            return this;
-        }
-
-        /**
-         * 调用身份（传输上下文）提供者；配合 requestCustomizer 把身份写入请求头
-         */
-        public Builder transportContextProvider(Supplier<McpTransportContext> provider) {
-            options.transportContextProvider = provider;
-            return this;
-        }
-
-        /**
-         * 请求定制器（如添加鉴权头；仅 http）
-         */
-        public Builder requestCustomizer(WebRxModernClientTransport.RequestCustomizer customizer) {
-            options.requestCustomizers.add(customizer);
-            return this;
-        }
-
-        /**
-         * 是否保持 subscriptions/listen 监听（服务端变更时自动失效本地列表缓存）
-         */
-        public Builder listen(boolean listen) {
-            options.listen = listen;
-            return this;
-        }
-
-        /**
-         * 变更事件监听（需 listen=true）
-         */
-        public Builder changeListener(Consumer<SubscriptionEvent> listener) {
-            options.changeListener = listener;
-            return this;
-        }
-
-        /**
-         * SDK 客户端构建定制
-         */
-        public Builder customize(Consumer<McpClient.SyncBuilder> customizer) {
-            options.clientCustomizer = customizer;
-            return this;
-        }
-
-        public ModernMcpClientProvider build() {
-            return new ModernMcpClientProvider(props, options);
         }
     }
 }

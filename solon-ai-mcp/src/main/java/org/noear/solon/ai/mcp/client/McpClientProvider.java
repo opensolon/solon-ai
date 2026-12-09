@@ -17,6 +17,15 @@ package org.noear.solon.ai.mcp.client;
 
 import io.modelcontextprotocol.client.McpAsyncClient;
 import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.modern.McpSchema.DiscoverResult;
+import io.modelcontextprotocol.modern.McpSchema.ElicitFormRequest;
+import io.modelcontextprotocol.modern.McpSchema.ElicitUrlRequest;
+import io.modelcontextprotocol.modern.McpSchema.ProgressParams;
+import io.modelcontextprotocol.modern.client.McpClient.SyncBuilder;
+import io.modelcontextprotocol.modern.client.McpSyncElicitationHandler;
+import io.modelcontextprotocol.modern.client.SubscriptionEvent;
+import io.modelcontextprotocol.modern.client.transport.WebRxModernClientTransport.RequestCustomizer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.chat.prompt.FunctionPrompt;
@@ -47,19 +56,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
+
+import static io.modelcontextprotocol.modern.McpSchema.LATEST_PROTOCOL_VERSION;
 
 /**
- * Mcp 客户端提供者（协议协商门面）
+ * Mcp 客户端提供者（MCP 客户端的唯一入口；新旧协议的差异由它内部处理）
  *
- * <p>按 {@code protocol} 选择实际客户端，不填即自动协商（与 opencode、ZCode 及官方 TypeScript SDK 的 {@code auto} 一致）：</p>
+ * <p>按 {@code protocol} 选择协议，不填即自动协商（与 opencode、ZCode 及官方 TypeScript SDK 的 {@code auto} 一致）：</p>
  * <ul>
- *     <li>{@code legacy}：旧协议（2025-11-25 及更早），委托 {@link LegacyMcpClientProvider}；sse 通道一律为旧协议；</li>
- *     <li>{@code modern}：新协议（2026-07-28），委托 {@link ModernMcpClientProvider}；</li>
  *     <li>{@code auto}（缺省）：第一次使用时用新协议的 {@code server/discover} 探测（限时 min(5 秒, timeout / 2)），
  *         服务端声明支持 2026-07-28 就用新协议；超时、HTTP 错误、JSON-RPC 错误、连接被关闭都回退旧协议并完成握手。
  *         stdio 探测成功时沿用探测进程，回退时先回收探测进程再拉起服务进程；探测期间被关闭不再拉起。
  *         两种协议都连不上时原样抛出旧协议的异常（探测失败的原因用 {@link McpProtocolProbeException#findIn} 取），
- *         不记住结果，下次使用重新协商。</li>
+ *         不记住结果，下次使用重新协商；</li>
+ *     <li>{@code legacy}：旧协议（2025-11-25 及更早）；sse 通道一律为旧协议；</li>
+ *     <li>{@code modern}：新协议（2026-07-28）。</li>
  * </ul>
  *
  * <pre>{@code
@@ -72,12 +84,14 @@ import java.util.function.Function;
  *         .build();
  * }</pre>
  *
- * <p>构建不发生网络请求（显式 legacy 时与旧版一样启动心跳）。旧协议专属能力（{@link #getClient()}、
- * {@link #executeWithRetry}、分页列表等）在实际说旧协议时转发，说新协议时抛出 {@link UnsupportedOperationException}；
- * 新协议专属能力用 {@link Builder#modern(Consumer)} 配置，或经 {@link #resolve()} 取得实际客户端。</p>
+ * <p>构建不发生网络请求（显式 legacy 时与旧版一样启动心跳）。实际使用的协议用 {@link #getProtocol()} 查看。
+ * 新协议专属选项（elicitation、listen、callTimeout 等）与其它选项写在一起，只在实际使用新协议时生效；
+ * 旧协议专属选项（心跳、变更消费者等）同理。新协议的服务发现结果用 {@link #discover()} 取。
+ * 旧协议专属能力（{@link #getClient()}、{@link #executeWithRetry}、分页列表等）在实际使用旧协议时可用，
+ * 使用新协议时抛出 {@link UnsupportedOperationException}。</p>
  *
  * @author noear
- * @since 3.1（4.3 起为协议协商门面，原实现改名 {@link LegacyMcpClientProvider}）
+ * @since 3.1（4.3 起内部按协议委托新旧两种实现，并支持自动协商）
  */
 public class McpClientProvider implements McpProvider {
     private static final Logger log = LoggerFactory.getLogger(McpClientProvider.class);
@@ -94,7 +108,6 @@ public class McpClientProvider implements McpProvider {
     });
 
     private final McpClientProperties clientProps;
-    private final Consumer<ModernMcpClientProvider.Builder> modernCustomizer;
     private final String protocol;
     private final Duration probeTimeout;
 
@@ -121,13 +134,6 @@ public class McpClientProvider implements McpProvider {
     }
 
     public McpClientProvider(McpClientProperties clientProps) {
-        this(clientProps, null);
-    }
-
-    /**
-     * @param modernCustomizer 新协议专属选项（只在实际使用新协议时应用；可为 null）
-     */
-    protected McpClientProvider(McpClientProperties clientProps, @Nullable Consumer<ModernMcpClientProvider.Builder> modernCustomizer) {
         Assert.notNull(clientProps, "clientProps is null");
 
         //通道：不填时按有无 url 推断
@@ -162,7 +168,6 @@ public class McpClientProvider implements McpProvider {
         }
 
         this.clientProps = clientProps;
-        this.modernCustomizer = modernCustomizer;
         this.probeTimeout = resolveProbeTimeout(clientProps);
 
         //确定协议的：与旧版一样在构建时创建（旧协议会启动心跳；新协议没有握手，不发生网络请求）
@@ -203,10 +208,10 @@ public class McpClientProvider implements McpProvider {
     }
 
     /**
-     * 实际客户端（自动协商尚未完成或协商失败时为 null）
+     * 实际客户端（自动协商尚未完成或协商失败时为 null；内部与测试用）
      */
     @Nullable
-    public McpProvider getDelegate() {
+    McpProvider getDelegate() {
         return delegate;
     }
 
@@ -216,7 +221,7 @@ public class McpClientProvider implements McpProvider {
      * @throws IllegalStateException 已关闭
      * @throws RuntimeException      两种协议都连不上（旧协议的异常；探测失败的原因用 {@link McpProtocolProbeException#findIn} 取）
      */
-    public McpProvider resolve() {
+    McpProvider resolve() {
         McpProvider current = delegate;
         if (current != null) {
             return current;
@@ -254,16 +259,15 @@ public class McpClientProvider implements McpProvider {
         ModernMcpClientProvider modern = null;
         try {
             modern = createModern();
-            io.modelcontextprotocol.modern.McpSchema.DiscoverResult result = probe(modern);
+            DiscoverResult result = probe(modern);
 
             List<String> versions = result.supportedVersions();
-            if (versions != null && versions.contains(io.modelcontextprotocol.modern.McpSchema.LATEST_PROTOCOL_VERSION)) {
+            if (versions != null && versions.contains(LATEST_PROTOCOL_VERSION)) {
                 log.info("Mcp-Client auto negotiated: modern, server supports {}", versions);
                 return modern;
             }
 
-            probeError = new IllegalStateException("server supports " + versions + ", not "
-                    + io.modelcontextprotocol.modern.McpSchema.LATEST_PROTOCOL_VERSION);
+            probeError = new IllegalStateException("server supports " + versions + ", not " + LATEST_PROTOCOL_VERSION);
         } catch (Throwable e) {
             probeError = unwrap(e);
         }
@@ -305,8 +309,8 @@ public class McpClientProvider implements McpProvider {
     /**
      * 新协议探测：限时发一次 server/discover
      */
-    private io.modelcontextprotocol.modern.McpSchema.DiscoverResult probe(ModernMcpClientProvider modern) throws Exception {
-        Future<io.modelcontextprotocol.modern.McpSchema.DiscoverResult> future = PROBE_EXECUTOR.submit(modern::discover);
+    private DiscoverResult probe(ModernMcpClientProvider modern) throws Exception {
+        Future<DiscoverResult> future = PROBE_EXECUTOR.submit(modern::discover);
         try {
             return future.get(probeTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
@@ -316,11 +320,7 @@ public class McpClientProvider implements McpProvider {
     }
 
     private ModernMcpClientProvider createModern() {
-        ModernMcpClientProvider.Builder builder = new ModernMcpClientProvider.Builder(clientProps);
-        if (modernCustomizer != null) {
-            modernCustomizer.accept(builder);
-        }
-        return builder.build();
+        return new ModernMcpClientProvider(clientProps);
     }
 
     private LegacyMcpClientProvider createLegacy() {
@@ -330,7 +330,7 @@ public class McpClientProvider implements McpProvider {
     /**
      * 旧协议客户端（实际说旧协议时；说新协议时抛出）
      */
-    protected LegacyMcpClientProvider legacy(String feature) {
+    private LegacyMcpClientProvider legacy(String feature) {
         McpProvider current = resolve();
         if (current instanceof LegacyMcpClientProvider) {
             return (LegacyMcpClientProvider) current;
@@ -400,6 +400,22 @@ public class McpClientProvider implements McpProvider {
     public String getServerInstructions() {
         McpProvider current = delegate;
         return current == null ? null : current.getServerInstructions();
+    }
+
+    /**
+     * 新协议的服务发现（server/discover：支持的版本、能力、说明）
+     *
+     * <p>会完成协商；实际使用旧协议时返回 null。</p>
+     *
+     * @since 4.3
+     */
+    @Nullable
+    public DiscoverResult discover() {
+        McpProvider current = resolve();
+        if (current instanceof ModernMcpClientProvider) {
+            return ((ModernMcpClientProvider) current).discover();
+        }
+        return null;
     }
 
     @Override
@@ -590,7 +606,6 @@ public class McpClientProvider implements McpProvider {
 
     public static class Builder {
         private final McpClientProperties props = new McpClientProperties();
-        private Consumer<ModernMcpClientProvider.Builder> modernCustomizer;
 
         // for protocol
 
@@ -611,16 +626,6 @@ public class McpClientProvider implements McpProvider {
          */
         public Builder probeTimeout(Duration probeTimeout) {
             props.setProbeTimeout(probeTimeout);
-            return this;
-        }
-
-        /**
-         * 新协议专属选项（elicitation、listen 等；只在实际使用新协议时应用）
-         *
-         * @since 4.3
-         */
-        public Builder modern(Consumer<ModernMcpClientProvider.Builder> customizer) {
-            this.modernCustomizer = customizer;
             return this;
         }
 
@@ -804,8 +809,100 @@ public class McpClientProvider implements McpProvider {
             return this;
         }
 
+        // for modern（新协议专属，只在实际使用新协议时生效）
+
+        /**
+         * 一次完整调用的超时（新协议：含多轮往返与等待用户输入；默认不限）
+         *
+         * @since 4.3
+         */
+        public Builder callTimeout(Duration callTimeout) {
+            props.setCallTimeout(callTimeout);
+            return this;
+        }
+
+        /**
+         * 表单式 elicitation 处理器（新协议：服务端要求用户填写表单时调用，回答后自动重发同一请求）
+         *
+         * @since 4.3
+         */
+        public Builder formElicitation(McpSyncElicitationHandler<ElicitFormRequest> handler) {
+            props.setFormElicitation(handler);
+            return this;
+        }
+
+        /**
+         * URL 式 elicitation 处理器（新协议：服务端要求用户打开链接时调用）
+         *
+         * @since 4.3
+         */
+        public Builder urlElicitation(McpSyncElicitationHandler<ElicitUrlRequest> handler) {
+            props.setUrlElicitation(handler);
+            return this;
+        }
+
+        /**
+         * 进度监听（新协议）
+         *
+         * @since 4.3
+         */
+        public Builder progress(Consumer<ProgressParams> listener) {
+            props.setProgress(listener);
+            return this;
+        }
+
+        /**
+         * 调用身份（传输上下文）提供者（新协议；配合 requestCustomizer 把身份写入请求头）
+         *
+         * @since 4.3
+         */
+        public Builder transportContextProvider(Supplier<McpTransportContext> provider) {
+            props.setTransportContextProvider(provider);
+            return this;
+        }
+
+        /**
+         * 请求定制器（新协议，仅 http；如按调用身份添加鉴权头）
+         *
+         * @since 4.3
+         */
+        public Builder requestCustomizer(RequestCustomizer customizer) {
+            props.addRequestCustomizer(customizer);
+            return this;
+        }
+
+        /**
+         * 是否保持 subscriptions/listen 监听（新协议：服务端变更时自动失效本地列表缓存）
+         *
+         * @since 4.3
+         */
+        public Builder listen(boolean listen) {
+            props.setListen(listen);
+            return this;
+        }
+
+        /**
+         * 变更事件监听（新协议，需 listen=true）
+         *
+         * @since 4.3
+         */
+        public Builder changeListener(Consumer<SubscriptionEvent> listener) {
+            props.setChangeListener(listener);
+            return this;
+        }
+
+        /**
+         * 新协议 SDK 客户端构建定制（旧协议用 {@link #customize(Consumer)}）
+         *
+         * @since 4.3
+         */
+        public Builder modernCustomize(Consumer<SyncBuilder> customizer) {
+            props.setModernClientCustomizer(customizer);
+            return this;
+        }
+
         public McpClientProvider build() {
-            return new McpClientProvider(props, modernCustomizer);
+            return new McpClientProvider(props);
         }
     }
 }

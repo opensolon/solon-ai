@@ -6,13 +6,12 @@ import org.noear.snack4.ONode;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.mcp.McpChannel;
 import org.noear.solon.ai.mcp.McpProtocol;
-import org.noear.solon.ai.mcp.client.LegacyMcpClientProvider;
 import org.noear.solon.ai.mcp.client.McpClientProperties;
 import org.noear.solon.ai.mcp.client.McpClientProvider;
 import org.noear.solon.ai.mcp.client.McpClientProviders;
+import org.noear.solon.ai.mcp.client.McpClientTestAccess;
 import org.noear.solon.ai.mcp.client.McpProtocolProbeException;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
-import org.noear.solon.ai.mcp.client.ModernMcpClientProvider;
 import org.noear.solon.core.Props;
 import org.noear.solon.test.SolonTest;
 
@@ -91,7 +90,7 @@ public class AutoProtocolNegotiationTest {
 
             assertTrue(names(provider).contains("getWeather"));
             assertEquals(McpProtocol.MODERN, provider.getProtocol());
-            assertTrue(provider.getDelegate() instanceof ModernMcpClientProvider);
+            assertEquals(McpClientTestAccess.MODERN, McpClientTestAccess.delegateKind(provider));
 
             assertEquals("2026-07-28", provider.callTool("protocolInfo", Collections.emptyMap()).getContent());
             assertEquals("noear", provider.callTool("getHeader", Collections.emptyMap()).getContent());
@@ -107,7 +106,7 @@ public class AutoProtocolNegotiationTest {
         try {
             assertTrue(names(provider).contains("getWeather"));
             assertEquals(McpProtocol.LEGACY, provider.getProtocol());
-            assertTrue(provider.getDelegate() instanceof LegacyMcpClientProvider);
+            assertEquals(McpClientTestAccess.LEGACY, McpClientTestAccess.delegateKind(provider));
 
             String text = provider.callTool("getWeather", Collections.singletonMap("location", "杭州")).getContent();
             assertTrue(text.contains("杭州"), text);
@@ -133,6 +132,36 @@ public class AutoProtocolNegotiationTest {
             assertTrue(names(provider).contains("getWeather"));
         } finally {
             provider.close();
+        }
+    }
+
+    @Test
+    public void injection_binds_modern_options() {
+        //新协议专属选项与其它选项写在一起（处理器类选项只能在代码里设置）
+        Properties props = new Properties();
+        props.setProperty("url", MODERN_URL);
+        props.setProperty("listen", "true");
+        props.setProperty("callTimeout", "PT12S");
+        McpClientProperties bound = Props.from(props).toBean(McpClientProperties.class);
+        assertTrue(bound.isListen());
+        assertEquals(Duration.ofSeconds(12), bound.getCallTimeout());
+        assertEquals(Duration.ofSeconds(5), bound.getListenRetryInterval(), "未配置的项保留缺省值");
+    }
+
+    @Test
+    public void discover_only_for_modern() {
+        McpClientProvider modern = client(MODERN_URL, null);
+        McpClientProvider legacy = client(LEGACY_URL, null);
+        try {
+            assertNotNull(modern.discover(), "会完成协商；新协议返回服务发现结果");
+            assertTrue(modern.discover().supportedVersions().contains("2026-07-28"));
+            assertEquals(McpProtocol.MODERN, modern.getProtocol());
+
+            assertNull(legacy.discover(), "实际使用旧协议时返回 null");
+            assertEquals(McpProtocol.LEGACY, legacy.getProtocol());
+        } finally {
+            modern.close();
+            legacy.close();
         }
     }
 
@@ -167,7 +196,7 @@ public class AutoProtocolNegotiationTest {
         try {
             RuntimeException e = assertThrows(RuntimeException.class, provider::getTools);
             assertNotNull(McpProtocolProbeException.findIn(e), "旧协议的异常原样抛出，探测失败的原因挂在 suppressed 上");
-            assertNull(provider.getDelegate(), "协商失败不记住结果，下次使用重新协商");
+            assertEquals(McpClientTestAccess.NONE, McpClientTestAccess.delegateKind(provider), "协商失败不记住结果，下次使用重新协商");
             assertNull(provider.getProtocol());
         } finally {
             provider.close();
@@ -236,7 +265,7 @@ public class AutoProtocolNegotiationTest {
             assertNotNull(error.get());
             assertTrue(String.valueOf(error.get().getMessage()).contains("closed"), String.valueOf(error.get()));
             assertEquals(1, accepted.get(), "探测期间被关闭：不应再发起旧协议连接");
-            assertNull(provider.getDelegate());
+            assertEquals(McpClientTestAccess.NONE, McpClientTestAccess.delegateKind(provider));
         }
     }
 
@@ -248,9 +277,9 @@ public class AutoProtocolNegotiationTest {
         McpClientProvider sse = McpClientProvider.builder().channel(McpChannel.SSE).url(LEGACY_URL).build();
         try {
             assertEquals(McpProtocol.LEGACY, legacy.getProtocol(), "显式协议在构建时确定");
-            assertTrue(legacy.getDelegate() instanceof LegacyMcpClientProvider);
+            assertEquals(McpClientTestAccess.LEGACY, McpClientTestAccess.delegateKind(legacy));
             assertEquals(McpProtocol.MODERN, modern.getProtocol());
-            assertTrue(modern.getDelegate() instanceof ModernMcpClientProvider);
+            assertEquals(McpClientTestAccess.MODERN, McpClientTestAccess.delegateKind(modern));
             assertEquals(McpProtocol.LEGACY, sse.getProtocolMode(), "新协议不支持 sse：直接用旧协议");
         } finally {
             legacy.close();

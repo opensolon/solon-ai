@@ -26,7 +26,6 @@ import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.snack4.ONode;
 import org.noear.solon.Utils;
-import org.noear.solon.ai.AiSwitchable;
 import org.noear.solon.ai.chat.content.*;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
@@ -34,35 +33,24 @@ import org.noear.solon.ai.chat.message.UserMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.FunctionToolDesc;
-import org.noear.solon.ai.chat.tool.ToolProvider;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.chat.prompt.FunctionPrompt;
 import org.noear.solon.ai.chat.prompt.FunctionPromptDesc;
-import org.noear.solon.ai.chat.prompt.PromptProvider;
 import org.noear.solon.ai.chat.resource.FunctionResource;
 import org.noear.solon.ai.chat.resource.FunctionResourceDesc;
-import org.noear.solon.ai.chat.resource.ResourceProvider;
 import org.noear.solon.ai.mcp.McpChannel;
 import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.ai.chat.resource.ResourcePack;
-import org.noear.solon.core.Props;
 import org.noear.solon.core.util.Assert;
 import org.noear.solon.core.util.RunUtil;
 import org.noear.solon.data.cache.LocalCacheService;
 import org.noear.solon.data.util.StringMutexLock;
-import org.noear.solon.net.http.HttpSslSupplier;
-import org.noear.solon.net.http.HttpTimeout;
 import org.noear.solon.net.http.HttpUtilsBuilder;
-import org.noear.solon.net.http.HttpUtilsFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
 
-import java.io.Closeable;
-import java.io.IOException;
 import java.lang.reflect.Type;
-import java.net.InetSocketAddress;
-import java.net.Proxy;
 import java.net.URI;
 import java.time.Duration;
 import java.util.*;
@@ -71,37 +59,19 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * 旧协议（2025-11-25 及更早，有 initialize 握手与会话）Mcp 客户端提供者
+ * 旧协议（2025-11-25 及更早，有 initialize 握手与会话）Mcp 客户端（内部实现，由 {@link McpClientProvider} 按协议委托）
  *
- * <p>4.3 之前名为 {@code McpClientProvider}。现在的 {@link McpClientProvider} 是协商门面（缺省自动协商，
- * 实际说旧协议时委托给本类）；需要直接使用旧协议专属能力（如 sampling、roots、logging、心跳重连）、
- * 且确定服务端只说旧协议时再用本类。</p>
- *
- * <pre>{@code
- * LegacyMcpClientProvider toolProvider = LegacyMcpClientProvider.builder()
- *                 .channel(McpChannel.STREAMABLE)
- *                 .url("http://localhost:8081/mcp")
- *                 .build();
- *
- * ChatModel chatModel = ChatModel.of("http://127.0.0.1:11434/api/chat")
- *                 .model("deepseek-v3")
- *                 .defaultToolsAdd(toolProvider)
- *                 .build();
- *
- * ChatResponse resp = chatModel.prompt("杭州天气和北京降雨量如何？")
- *                 .call();
- * }</pre>
+ * <p>即 4.3 之前的 {@code McpClientProvider} 实现。</p>
  *
  * @author noear
- * @since 3.1（4.3 由 McpClientProvider 改名）
+ * @since 3.1
  */
-public class LegacyMcpClientProvider implements McpProvider {
+class LegacyMcpClientProvider implements McpProvider {
     static final Logger log = LoggerFactory.getLogger(LegacyMcpClientProvider.class);
 
     private final ReentrantLock LOCKER = new ReentrantLock();
@@ -163,21 +133,7 @@ public class LegacyMcpClientProvider implements McpProvider {
         }
     }
 
-    /**
-     * 用于支持注入
-     */
-    public LegacyMcpClientProvider(Properties clientProps) {
-        this(Props.from(clientProps).bindTo(new McpClientProperties()));
-    }
-
-    /**
-     * 用于简单构建
-     */
-    public LegacyMcpClientProvider(String url) {
-        this(new McpClientProperties().then(p -> p.setUrl(url)));
-    }
-
-    public LegacyMcpClientProvider(McpClientProperties clientProps) {
+    LegacyMcpClientProvider(McpClientProperties clientProps) {
         if (Utils.isEmpty(clientProps.getChannel())) {
             throw new IllegalArgumentException("The channel is required");
         }
@@ -1019,195 +975,5 @@ public class LegacyMcpClientProvider implements McpProvider {
         }
 
         return promptList;
-    }
-
-    /// /////////////////////////////
-
-    public static Builder builder() {
-        return new Builder();
-    }
-
-    public static class Builder {
-        private McpClientProperties props = new McpClientProperties();
-
-        // for mcp
-
-        public Builder name(String name) {
-            props.setName(name);
-            return this;
-        }
-
-        public Builder version(String version) {
-            props.setVersion(version);
-            return this;
-        }
-
-        /**
-         * 服务描述（给人和模型看的功能说明）
-         *
-         * @since 4.2.0
-         */
-        public Builder description(String description) {
-            props.setDescription(description);
-            return this;
-        }
-
-        public Builder channel(String channel) {
-            props.setChannel(channel);
-            return this;
-        }
-
-        public Builder requestTimeout(Duration requestTimeout) {
-            props.setRequestTimeout(requestTimeout);
-            return this;
-        }
-
-        public Builder initializationTimeout(Duration initializationTimeout) {
-            props.setInitializationTimeout(initializationTimeout);
-            return this;
-        }
-
-        public Builder heartbeatInterval(Duration heartbeatInterval) {
-            props.setHeartbeatInterval(heartbeatInterval);
-            return this;
-        }
-
-        public Builder cacheSeconds(int cacheSeconds) {
-            props.setCacheSeconds(cacheSeconds);
-            return this;
-        }
-
-        public Builder customize(Consumer<McpClient.AsyncSpec> clientCustomizer) {
-            props.setClientCustomizer(clientCustomizer);
-            return this;
-        }
-
-        // for http
-
-        public Builder url(String url) {
-            props.setUrl(url);
-            return this;
-        }
-
-
-        public Builder header(String name, String value) {
-            props.getHeaders().put(name, value);
-            return this;
-        }
-
-        public Builder headers(Map<String, String> headers) {
-            if (Utils.isNotEmpty(headers)) {
-                props.getHeaders().putAll(headers);
-            }
-            return this;
-        }
-
-        public Builder timeout(Duration duration) {
-            props.setTimeout(duration);
-            return this;
-        }
-
-        public Builder httpTimeout(HttpTimeout httpTimeout) {
-            props.setHttpTimeout(httpTimeout);
-            return this;
-        }
-
-        public Builder httpProxy(Proxy httpProxy) {
-            props.setHttpProxy(httpProxy);
-            return this;
-        }
-
-        public Builder httpProxy(String host, int port) {
-            return httpProxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(host, port)));
-        }
-
-        public Builder httpSsl(HttpSslSupplier httpSslSupplier) {
-            props.setHttpSsl(httpSslSupplier);
-            return this;
-        }
-
-        public Builder httpFactory(HttpUtilsFactory httpUtilsFactory) {
-            props.setHttpFactory(httpUtilsFactory);
-            return this;
-        }
-
-        //for studio
-
-        public Builder command(String command) {
-            Assert.notNull(command, "The command can not be null");
-            props.setCommand(command);
-            return this;
-        }
-
-        public Builder args(String... args) {
-            Assert.notNull(args, "The args can not be null");
-            props.setArgs(Arrays.asList(args));
-            return this;
-        }
-
-        public Builder args(List<String> args) {
-            Assert.notNull(args, "The args can not be null");
-            props.setArgs(new ArrayList<>(args));
-            return this;
-        }
-
-        public Builder arg(String arg) {
-            Assert.notNull(arg, "The arg can not be null");
-            props.getArgs().add(arg);
-            return this;
-        }
-
-        public Builder env(Map<String, String> env) {
-            if (Utils.isNotEmpty(env)) {
-                props.getEnv().putAll(env);
-            }
-            return this;
-        }
-
-        public Builder addEnvVar(String key, String value) {
-            Assert.notNull(key, "The key can not be null");
-            Assert.notNull(value, "The value can not be null");
-            props.getEnv().put(key, value);
-            return this;
-        }
-
-        /// ////////////
-
-
-        /**
-         * 工具变更消费者
-         */
-        public Builder toolsChangeConsumer(Function<List<McpSchema.Tool>, Mono<Void>> toolsChangeConsumer) {
-            props.setToolsChangeConsumer(toolsChangeConsumer);
-            return this;
-        }
-
-        /**
-         * 资源变更消费者
-         */
-        public Builder resourcesChangeConsumer(Function<List<McpSchema.Resource>, Mono<Void>> resourcesChangeConsumer) {
-            props.setResourcesChangeConsumer(resourcesChangeConsumer);
-            return this;
-        }
-
-        /**
-         * 资源更新消费者
-         */
-        public Builder resourcesUpdateConsumer(Function<List<McpSchema.ResourceContents>, Mono<Void>> resourcesUpdateConsumer) {
-            props.setResourcesUpdateConsumer(resourcesUpdateConsumer);
-            return this;
-        }
-
-        /**
-         * 提示语变更消费者
-         */
-        public Builder promptsChangeConsumer(Function<List<McpSchema.Prompt>, Mono<Void>> promptsChangeConsumer) {
-            props.setPromptsChangeConsumer(promptsChangeConsumer);
-            return this;
-        }
-
-        public LegacyMcpClientProvider build() {
-            return new LegacyMcpClientProvider(props);
-        }
     }
 }

@@ -16,6 +16,14 @@
 package org.noear.solon.ai.mcp.client;
 
 import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.modern.McpSchema.ElicitFormRequest;
+import io.modelcontextprotocol.modern.McpSchema.ElicitUrlRequest;
+import io.modelcontextprotocol.modern.McpSchema.ProgressParams;
+import io.modelcontextprotocol.modern.client.McpClient.SyncBuilder;
+import io.modelcontextprotocol.modern.client.McpSyncElicitationHandler;
+import io.modelcontextprotocol.modern.client.SubscriptionEvent;
+import io.modelcontextprotocol.modern.client.transport.WebRxModernClientTransport.RequestCustomizer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.solon.ai.util.ProxyDesc;
 import org.noear.solon.annotation.Alias;
@@ -31,6 +39,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Mcp 客户端属性
@@ -63,10 +72,7 @@ public class McpClientProperties {
     private String type;
 
     /**
-     * 协议（legacy、modern 或 auto；不填为 auto：先探测新协议 2026-07-28，不支持时回退旧协议）
-     *
-     * <p>只有 {@link McpClientProvider}（协商门面）读取；{@link LegacyMcpClientProvider}、
-     * {@link ModernMcpClientProvider} 各自固定协议，忽略此项。</p>
+     * 协议（legacy、modern 或 auto；不填为 auto：先探测新协议 2026-07-28，不支持时回退旧协议；sse 通道固定为 legacy）
      *
      * @since 4.3
      */
@@ -141,6 +147,27 @@ public class McpClientProperties {
     private int cacheSeconds = 30; // Default timeout
 
     /**
+     * 一次完整调用的超时（新协议：含多轮往返与等待用户输入；默认不限）
+     *
+     * @since 4.3
+     */
+    private Duration callTimeout;
+
+    /**
+     * 是否保持 subscriptions/listen 监听（新协议：服务端变更时自动失效本地列表缓存）
+     *
+     * @since 4.3
+     */
+    private boolean listen;
+
+    /**
+     * 监听断开后的重连间隔（新协议）
+     *
+     * @since 4.3
+     */
+    private Duration listenRetryInterval = Duration.ofSeconds(5);
+
+    /**
      * 服务端参数（用于 stdio）
      *
      * @deprecated 3.5
@@ -172,6 +199,15 @@ public class McpClientProperties {
     private transient Function<List<McpSchema.Resource>, Mono<Void>> resourcesChangeConsumer;
     private transient Function<List<McpSchema.ResourceContents>, Mono<Void>> resourcesUpdateConsumer;
     private transient Function<List<McpSchema.Prompt>, Mono<Void>> promptsChangeConsumer;
+
+    //新协议（2026-07-28）专属，只在实际使用新协议时生效
+    private transient McpSyncElicitationHandler<ElicitFormRequest> formElicitation;
+    private transient McpSyncElicitationHandler<ElicitUrlRequest> urlElicitation;
+    private transient Consumer<ProgressParams> progress;
+    private transient Supplier<McpTransportContext> transportContextProvider;
+    private final transient List<RequestCustomizer> requestCustomizers = new ArrayList<>();
+    private transient Consumer<SubscriptionEvent> changeListener;
+    private transient Consumer<SyncBuilder> modernClientCustomizer;
 
 
     public McpClientProperties() {
@@ -355,6 +391,50 @@ public class McpClientProperties {
     }
 
     /**
+     * @since 4.3
+     */
+    public Duration getCallTimeout() {
+        return callTimeout;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public void setCallTimeout(Duration callTimeout) {
+        this.callTimeout = callTimeout;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public boolean isListen() {
+        return listen;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public void setListen(boolean listen) {
+        this.listen = listen;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public Duration getListenRetryInterval() {
+        return listenRetryInterval;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public void setListenRetryInterval(Duration listenRetryInterval) {
+        if (listenRetryInterval != null) {
+            this.listenRetryInterval = listenRetryInterval;
+        }
+    }
+
+    /**
      * @deprecated 3.5 {@link #getCommand()}
      */
     @Deprecated
@@ -371,7 +451,8 @@ public class McpClientProperties {
     }
 
 
-    /// ////////////
+    /// ///////////////////////
+    /// for studio
 
     public String getCommand() {
         if (serverParameters != null) {
@@ -452,6 +533,102 @@ public class McpClientProperties {
 
     public Function<List<McpSchema.Prompt>, Mono<Void>> getPromptsChangeConsumer() {
         return promptsChangeConsumer;
+    }
+
+    /// ///////////////////////
+    /// for modern
+
+    /**
+     * 表单式 elicitation 处理器（新协议：服务端要求用户填写表单时调用，回答后自动重发同一请求）
+     *
+     * @since 4.3
+     */
+    public void setFormElicitation(McpSyncElicitationHandler<ElicitFormRequest> formElicitation) {
+        this.formElicitation = formElicitation;
+    }
+
+    public McpSyncElicitationHandler<ElicitFormRequest> getFormElicitation() {
+        return formElicitation;
+    }
+
+    /**
+     * URL 式 elicitation 处理器（新协议：服务端要求用户打开链接时调用）
+     *
+     * @since 4.3
+     */
+    public void setUrlElicitation(McpSyncElicitationHandler<ElicitUrlRequest> urlElicitation) {
+        this.urlElicitation = urlElicitation;
+    }
+
+    public McpSyncElicitationHandler<ElicitUrlRequest> getUrlElicitation() {
+        return urlElicitation;
+    }
+
+    /**
+     * 进度监听（新协议）
+     *
+     * @since 4.3
+     */
+    public void setProgress(Consumer<ProgressParams> progress) {
+        this.progress = progress;
+    }
+
+    public Consumer<ProgressParams> getProgress() {
+        return progress;
+    }
+
+    /**
+     * 调用身份（传输上下文）提供者（新协议；配合请求定制器把身份写入请求头）
+     *
+     * @since 4.3
+     */
+    public void setTransportContextProvider(Supplier<McpTransportContext> transportContextProvider) {
+        this.transportContextProvider = transportContextProvider;
+    }
+
+    public Supplier<McpTransportContext> getTransportContextProvider() {
+        return transportContextProvider;
+    }
+
+    /**
+     * 添加请求定制器（新协议，仅 http；如按调用身份添加鉴权头）
+     *
+     * @since 4.3
+     */
+    public void addRequestCustomizer(RequestCustomizer customizer) {
+        if (customizer != null) {
+            requestCustomizers.add(customizer);
+        }
+    }
+
+    public List<RequestCustomizer> getRequestCustomizers() {
+        return requestCustomizers;
+    }
+
+    /**
+     * 变更事件监听（新协议，需 listen=true）
+     *
+     * @since 4.3
+     */
+    public void setChangeListener(Consumer<SubscriptionEvent> changeListener) {
+        this.changeListener = changeListener;
+    }
+
+    public Consumer<SubscriptionEvent> getChangeListener() {
+        return changeListener;
+    }
+
+    /**
+     * 新协议 SDK 客户端构建定制
+     *
+     * @since 4.3
+     */
+    public void setModernClientCustomizer(Consumer<SyncBuilder> modernClientCustomizer) {
+        this.modernClientCustomizer = modernClientCustomizer;
+    }
+
+    public Consumer<SyncBuilder> getModernClientCustomizer() {
+        return modernClientCustomizer;
     }
 
     /// ///////////////////////

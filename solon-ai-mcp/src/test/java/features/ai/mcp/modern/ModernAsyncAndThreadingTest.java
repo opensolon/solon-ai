@@ -18,7 +18,7 @@ import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.ai.mcp.client.McpClientProvider;
 import org.noear.solon.ai.mcp.client.McpClientProviders;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
-import org.noear.solon.ai.mcp.client.ModernMcpClientProvider;
+import org.noear.solon.ai.mcp.client.McpClientTestAccess;
 import org.noear.solon.ai.mcp.server.McpServerEndpointProvider;
 import org.noear.solon.annotation.Param;
 import org.noear.solon.test.SolonTest;
@@ -50,8 +50,8 @@ public class ModernAsyncAndThreadingTest {
 
     static McpServerEndpointProvider asyncEndpoint;
     static McpServerEndpointProvider blockingEndpoint;
-    static ModernMcpClientProvider asyncClient;
-    static ModernMcpClientProvider blockingClient;
+    static McpClientProvider asyncClient;
+    static McpClientProvider blockingClient;
 
     /**
      * 返回异步结果（Mono 在 Reactor 的 parallel 线程上完成；CompletableFuture 在普通线程池上完成）
@@ -93,8 +93,8 @@ public class ModernAsyncAndThreadingTest {
         asyncEndpoint = buildEndpoint("modern-async", "/modern-async/mcp", false);
         blockingEndpoint = buildEndpoint("modern-async-blocking", "/modern-async-blocking/mcp", true);
 
-        asyncClient = ModernMcpClientProvider.builder().url(ASYNC_URL).build();
-        blockingClient = ModernMcpClientProvider.builder().url(BLOCKING_URL).build();
+        asyncClient = McpClientProvider.builder().url(ASYNC_URL).protocol(McpProtocol.MODERN).build();
+        blockingClient = McpClientProvider.builder().url(BLOCKING_URL).protocol(McpProtocol.MODERN).build();
     }
 
     @AfterAll
@@ -127,7 +127,7 @@ public class ModernAsyncAndThreadingTest {
 
     @Test
     public void mono_tool() {
-        for (ModernMcpClientProvider client : new ModernMcpClientProvider[]{asyncClient, blockingClient}) {
+        for (McpClientProvider client : new McpClientProvider[]{asyncClient, blockingClient}) {
             ToolResult result = client.callTool("monoTool", Collections.singletonMap("name", "solon"));
             assertFalse(result.isError(), result.getContent());
             assertEquals("mono:solon", result.getContent());
@@ -136,7 +136,7 @@ public class ModernAsyncAndThreadingTest {
 
     @Test
     public void future_tool() {
-        for (ModernMcpClientProvider client : new ModernMcpClientProvider[]{asyncClient, blockingClient}) {
+        for (McpClientProvider client : new McpClientProvider[]{asyncClient, blockingClient}) {
             ToolResult result = client.callTool("futureTool", Collections.emptyMap());
             assertFalse(result.isError(), result.getContent());
             assertEquals("future", result.getContent());
@@ -189,7 +189,7 @@ public class ModernAsyncAndThreadingTest {
         McpClientProvider provider = McpClientProviders.fromMcpServer(params);
         try {
             assertEquals(McpProtocol.MODERN, provider.getProtocol());
-            assertTrue(provider.getDelegate() instanceof ModernMcpClientProvider);
+            assertEquals(McpClientTestAccess.MODERN, McpClientTestAccess.delegateKind(provider));
             assertEquals("future", provider.callTool("futureTool", Collections.emptyMap()).getContent());
 
             //旧协议专属能力：说新协议时明确拒绝

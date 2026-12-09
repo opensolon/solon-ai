@@ -10,7 +10,8 @@ import io.modelcontextprotocol.modern.client.McpSyncClient;
 import io.modelcontextprotocol.modern.client.SubscriptionEvent;
 import io.modelcontextprotocol.modern.client.transport.WebRxModernClientTransport;
 import org.noear.solon.ai.chat.ChatModel;
-import org.noear.solon.ai.mcp.client.ModernMcpClientProvider;
+import org.noear.solon.ai.mcp.McpProtocol;
+import org.noear.solon.ai.mcp.client.McpClientProvider;
 
 import java.util.Collections;
 
@@ -30,11 +31,12 @@ public class ModernClientDemo {
     }
 
     /**
-     * 用法1：ModernMcpClientProvider（与 LegacyMcpClientProvider 用法一致，可直接给 ChatModel 当工具源；不确定协议时用 McpClientProvider 自动协商）
+     * 用法1：McpClientProvider（可直接给 ChatModel 当工具源；不写 protocol 时自动协商，这里固定新协议）
      */
     static void demo1_provider() throws Exception {
-        ModernMcpClientProvider mcpClient = ModernMcpClientProvider.builder()
+        McpClientProvider mcpClient = McpClientProvider.builder()
                 .url(URL)
+                .protocol(McpProtocol.MODERN)
                 .header("user", "noear")
                 //服务端需要用户确认时（多轮往返），由该处理器回答
                 .formElicitation(request -> {
@@ -89,7 +91,7 @@ public class ModernClientDemo {
      * 用法3：监听服务端变更（subscriptions/listen）
      */
     static void demo3_listen() throws InterruptedException {
-        ModernMcpClientProvider mcpClient = ModernMcpClientProvider.builder()
+        McpClientProvider mcpClient = McpClientProvider.builder()
                 .url(URL)
                 .listen(true)
                 .changeListener(event -> {
@@ -98,6 +100,9 @@ public class ModernClientDemo {
                     }
                 })
                 .build();
+
+        //自动协商（第一次使用时完成）；listen 只在实际使用新协议时生效
+        mcpClient.getTools();
 
         try {
             Thread.sleep(3000);

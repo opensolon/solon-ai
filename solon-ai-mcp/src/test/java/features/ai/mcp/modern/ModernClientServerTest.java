@@ -10,7 +10,7 @@ import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.FunctionToolDesc;
 import org.noear.solon.ai.mcp.client.McpClientProvider;
-import org.noear.solon.ai.mcp.client.ModernMcpClientProvider;
+import org.noear.solon.ai.mcp.client.McpClientTestAccess;
 import org.noear.solon.ai.mcp.McpChannel;
 import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.ai.mcp.server.McpServerEndpointProvider;
@@ -38,8 +38,9 @@ public class ModernClientServerTest {
     static final String MODERN_URL = "http://localhost:8083/modern/mcp";
     static final String LEGACY_URL = "http://localhost:8083/legacy/mcp";
 
-    static ModernMcpClientProvider modernClient = ModernMcpClientProvider.builder()
+    static McpClientProvider modernClient = McpClientProvider.builder()
             .url(MODERN_URL)
+            .protocol(McpProtocol.MODERN)
             .header("user", "noear")
             .cacheSeconds(0)
             //服务端请求用户确认时（MRTR），由该处理器回答
@@ -108,8 +109,9 @@ public class ModernClientServerTest {
 
     @Test
     public void mrtr_without_handler_fails() {
-        ModernMcpClientProvider noHandler = ModernMcpClientProvider.builder()
+        McpClientProvider noHandler = McpClientProvider.builder()
                 .url(MODERN_URL)
+                .protocol(McpProtocol.MODERN)
                 .build();
 
         try {
@@ -159,8 +161,9 @@ public class ModernClientServerTest {
     public void runtime_add_tool_with_listen() throws Exception {
         List<SubscriptionEvent> events = new CopyOnWriteArrayList<>();
 
-        ModernMcpClientProvider listener = ModernMcpClientProvider.builder()
+        McpClientProvider listener = McpClientProvider.builder()
                 .url(MODERN_URL)
+                .protocol(McpProtocol.MODERN)
                 .listen(true)
                 .changeListener(events::add)
                 .build();
@@ -211,12 +214,13 @@ public class ModernClientServerTest {
 
         endpoint.postStart();
 
-        ModernMcpClientProvider client = ModernMcpClientProvider.builder()
+        McpClientProvider client = McpClientProvider.builder()
                 .url("http://localhost:8083/modern-blocking/mcp")
+                .protocol(McpProtocol.MODERN)
                 .build();
 
         try {
-            McpSchema.ListToolsResult listed = client.getClient().tools().list();
+            McpSchema.ListToolsResult listed = McpClientTestAccess.modernClient(client).tools().list();
             assertEquals(60_000L, listed.ttlMs());
             assertEquals(McpSchema.CacheScope.PUBLIC, listed.cacheScope());
 

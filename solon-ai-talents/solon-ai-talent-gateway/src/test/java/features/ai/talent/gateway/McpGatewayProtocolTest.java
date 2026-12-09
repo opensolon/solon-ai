@@ -21,11 +21,9 @@ import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.FunctionToolDesc;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.mcp.McpProtocol;
-import org.noear.solon.ai.mcp.client.LegacyMcpClientProvider;
 import org.noear.solon.ai.mcp.client.McpClientProperties;
 import org.noear.solon.ai.mcp.client.McpClientProvider;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
-import org.noear.solon.ai.mcp.client.ModernMcpClientProvider;
 import org.noear.solon.ai.talents.gateway.McpGatewayTalent;
 
 import java.util.Collection;
@@ -94,15 +92,12 @@ public class McpGatewayProtocolTest {
         McpClientProvider auto = talent.getMcpServer("remote");
         assertEquals(McpProtocol.AUTO, auto.getProtocolMode(), "protocol 不填即自动协商");
         assertNull(auto.getProtocol(), "停用时只登记、不协商");
-        assertNull(auto.getDelegate());
 
         talent.addMcpServer("pinned-legacy", remote(McpProtocol.LEGACY));
-        assertEquals(McpProtocol.LEGACY, talent.getMcpServer("pinned-legacy").getProtocol());
-        assertTrue(talent.getMcpServer("pinned-legacy").getDelegate() instanceof LegacyMcpClientProvider);
+        assertEquals(McpProtocol.LEGACY, talent.getMcpServer("pinned-legacy").getProtocol(), "显式协议在构建时确定");
 
         talent.addMcpServer("pinned-modern", remote(McpProtocol.MODERN));
         assertEquals(McpProtocol.MODERN, talent.getMcpServer("pinned-modern").getProtocol());
-        assertTrue(talent.getMcpServer("pinned-modern").getDelegate() instanceof ModernMcpClientProvider);
 
         talent.addMcpServer("bad", remote("v9"));
         assertNull(talent.getMcpServer("bad"), "无法识别的 protocol：创建失败，不登记");
