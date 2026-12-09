@@ -33,6 +33,7 @@ import org.noear.solon.ai.chat.source.SearchResult;
 import org.noear.solon.ai.chat.content.ImageBlock;
 import org.noear.solon.ai.chat.content.TextBlock;
 import org.noear.solon.ai.chat.content.VideoBlock;
+import org.noear.solon.ai.chat.tool.ToolCallIdNormalizer;
 import org.noear.solon.ai.chat.tool.ToolCallJsonSanitizer;
 import org.noear.solon.net.http.HttpUtils;
 
@@ -181,6 +182,12 @@ public class DashscopeChatDialect extends AbstractChatDialect {
                     }
                 }
             });
+
+            // 切换方言后历史里的调用 id 可能缺失：补齐并保持与结果配对（合规的原样保留）
+            ToolCallIdNormalizer toolCallIds = createToolCallIdNormalizer(config);
+            if (toolCallIds != null) {
+                normalizeToolCallIds(n.get("input").get("messages"), toolCallIds);
+            }
 
             n.set("stream", isStream);
 

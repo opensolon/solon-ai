@@ -37,6 +37,7 @@ import org.noear.solon.ai.harness.scope.InputScope;
 import org.noear.solon.ai.agent.react.RunEndEvent;
 import org.noear.solon.ai.agent.react.task.ToolExchanger;
 import org.noear.solon.ai.annotation.ToolMapping;
+import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.ChatSession;
 import org.noear.solon.ai.chat.message.AssistantMessage;
@@ -1821,6 +1822,8 @@ public class TaskTalent extends AbsTalent {
         private final boolean background;
         private final String cwd;
         private final String sessionId;
+        /** 提示词缓存的亲和标识：沿用父代理的（父代理没有时取父会话），整棵任务树共用一个缓存键 */
+        private final String cacheAffinity;
         /** 父代理本次生效的技能 / MCP 视野（子代理没有声明自己的技能 / MCP 时继承，否则父子行为不一致） */
         private final List<String> skillsSelected;
         private final List<String> mcpsSelected;
@@ -1855,6 +1858,8 @@ public class TaskTalent extends AbsTalent {
             this.background = background;
             this.cwd = cwd;
             this.sessionId = sessionId;
+            Object parentAffinity = parentTrace.getOptions().getToolContext().get(CacheControl.ATTR_CACHE_AFFINITY);
+            this.cacheAffinity = parentAffinity == null ? sessionId : String.valueOf(parentAffinity);
             // 在调用线程里只解析一次：后台任务在 worker 线程里跑，取不到父代理的请求上下文
             this.skillsSelected = SkillTalent.getSelected(parentTrace.getOptions().getToolContext());
             this.mcpsSelected = McpGatewayTalent.getSelected(parentTrace.getOptions().getToolContext());
@@ -2060,6 +2065,10 @@ public class TaskTalent extends AbsTalent {
 
                 request.session(session).options(o -> {
                     o.toolContextPut(HarnessEngine.ATTR_CWD, ctx.cwd);
+                    // 子代理与父会话共用提示词缓存键（OpenAI 官方端点缺省按会话生成）
+                    if (ctx.cacheAffinity != null) {
+                        o.toolContextPut(CacheControl.ATTR_CACHE_AFFINITY, ctx.cacheAffinity);
+                    }
                     ctx.applyScope(o, plan.ownSkills, plan.ownMcps);
 
                     for (HarnessExtension extension : engine.getExtensions()) {

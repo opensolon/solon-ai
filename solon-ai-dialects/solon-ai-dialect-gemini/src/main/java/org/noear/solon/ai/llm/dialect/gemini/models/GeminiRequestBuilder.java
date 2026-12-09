@@ -73,6 +73,10 @@ public class GeminiRequestBuilder {
      * @return 符合 Gemini API 规范的 JSON 字符串
      */
     public ONode build(ChatConfig config, ChatOptions options, List<ChatMessage> messages, boolean isStream) {
+        // 历史里其他模型产生的思考签名不能回放（同一模型时原样返回，请求字节不变）
+        messages = GeminiMessageStateSupport.filterForTarget(messages, config,
+                GeminiMessageStateSupport.GENERATE_CONTENT_PROTOCOL_ID);
+
         ONode root = new ONode();
 
         // cachedContent: Google Gemini 显式 Context Caching（针对超长上下文/系统知识库）
@@ -99,6 +103,11 @@ public class GeminiRequestBuilder {
             if (isSkippableThinkingOnlyMessage(m1) == false) {
                 contentsNode.add(buildMessageNode(m1));
             }
+        }
+
+        // Gemini 3+ 校验调用的思考签名：其他模型产生的调用没有签名，补官方占位值
+        if (GeminiMessageStateSupport.requiresThoughtSignature(config)) {
+            applySignaturePlaceholders(contentsNode);
         }
 
         Object reasoningEffort = null;
@@ -368,6 +377,39 @@ public class GeminiRequestBuilder {
                 }
             }
         });
+    }
+
+    /**
+     * 给没有签名的调用补占位签名：每条 model 消息里，在第一个带签名的调用之前的无签名调用都补上
+     * （本模型产生的并行调用只有第一个带签名，其后的不补）。只补缺失的，已有签名不动。
+     *
+     * @since 4.3.0
+     */
+    static void applySignaturePlaceholders(ONode contentsNode) {
+        if (contentsNode == null || contentsNode.isArray() == false) {
+            return;
+        }
+        for (ONode content : contentsNode.getArray()) {
+            if ("model".equals(content.get("role").getString()) == false) {
+                continue;
+            }
+            ONode parts = content.getOrNull("parts");
+            if (parts == null || parts.isArray() == false) {
+                continue;
+            }
+            boolean hasSigned = false;
+            for (ONode part : parts.getArray()) {
+                if (part.getOrNull("functionCall") == null) {
+                    continue;
+                }
+                ONode signature = part.getOrNull("thoughtSignature");
+                if (signature != null && Utils.isNotEmpty(signature.getString())) {
+                    hasSigned = true;
+                } else if (hasSigned == false) {
+                    part.set("thoughtSignature", GeminiMessageStateSupport.SKIP_THOUGHT_SIGNATURE_VALIDATOR);
+                }
+            }
+        }
     }
 
     /**

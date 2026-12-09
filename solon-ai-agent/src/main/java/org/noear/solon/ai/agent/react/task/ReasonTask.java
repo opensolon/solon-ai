@@ -179,6 +179,7 @@ public class ReasonTask {
 
         if (response.getUsage() != null) {
             trace.getMetrics().addUsage(response.getUsage());
+            logCacheUsage(trace, response);
         }
 
         // 触发推理审计事件（传递原始消息对象）
@@ -482,6 +483,25 @@ public class ReasonTask {
                 ChatEventGroup.SERVER_TOOL,
                 ChatEventGroup.MEDIA,
                 ChatEventGroup.SAFETY);
+    }
+
+    /** 会话里上一次推理所用的模型（只用于缓存命中观测，不落盘） */
+    private static final String ATTR_LAST_MODEL = "__reason_last_model";
+
+    /**
+     * 缓存命中观测（调试日志）：模型、命中率、是否换模型后的第一个请求。
+     * 换模型后第一个请求不命中是正常的（缓存按模型区分），第二个请求起应当回升。
+     */
+    private static void logCacheUsage(ReActTrace trace, ChatResponse response) {
+        if (LOG.isDebugEnabled() == false || trace.getSession() == null) {
+            return;
+        }
+
+        String model = response.getModel() == null ? "" : response.getModel();
+        Object last = trace.getSession().attrs().put(ATTR_LAST_MODEL, model);
+        boolean switched = last != null && model.equals(String.valueOf(last)) == false;
+        LOG.debug("ReActAgent [{}] usage: model={}, cacheRate={}, firstAfterModelSwitch={}",
+                trace.getAgentName(), model, response.getUsage().getCacheRate(), switched);
     }
 
     private ChatRequestDesc buildRequest(ReActTrace trace, List<ChatMessage> messages, boolean lastTurn) {

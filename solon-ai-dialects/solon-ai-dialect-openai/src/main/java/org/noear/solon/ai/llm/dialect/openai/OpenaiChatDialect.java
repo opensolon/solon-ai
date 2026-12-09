@@ -26,6 +26,7 @@ import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.tool.ToolCallBuilder;
+import org.noear.solon.ai.chat.tool.ToolCallIdNormalizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -171,6 +172,19 @@ public class OpenaiChatDialect extends AbstractChatDialect {
     @Override
     public boolean matched(ChatConfig config) {
         return false;
+    }
+
+    /**
+     * OpenAI 官方 Chat Completions 另限调用 id 最长 40 位（切换方言后历史里可能超长）；
+     * 其他 OpenAI 兼容服务只补齐缺失的 id（见父类）。
+     */
+    @Override
+    protected ToolCallIdNormalizer createToolCallIdNormalizer(ChatConfig config) {
+        String apiUrl = config == null || config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+        if (apiUrl.contains("api.openai.com")) {
+            return new ToolCallIdNormalizer(false, 40, true);
+        }
+        return super.createToolCallIdNormalizer(config);
     }
 
     @Override

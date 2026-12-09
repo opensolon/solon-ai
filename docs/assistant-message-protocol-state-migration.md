@@ -415,3 +415,13 @@ getContentRaw() == null
 - `contentRaw`、`toolCallsRaw`、`searchResultsRaw`、`reasoningFieldName` 与 `ToolCall.thoughtSignature` 的 Bean 字段及读取 API 仍处于兼容保留期；raw 全参构造 API 不在保留范围内。
 - Citation 当前只统一稳定公共字段；供应商位置、页码、文件 ID、annotation index 等继续保留在事件 attrs/raw 或 protocol state，待有足够跨协议共性后再演进，避免过早扩张核心模型。
 - 不宣称 Maven 全仓外部服务型测试全部通过；Redis、远程 Embedding 等环境依赖测试应在具备相应服务的环境执行。
+
+## 13. 按产生者回放（4.3.0）
+
+协议命名空间只隔离了"不同协议"。同一协议下换厂商或换模型（如官方 Claude 与各家 Anthropic 兼容端点、同一端点的两个模型），签名、加密推理、服务端工具块原样回放会被拒或返回空响应。4.3.0 起：
+
+- `AssistantMessage.origin`（`MessageOrigin`：提供者、接口地址的主机与路径、模型）由累积器按发出请求时的配置写入，未配置模型时为 null；随消息持久化，不参与语义摘要。
+- 方言构建请求前调用 `ProtocolStateReplay.filter(...)`：同一模型或产生者未知原样保留（请求字节不变）；同一端点换模型只留端点级的键；换端点去掉全部键但保留空状态（避免转读旧字段）。只复制需要改动的消息。
+- 端点级的键：Anthropic 为服务端工具块、容器；Responses 为 message 分段与 phase；Gemini 无。其余一律视为模型级。
+- 配套：工具调用 id 按目标规则改写或补齐（`ToolCallIdNormalizer`，合规的不动）；Gemini 3+ 给无签名调用补 `skip_thought_signature_validator`（generateContent 与 Interactions）；Responses 不再把其他模型的思考写成无 id 的 reasoning 项（DeepSeek 除外，选项 `responses_foreign_reasoning_replay`）；Anthropic 兼容端点中接受空签名的（Kimi、MiniMax、Qwen、MiMo）以空签名回放无签名思考（选项 `anthropic_thinking_require_signature`）。
+- 回归：`solon-ai` 的 `features.ai.dialect.DialectPrefixStabilityTest`（前缀稳定，改动前后都通过）与 `DialectSwitchCompatTest`（跨模型、跨端点、调用 id）。

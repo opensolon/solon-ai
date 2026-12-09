@@ -111,6 +111,23 @@ public class MessageProtocolState implements Serializable {
         return copy;
     }
 
+    /**
+     * 创建只替换协议数据的副本（版本与语义摘要不变）。
+     * <p>供目标方言去掉不能回放的键；消息语义没有变化，原摘要仍然有效。</p>
+     *
+     * @since 4.3.0
+     */
+    MessageProtocolState copyWithData(Map<String, Object> data) {
+        MessageProtocolState copy = new MessageProtocolState();
+        copy.version = version;
+        copy.semanticHash = semanticHash;
+        copy.data = deepCopyMap(data, false);
+        if (frozen || semanticHash != null) {
+            copy.freeze();
+        }
+        return copy;
+    }
+
     /** 创建供消息快照边界绑定语义摘要的可写副本。 */
     MessageProtocolState mutableCopy() {
         MessageProtocolState copy = new MessageProtocolState();

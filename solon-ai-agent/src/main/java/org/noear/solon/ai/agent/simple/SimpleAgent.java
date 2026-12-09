@@ -435,7 +435,7 @@ public class SimpleAgent implements Agent<SimpleRequest, SimpleResponse> {
                 return AssistantMessage.snapshot(
                         responseMessage.getThinking().trim(), "", null, null,
                         responseMessage.resolveSearchResults(), responseMessage.getCitations(), null,
-                        responseMessage.getMetadata());
+                        responseMessage.getMetadata(), responseMessage.getOrigin());
             }
 
             if (responseMessage.hasContent() && responseMessage.getMetadata().containsKey(Agent.META_AGENT)) {
@@ -455,7 +455,8 @@ public class SimpleAgent implements Agent<SimpleRequest, SimpleResponse> {
                             responseMessage.resolveSearchResults(),
                             responseMessage.getCitations(),
                             null,
-                            responseMessage.getMetadata());
+                            responseMessage.getMetadata(),
+                            responseMessage.getOrigin());
                 }
             }
 

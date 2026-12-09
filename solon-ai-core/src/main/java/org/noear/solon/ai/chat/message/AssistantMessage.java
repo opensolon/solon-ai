@@ -63,6 +63,11 @@ public class AssistantMessage extends ChatMessageBase<AssistantMessage> {
      * @since 4.1
      */
     private @Nullable Map<String, MessageProtocolState> protocolStates;
+    /**
+     * 产生者（发出请求时的提供者、接口地址与模型），供目标方言判断协议状态能否回放。
+     * @since 4.3.0
+     */
+    private @Nullable MessageOrigin origin;
 
     /**
      * 兼容旧版本的反序列化（同时包括：text 和 thinking）
@@ -158,7 +163,27 @@ public class AssistantMessage extends ChatMessageBase<AssistantMessage> {
                                              List<Citation> citations,
                                              Map<String, MessageProtocolState> protocolStates,
                                              Map<String, Object> metadata) {
+        return snapshot(text, thinking, toolCalls, blocks, searchResults, citations,
+                protocolStates, metadata, null);
+    }
+
+    /**
+     * 构造一个包含应用元数据与产生者的终态消息快照。
+     *
+     * @param origin 产生者（发出请求时的提供者、接口地址与模型；未知时为 null）
+     * @since 4.3.0
+     */
+    public static AssistantMessage snapshot(String text,
+                                             String thinking,
+                                             List<ToolCall> toolCalls,
+                                             List<ContentBlock> blocks,
+                                             List<SearchResult> searchResults,
+                                             List<Citation> citations,
+                                             Map<String, MessageProtocolState> protocolStates,
+                                             Map<String, Object> metadata,
+                                             @Nullable MessageOrigin origin) {
         AssistantMessage message = new AssistantMessage(text, thinking, toolCalls, blocks);
+        message.origin = origin;
         message.searchResults = copyList(searchResults);
         message.citations = copyList(citations);
         message.protocolStates = copyProtocolStates(protocolStates);
@@ -312,6 +337,61 @@ public class AssistantMessage extends ChatMessageBase<AssistantMessage> {
         }
 
         return state;
+    }
+
+    /**
+     * 产生者（发出请求时的提供者、接口地址与模型）；旧数据或未经请求产生的消息为 null。
+     *
+     * @since 4.3.0
+     */
+    public @Nullable MessageOrigin getOrigin() {
+        return origin;
+    }
+
+    /**
+     * 复制本消息，只替换指定协议的回放状态（其余字段原样保留）。
+     * <p>供目标方言在构建请求时去掉不能回放的协议数据；新状态应保持原语义摘要
+     * （见 {@link MessageProtocolState#copyWithData(Map)}），消息语义不变，摘要仍然匹配。
+     * 原消息不受影响。</p>
+     *
+     * @param protocol 协议标识
+     * @param state    新状态；为 null 时移除该协议状态
+     * @since 4.3.0
+     */
+    AssistantMessage withProtocolState(String protocol, @Nullable MessageProtocolState state) {
+        AssistantMessage copy = new AssistantMessage();
+        copy.blocks = blocks;
+        copy.toolCalls = toolCalls;
+        copy.text = text;
+        copy.thinking = thinking;
+        copy.searchResults = searchResults;
+        copy.citations = citations;
+        copy.origin = origin;
+        copy.content = content;
+        copy.toolCallsRaw = toolCallsRaw;
+        copy.searchResultsRaw = searchResultsRaw;
+        copy.contentRaw = contentRaw;
+        copy.reasoningFieldName = reasoningFieldName;
+        copy.createdAt = createdAt;
+        copy.metadata = copyMap(metadata);
+
+        Map<String, MessageProtocolState> states = new LinkedHashMap<>();
+        if (protocolStates != null) {
+            for (Map.Entry<String, MessageProtocolState> entry : protocolStates.entrySet()) {
+                if (entry.getValue() != null) {
+                    states.put(entry.getKey(), entry.getValue().copy());
+                }
+            }
+        }
+        if (protocol != null) {
+            if (state == null) {
+                states.remove(protocol);
+            } else {
+                states.put(protocol, state.copy());
+            }
+        }
+        copy.protocolStates = states.isEmpty() ? null : states;
+        return copy;
     }
 
     /** 是否有指定协议的回放状态。 */

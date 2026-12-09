@@ -16,7 +16,12 @@
 package org.noear.solon.ai.chat;
 
 import org.noear.solon.lang.NonNull;
+import org.noear.solon.lang.Nullable;
 import org.noear.solon.lang.Preview;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Map;
 
 /**
  * LLM Prompt Caching 缓存控制
@@ -41,6 +46,9 @@ import org.noear.solon.lang.Preview;
  *
  * // DeepSeek：设置 prompt_cache_key 缓存键
  * o.cacheControl(CacheControl.ofPromptKey("session:abc123:v1"));
+ *
+ * // 按会话区分缓存键：{session} 替换为会话标识的摘要（OpenAI 官方端点未配置缓存键时缺省即按会话）
+ * o.cacheControl(CacheControl.ofPromptKey("myapp:{session}"));
  * }</pre>
  *
  * @author noear
@@ -48,6 +56,21 @@ import org.noear.solon.lang.Preview;
  */
 @Preview("4.0")
 public class CacheControl {
+    /**
+     * 缓存键里的会话占位：发请求时替换为会话标识的摘要，每个会话用自己的缓存键
+     * （一个键上的请求过多时服务端会分流，命中率反而下降）
+     *
+     * @since 4.3.0
+     */
+    public static final String SESSION_PLACEHOLDER = "{session}";
+
+    /**
+     * 工具上下文里的缓存亲和标识（优先于会话标识）：子代理设为父会话的，与父会话共用缓存键
+     *
+     * @since 4.3.0
+     */
+    public static final String ATTR_CACHE_AFFINITY = "__cacheAffinity";
+
     // 缓存控制（Anthropic 风格）
     private String type;
 
@@ -134,5 +157,67 @@ public class CacheControl {
      */
     public String getPromptCacheKey() {
         return promptCacheKey;
+    }
+
+    /**
+     * 解析本次请求的 {@code prompt_cache_key}（供方言调用）。
+     *
+     * <ul>
+     *     <li>配置了缓存键：其中的 {@link #SESSION_PLACEHOLDER} 替换为会话摘要，其余原样；</li>
+     *     <li>没有配置、且 {@code defaultBySession} 为 true：用会话摘要作缓存键（每个会话一个键）；</li>
+     *     <li>其余返回 null（不发送）。</li>
+     * </ul>
+     *
+     * <p>会话取工具上下文里的 {@link #ATTR_CACHE_AFFINITY}，没有时取 {@code ChatSession.ATTR_SESSIONID}；
+     * 只发摘要，不暴露原始标识。</p>
+     *
+     * @param cacheControl     缓存控制（可为空）
+     * @param toolContext      工具上下文（可为空）
+     * @param defaultBySession 没有配置缓存键时是否按会话生成
+     * @since 4.3.0
+     */
+    public static @Nullable String resolvePromptCacheKey(@Nullable CacheControl cacheControl,
+                                                         @Nullable Map<String, Object> toolContext,
+                                                         boolean defaultBySession) {
+        String configured = cacheControl == null ? null : cacheControl.getPromptCacheKey();
+        String affinity = affinityOf(toolContext);
+
+        if (configured != null && configured.isEmpty() == false) {
+            if (affinity == null || configured.contains(SESSION_PLACEHOLDER) == false) {
+                return configured;
+            }
+            return configured.replace(SESSION_PLACEHOLDER, digest(affinity));
+        }
+
+        if (defaultBySession && affinity != null) {
+            return digest(affinity);
+        }
+
+        return null;
+    }
+
+    private static @Nullable String affinityOf(@Nullable Map<String, Object> toolContext) {
+        if (toolContext == null) {
+            return null;
+        }
+        Object value = toolContext.get(ATTR_CACHE_AFFINITY);
+        if (value == null || String.valueOf(value).isEmpty()) {
+            value = toolContext.get(ChatSession.ATTR_SESSIONID);
+        }
+        return value == null || String.valueOf(value).isEmpty() ? null : String.valueOf(value);
+    }
+
+    private static String digest(String text) {
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder buf = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                buf.append(Character.forDigit((bytes[i] >>> 4) & 0x0f, 16));
+                buf.append(Character.forDigit(bytes[i] & 0x0f, 16));
+            }
+            return buf.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to digest session id", e);
+        }
     }
 }

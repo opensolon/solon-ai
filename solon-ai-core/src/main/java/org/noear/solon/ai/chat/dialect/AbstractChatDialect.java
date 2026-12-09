@@ -34,6 +34,7 @@ import org.noear.solon.ai.chat.source.SearchResult;
 import org.noear.solon.ai.chat.content.ImageBlock;
 import org.noear.solon.ai.chat.content.TextBlock;
 import org.noear.solon.ai.chat.content.VideoBlock;
+import org.noear.solon.lang.Nullable;
 import org.noear.solon.net.http.HttpUtils;
 import org.noear.solon.net.http.impl.HttpSslSupplierAny;
 import org.slf4j.Logger;
@@ -834,6 +835,63 @@ public abstract class AbstractChatDialect implements ChatDialect {
     }
 
     /**
+     * 是否为 OpenAI 官方端点（{@code api.openai.com}）
+     *
+     * @since 4.3.0
+     */
+    protected static boolean isOpenAiOfficialEndpoint(@Nullable ChatConfig config) {
+        String apiUrl = config == null || config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+        return apiUrl.contains("api.openai.com");
+    }
+
+    /**
+     * 目标对工具调用 id 的要求（字符集、长度、是否必填）；返回 null 表示不改写。
+     * <p>缺省只补齐缺失的 id（Chat Completions 规范要求 {@code tool_calls[].id} 与 {@code tool_call_id}；
+     * 部分 Gemini、Ollama 产生的历史没有 id），不限字符集与长度。只改写不合规或缺失的 id，
+     * 合规的原样保留，同一段历史每次得到同样的结果。</p>
+     *
+     * @since 4.3.0
+     */
+    protected @Nullable ToolCallIdNormalizer createToolCallIdNormalizer(ChatConfig config) {
+        return new ToolCallIdNormalizer(false, 0, true);
+    }
+
+    /**
+     * 按请求顺序改写 Chat Completions 消息里的调用 id（{@code tool_calls[].id}）与结果 id（{@code tool_call_id}）。
+     *
+     * @since 4.3.0
+     */
+    protected void normalizeToolCallIds(@Nullable ONode messagesNode, ToolCallIdNormalizer ids) {
+        if (messagesNode == null || messagesNode.isArray() == false) {
+            return;
+        }
+
+        for (ONode msg : messagesNode.getArray()) {
+            ONode toolCalls = msg.getOrNull("tool_calls");
+            if (toolCalls != null && toolCalls.isArray() && toolCalls.getArray().isEmpty() == false) {
+                ids.beginCalls();
+                String seed = msg.toJson();
+                int index = 0;
+                for (ONode toolCall : toolCalls.getArray()) {
+                    ONode idNode = toolCall.getOrNull("id");
+                    String id = idNode == null ? null : idNode.getString();
+                    String written = ids.call(id, seed + ":" + index++);
+                    if (written != null && written.equals(id) == false) {
+                        toolCall.set("id", written);
+                    }
+                }
+            } else if ("tool".equals(msg.get("role").getString())) {
+                ONode idNode = msg.getOrNull("tool_call_id");
+                String id = idNode == null ? null : idNode.getString();
+                String written = ids.result(id);
+                if (written != null && written.equals(id) == false) {
+                    msg.set("tool_call_id", written);
+                }
+            }
+        }
+    }
+
+    /**
      * 是否可在请求回放时跳过纯思考消息。
      * <p>只有目标方言能把通用 thinking 重建为合法协议字段时才保留。应用 metadata、foreign state、
      * legacy raw 和源响应字段名都不能单独让无关目标产生空 assistant 消息。</p>
@@ -871,12 +929,20 @@ public abstract class AbstractChatDialect implements ChatDialect {
                 }
             });
 
+            // 切换方言后历史里的调用 id 可能不合目标的规范（或缺失）：按目标规则改写并保持与结果配对
+            ToolCallIdNormalizer toolCallIds = createToolCallIdNormalizer(config);
+            if (toolCallIds != null) {
+                normalizeToolCallIds(n.get("messages"), toolCallIds);
+            }
+
             n.set("stream", isStream);
 
             // ⭐ 支持 prompt_cache_key（OpenAI 兼容协议字段，DeepSeek 等提供商使用此键复用前缀缓存）
-            CacheControl cacheControl = options.cacheControl();
-            if (cacheControl != null && Utils.isNotEmpty(cacheControl.getPromptCacheKey())) {
-                n.set("prompt_cache_key", cacheControl.getPromptCacheKey());
+            //    OpenAI 官方端点没配置时缺省按会话生成（其他兼容服务不一定接受该字段，不缺省发送）
+            String promptCacheKey = CacheControl.resolvePromptCacheKey(options.cacheControl(),
+                    options.toolContext(), isOpenAiOfficialEndpoint(config));
+            if (Utils.isNotEmpty(promptCacheKey)) {
+                n.set("prompt_cache_key", promptCacheKey);
             }
 
             for (Map.Entry<String, Object> kv : options.options().entrySet()) {

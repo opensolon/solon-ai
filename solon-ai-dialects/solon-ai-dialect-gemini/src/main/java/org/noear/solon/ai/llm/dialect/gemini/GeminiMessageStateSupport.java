@@ -16,13 +16,20 @@
 package org.noear.solon.ai.llm.dialect.gemini;
 
 import org.noear.solon.Utils;
+import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.message.AssistantMessage;
+import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.message.MessageProtocolState;
 import org.noear.solon.ai.chat.message.MessageSemanticHasher;
+import org.noear.solon.ai.chat.message.ProtocolStateReplay;
 import org.noear.solon.ai.chat.tool.ToolCall;
 
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Gemini 工具调用思考签名的协议状态兼容支持。 */
 public final class GeminiMessageStateSupport {
@@ -31,7 +38,43 @@ public final class GeminiMessageStateSupport {
     public static final int VERSION = 1;
     private static final String THOUGHT_SIGNATURES = "thoughtSignatures";
 
+    /**
+     * 官方占位签名：调用不是本模型产生（没有签名）时，用它跳过思考签名校验
+     *
+     * @since 4.3.0
+     */
+    public static final String SKIP_THOUGHT_SIGNATURE_VALIDATOR = "skip_thought_signature_validator";
+
+    private static final Pattern GEMINI_MAJOR_PATTERN = Pattern.compile("gemini-(\\d+)");
+
     private GeminiMessageStateSupport() {
+    }
+
+    /**
+     * 按产生者去掉目标不能回放的思考签名（签名只对产生它的模型有效；同一模型或产生者未知时原样返回）。
+     *
+     * @since 4.3.0
+     */
+    public static List<ChatMessage> filterForTarget(List<ChatMessage> messages, ChatConfig target, String protocol) {
+        return ProtocolStateReplay.filter(messages, target, protocol, null);
+    }
+
+    /**
+     * 目标是否校验调用的思考签名（Gemini 3 及以上）
+     *
+     * @since 4.3.0
+     */
+    public static boolean requiresThoughtSignature(ChatConfig config) {
+        String model = config == null || config.getModel() == null ? "" : config.getModel().toLowerCase(Locale.ROOT);
+        Matcher matcher = GEMINI_MAJOR_PATTERN.matcher(model);
+        if (matcher.find()) {
+            try {
+                return Integer.parseInt(matcher.group(1)) >= 3;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /** 为终态聚合创建尚未绑定语义摘要的签名状态。 */

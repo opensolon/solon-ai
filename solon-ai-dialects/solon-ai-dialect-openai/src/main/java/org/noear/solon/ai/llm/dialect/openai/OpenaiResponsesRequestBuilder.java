@@ -30,6 +30,7 @@ import org.noear.solon.ai.chat.tool.ToolCall;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.noear.solon.ai.chat.tool.ToolCallBuilder;
+import org.noear.solon.ai.chat.tool.ToolCallIdNormalizer;
 import org.noear.solon.ai.chat.tool.ToolCallJsonSanitizer;
 import org.noear.solon.ai.chat.content.AbsMedia;
 import org.noear.solon.ai.chat.content.AudioBlock;
@@ -43,6 +44,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -82,6 +84,9 @@ public class OpenaiResponsesRequestBuilder {
      * @return 符合 Responses JSON 字符串
      */
     public ONode build(ChatConfig config, ChatOptions options, List<ChatMessage> messages, boolean isStream) {
+        // 历史里其他模型或端点产生的 reasoning 项、加密内容不能回放（同一模型时原样返回，请求字节不变）
+        messages = OpenaiResponsesMessageStateSupport.filterForTarget(messages, config);
+
         ONode root = new ONode();
         if (Utils.isNotEmpty(config.getModel())) {
             root.set("model", config.getModel());
@@ -100,12 +105,16 @@ public class OpenaiResponsesRequestBuilder {
         ONode inputArray = root.getOrNew("input").asArray();
         boolean allowInputAudio = Boolean.TRUE.equals(options.options().get("responses_input_audio_enabled"));
         boolean replayReasoning = isReasoningReplayEnabled(config.getModel(), options);
+        boolean foreignReasoning = isForeignReasoningReplayEnabled(config, options);
+        MessageOrigin targetOrigin = MessageOrigin.of(config);
         for (ChatMessage msg : messages) {
             if (msg instanceof SystemMessage) {
                 continue;
             }
-            buildInputItem(inputArray, msg, allowInputAudio, replayReasoning);
+            buildInputItem(inputArray, msg, allowInputAudio, replayReasoning, foreignReasoning, targetOrigin);
         }
+        // 切换方言后历史里的调用 id 可能缺失或不合规：改写并保持与结果配对（合规的原样保留）
+        normalizeToolCallIds(inputArray, config);
         root.set("stream", isStream);
         // 添加其他选项
         Object thinkingSwitch = null;
@@ -161,7 +170,8 @@ public class OpenaiResponsesRequestBuilder {
             }
             if ("responses_reasoning_delta_mode".equals(key)
                     || "responses_input_audio_enabled".equals(key)
-                    || "responses_reasoning_replay_enabled".equals(key)) {
+                    || "responses_reasoning_replay_enabled".equals(key)
+                    || "responses_foreign_reasoning_replay".equals(key)) {
                 // 仅控制方言本地兼容行为，不得发送给服务端。
                 continue;
             }
@@ -228,14 +238,64 @@ public class OpenaiResponsesRequestBuilder {
         //    通过 ChatOptions.promptCacheKey() 传入，仅用于提升 KV cache 命中，不改变会话语义
         //    注意：与 previous_response_id（服务端会话续接）是两个不同字段；
         //    后者可经 options 直接透传（如 options.options().put("previous_response_id", ...)）
-        CacheControl cacheControl = options.cacheControl();
-        if (cacheControl != null && Utils.isNotEmpty(cacheControl.getPromptCacheKey())) {
-            // CacheControl.type/ttl 是 Anthropic 消息级语义，不能解释为 Responses PromptCacheOptions。
-            root.set("prompt_cache_key", cacheControl.getPromptCacheKey());
+        //    OpenAI 官方端点没配置时缺省按会话生成；options 里显式写了 prompt_cache_key 时以它为准
+        String apiUrl = config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+        boolean configuredKey = options.cacheControl() != null && Utils.isNotEmpty(options.cacheControl().getPromptCacheKey());
+        if (configuredKey || root.hasKey("prompt_cache_key") == false) {
+            String promptCacheKey = CacheControl.resolvePromptCacheKey(options.cacheControl(),
+                    options.toolContext(), apiUrl.contains("api.openai.com"));
+            if (Utils.isNotEmpty(promptCacheKey)) {
+                // CacheControl.type/ttl 是 Anthropic 消息级语义，不能解释为 Responses PromptCacheOptions。
+                root.set("prompt_cache_key", promptCacheKey);
+            }
         }
         // 构建 tools
         buildToolsNode(root, options);
         return root;
+    }
+
+    /**
+     * 工具调用 id：{@code call_id} 必填（缺失时按调用内容补齐）；官方端点另要求 {@code [A-Za-z0-9_-]}、最长 64 位。
+     *
+     * @since 4.3.0
+     */
+    static void normalizeToolCallIds(ONode inputArray, ChatConfig config) {
+        if (inputArray == null || inputArray.isArray() == false) {
+            return;
+        }
+
+        String apiUrl = config == null || config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+        boolean official = apiUrl.contains("api.openai.com");
+        ToolCallIdNormalizer ids = new ToolCallIdNormalizer(official, official ? 64 : 0, true);
+
+        boolean inCalls = false;
+        int index = 0;
+        for (ONode item : inputArray.getArray()) {
+            String type = item.get("type").getString();
+            if ("function_call".equals(type)) {
+                if (inCalls == false) {
+                    ids.beginCalls();
+                    inCalls = true;
+                    index = 0;
+                }
+                ONode idNode = item.getOrNull("call_id");
+                String id = idNode == null ? null : idNode.getString();
+                String written = ids.call(id, item.toJson() + ":" + index++);
+                if (written != null && written.equals(id) == false) {
+                    item.set("call_id", written);
+                }
+            } else if ("function_call_output".equals(type)) {
+                inCalls = false;
+                ONode idNode = item.getOrNull("call_id");
+                String id = idNode == null ? null : idNode.getString();
+                String written = ids.result(id);
+                if (written != null && written.equals(id) == false) {
+                    item.set("call_id", written);
+                }
+            } else if ("user".equals(item.get("role").getString())) {
+                inCalls = false;
+            }
+        }
     }
 
     /**
@@ -244,7 +304,7 @@ public class OpenaiResponsesRequestBuilder {
      * @date 2026年1月28日
      */
     private void buildInputItem(ONode inputArray, ChatMessage message, boolean allowInputAudio,
-                                boolean replayReasoning) {
+                                boolean replayReasoning, boolean foreignReasoning, MessageOrigin targetOrigin) {
         if (message instanceof ToolMessage) {
             buildToolMessageInputItem(inputArray, (ToolMessage) message);
             return;
@@ -262,8 +322,10 @@ public class OpenaiResponsesRequestBuilder {
 
             // 1) reasoning 项先行（官方要求 reasoning 在其后续项之前），与正文 / function_call 并列而非二选一：
         // 完整消息允许同时包含 text/thinking，不能按旧流式分片标记做消息分类。
+            // 其他模型产生的思考只能写成无 id 的 reasoning_text 项：官方端点要求 id，只对接受它的服务回放
+            boolean reasoningTextAllowed = foreignReasoning || isForeign(assistantMessage, targetOrigin) == false;
             boolean reasoningEmitted = replayReasoning
-                    && appendReasoningInputItem(inputArray, assistantMessage);
+                    && appendReasoningInputItem(inputArray, assistantMessage, reasoningTextAllowed);
             boolean responseMessagesEmitted = appendResponseMessageItems(inputArray, assistantMessage);
 
             // 2) 纯思考消息：reasoning 已在上方回放，无正文 / 无工具 / 无媒体时不再补空 assistant 项。
@@ -430,6 +492,34 @@ public class OpenaiResponsesRequestBuilder {
         return emitted;
     }
 
+    /**
+     * 其他模型产生的思考是否写成无 id 的 {@code reasoning_text} 项回放。
+     * <p>官方 {@code ReasoningItem.id} 必填，缺 id 会被拒；该形态是 DeepSeek Responses 的扩展。
+     * 可用选项 {@code responses_foreign_reasoning_replay} 显式指定，缺省只对 DeepSeek 开启。
+     * 产生者未知（旧数据）或同一模型的消息不受影响。</p>
+     *
+     * @since 4.3.0
+     */
+    private boolean isForeignReasoningReplayEnabled(ChatConfig config, ChatOptions options) {
+        Object configured = options.options().get("responses_foreign_reasoning_replay");
+        if (configured instanceof Boolean) {
+            return (Boolean) configured;
+        }
+
+        String model = config.getModel() == null ? "" : config.getModel().toLowerCase(Locale.ROOT);
+        String apiUrl = config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+        return model.contains("deepseek") || apiUrl.contains("deepseek");
+    }
+
+    private static boolean isForeign(AssistantMessage message, MessageOrigin target) {
+        MessageOrigin origin = message.getOrigin();
+        if (origin == null) {
+            return false;
+        }
+        MessageOrigin.Match match = origin.matchWith(target);
+        return match == MessageOrigin.Match.SAME_ENDPOINT || match == MessageOrigin.Match.FOREIGN;
+    }
+
     private boolean isReasoningReplayEnabled(String model, ChatOptions options) {
         Object configured = options.options().get("responses_reasoning_replay_enabled");
         if (configured instanceof Boolean) {
@@ -446,7 +536,8 @@ public class OpenaiResponsesRequestBuilder {
         return value instanceof Number ? ((Number) value).intValue() : Integer.MAX_VALUE;
     }
 
-    private boolean appendReasoningInputItem(ONode inputArray, AssistantMessage assistantMessage) {
+    private boolean appendReasoningInputItem(ONode inputArray, AssistantMessage assistantMessage,
+                                             boolean reasoningTextAllowed) {
         Map<String, Object> protocolData = OpenaiResponsesMessageStateSupport.resolveData(assistantMessage);
         if (protocolData != null) {
             Object replayItems = protocolData.get(OpenaiResponsesMessageStateSupport.REASONING_ITEMS);
@@ -474,7 +565,7 @@ public class OpenaiResponsesRequestBuilder {
         // 无官方元数据：退化为 reasoning_text（DeepSeek 扩展）。
         // 4.1 起 thinking 与 text 已分离，直接取 thinking；旧数据（content 内嵌 think 标签）由 getThinking() 自行提取
         String thinkText = assistantMessage.getThinking();
-        if (Utils.isNotEmpty(thinkText)) {
+        if (reasoningTextAllowed && Utils.isNotEmpty(thinkText)) {
             ONode reasoningItem = newReasoningItem(inputArray);
             reasoningItem.getOrNew("content").asArray()
                     .addNew().set("type", "reasoning_text").set("text", thinkText);

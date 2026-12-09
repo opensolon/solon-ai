@@ -74,6 +74,10 @@ public class GeminiInteractionsRequestBuilder {
      */
     public ONode build(ChatConfig config, ChatOptions options,
                         List<ChatMessage> messages, boolean isStream) {
+        // 历史里其他模型产生的思考签名不能回放（同一模型时原样返回，请求字节不变）
+        messages = GeminiMessageStateSupport.filterForTarget(messages, config,
+                GeminiMessageStateSupport.INTERACTIONS_PROTOCOL_ID);
+
         ONode root = new ONode();
 
         // 1. model
@@ -89,6 +93,7 @@ public class GeminiInteractionsRequestBuilder {
 
         // 3. input[]: 构建 step 序列（跳过 system message 和 thinking 消息）
         ONode inputArr = root.getOrNew("input").asArray();
+        boolean requiresSignature = GeminiMessageStateSupport.requiresThoughtSignature(config);
         for (ChatMessage msg : messages) {
             if (msg instanceof SystemMessage) {
                 continue; // system_instruction 已在顶层处理
@@ -97,6 +102,9 @@ public class GeminiInteractionsRequestBuilder {
                 continue; // 仅跳过无扩展回放载体的纯思考消息
             }
             List<ONode> steps = buildStepsFromMessage(msg);
+            if (requiresSignature && msg instanceof AssistantMessage) {
+                applySignaturePlaceholder(steps);
+            }
             for (ONode step : steps) {
                 inputArr.add(step);
             }
@@ -201,6 +209,27 @@ public class GeminiInteractionsRequestBuilder {
      * 如果 AssistantMessage 包含 tool_calls，则为每个工具调用生成一个
      * function_call step；否则生成一个 model_output step。
      */
+    /**
+     * Gemini 3+ 校验调用的思考签名：一条助手消息的调用前没有任何带签名的步骤（其他模型产生的调用）时，
+     * 给第一个 function_call 步骤补官方占位签名。已有签名的不动。
+     *
+     * @since 4.3.0
+     */
+    static void applySignaturePlaceholder(List<ONode> steps) {
+        for (ONode step : steps) {
+            String type = step.get("type").getString();
+            ONode signature = step.getOrNull("signature");
+            boolean signed = signature != null && Utils.isNotEmpty(signature.getString());
+            if (signed && ("thought".equals(type) || "function_call".equals(type))) {
+                return;
+            }
+            if ("function_call".equals(type)) {
+                step.set("signature", GeminiMessageStateSupport.SKIP_THOUGHT_SIGNATURE_VALIDATOR);
+                return;
+            }
+        }
+    }
+
     private List<ONode> buildAssistantSteps(AssistantMessage msg) {
         List<ONode> steps = new ArrayList<>();
 

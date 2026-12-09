@@ -23,6 +23,7 @@ import org.noear.solon.ai.chat.event.ChatEvent;
 import org.noear.solon.ai.chat.tool.ToolCallBuilder;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.message.AssistantMessage;
+import org.noear.solon.ai.chat.message.MessageOrigin;
 import org.noear.solon.ai.chat.message.MessageProtocolState;
 import org.noear.solon.ai.chat.source.Citation;
 import org.noear.solon.ai.chat.source.SearchResult;
@@ -168,8 +169,10 @@ public class ChatAccumulator {
                 ? new ArrayList<>(aggregationCitations)
                 : copyOrNull(terminalCitations);
 
+        // 产生者取发出请求时的配置：目标方言据此判断签名、加密推理等协议状态能否回放
+        MessageOrigin origin = request == null ? null : MessageOrigin.of(request.getConfig());
         return AssistantMessage.snapshot(text, thinking, terminalToolCalls, blocks,
-                searchResults, citations, terminalProtocolStates, metadata);
+                searchResults, citations, terminalProtocolStates, metadata, origin);
     }
 
     private List<ContentBlock> buildTerminalBlocks(String text) {

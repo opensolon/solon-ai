@@ -644,8 +644,9 @@ public class OllamaChatDialect extends AbstractChatDialect {
             }
 
             // ⭐ 支持 prompt_cache_key (OpenAI 兼容模式下的 Prompt Caching)
-            if (cacheControl != null && Utils.isNotEmpty(cacheControl.getPromptCacheKey())) {
-                n.set("prompt_cache_key", cacheControl.getPromptCacheKey());
+            String promptCacheKey = CacheControl.resolvePromptCacheKey(cacheControl, options.toolContext(), false);
+            if (Utils.isNotEmpty(promptCacheKey)) {
+                n.set("prompt_cache_key", promptCacheKey);
             }
 
             for (Map.Entry<String, Object> kv : options.options().entrySet()) {

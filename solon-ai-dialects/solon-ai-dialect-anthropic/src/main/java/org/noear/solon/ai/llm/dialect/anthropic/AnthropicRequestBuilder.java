@@ -26,6 +26,7 @@ import org.noear.solon.ai.chat.message.*;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.tool.ToolCallBuilder;
+import org.noear.solon.ai.chat.tool.ToolCallIdNormalizer;
 import org.noear.solon.ai.chat.tool.ToolCallJsonSanitizer;
 import org.noear.solon.ai.chat.content.BlobBlock;
 import org.noear.solon.ai.chat.content.ImageBlock;
@@ -38,6 +39,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -127,7 +129,8 @@ public class AnthropicRequestBuilder {
      * @since 4.1
      */
     private static final Set<String> DIALECT_ONLY_OPTION_KEYS = new HashSet<>(Arrays.asList(
-            "structured_outputs", "strict_tools", "anthropic_tools", "anthropic_beta", "betas"));
+            "structured_outputs", "strict_tools", "anthropic_tools", "anthropic_beta", "betas",
+            "anthropic_thinking_require_signature"));
 
     /**
      * 逐工具的 GA 协议字段配置入口（{@code Map<toolName, Map<field, value>>}）。
@@ -230,6 +233,9 @@ public class AnthropicRequestBuilder {
      * @return 符合 Messages API 规范的 JSON 字符串
      */
     public ONode build(ChatConfig config, ChatOptions options, List<ChatMessage> messages, boolean isStream) {
+        // 历史里其他模型或端点产生的签名、原始块不能回放（同一模型时原样返回，请求字节不变）
+        messages = AnthropicMessageStateSupport.filterForTarget(messages, config);
+
         ONode root = new ONode();
 
         if (Utils.isNotEmpty(config.getModel())) {
@@ -289,6 +295,7 @@ public class AnthropicRequestBuilder {
         // 构建消息数组，过滤掉系统消息
         ONode messagesNode = root.getOrNew("messages").asArray();
         ONode pendingToolResultNode = null; // 用于合并连续的 ToolMessage
+        boolean unsignedThinking = acceptsUnsignedThinking(config, options);
         for (ChatMessage message : messages) {
             // 历史通常是完整消息：只过滤无正文/工具/媒体且无回放载体的纯思考消息。
             if (message instanceof SystemMessage || isSkippableThinkingOnlyMessage(message)) {
@@ -308,12 +315,16 @@ public class AnthropicRequestBuilder {
                     messagesNode.add(pendingToolResultNode);
                     pendingToolResultNode = null;
                 }
-                messagesNode.add(buildMessageNode(message));
+                messagesNode.add(buildMessageNode(message, unsignedThinking));
             }
         }
         if (pendingToolResultNode != null) {
             messagesNode.add(pendingToolResultNode);
         }
+
+        // 切换方言后历史里的调用 id 可能不合 Anthropic 规范（或缺失）：改写并保持与结果配对。
+        // 必须在打缓存断点之前做：补齐 id 的种子取自消息内容，不能混入每轮移动的 cache_control
+        normalizeToolCallIds(messagesNode);
 
         // 在最后若干条消息末尾补断点，让历史前缀随对话增量进入缓存。
         // 配额 = 4 - 静态断点数，把预算尽量倾斜给历史，增强 20-block 窗口抗性。
@@ -1230,6 +1241,16 @@ public class AnthropicRequestBuilder {
      * @return 消息节点
      */
     public ONode buildMessageNode(ChatMessage message) {
+        return buildMessageNode(message, false);
+    }
+
+    /**
+     * 构建消息
+     *
+     * @param unsignedThinking 没有签名的思考是否以空签名回放（目标接受时，见 {@link #acceptsUnsignedThinking}）
+     * @since 4.3.0
+     */
+    ONode buildMessageNode(ChatMessage message, boolean unsignedThinking) {
         ONode node = new ONode();
 
         ChatRole role = message.getRole();
@@ -1251,12 +1272,42 @@ public class AnthropicRequestBuilder {
         if (message instanceof ToolMessage) {
             buildToolMessageNode(node, (ToolMessage) message);
         } else if (message instanceof AssistantMessage) {
-            buildAssistantToolCallMessageNode(node, (AssistantMessage) message);
+            buildAssistantToolCallMessageNode(node, (AssistantMessage) message, unsignedThinking);
         } else {
             buildNormalMessageNode(node, message);
         }
 
         return node;
+    }
+
+    /**
+     * 目标是否接受没有签名的 thinking 块（以空签名回放）。
+     *
+     * <p>官方 Claude 要求有效签名，缺签名的思考只能丢弃；Kimi、MiniMax、Qwen、MiMo 的 Anthropic 兼容端点
+     * 接受空签名，且多轮工具调用时需要带回之前的思考（丢弃会影响续写质量）。来源于其他模型的思考
+     * 发往这些端点时也以空签名带上。可用选项 {@code anthropic_thinking_require_signature} 显式指定
+     * （true 表示必须有签名，即不发送无签名思考）。</p>
+     *
+     * @since 4.3.0
+     */
+    static boolean acceptsUnsignedThinking(ChatConfig config, ChatOptions options) {
+        Object configured = options == null ? null : options.options().get("anthropic_thinking_require_signature");
+        if (configured instanceof Boolean) {
+            return (Boolean) configured == false;
+        }
+        if (config == null) {
+            return false;
+        }
+
+        String provider = config.getProvider() == null ? "" : config.getProvider().toLowerCase(Locale.ROOT);
+        String model = config.getModel() == null ? "" : config.getModel().toLowerCase(Locale.ROOT);
+        String apiUrl = config.getApiUrl() == null ? "" : config.getApiUrl().toLowerCase(Locale.ROOT);
+
+        return provider.contains("moonshot") || provider.contains("kimi") || provider.contains("xiaomi")
+                || model.startsWith("kimi-") || model.contains("mimo")
+                || model.startsWith("qwen") || model.startsWith("minimax-")
+                || apiUrl.contains("api.kimi.com/coding") || apiUrl.contains("api.moonshot.ai/anthropic")
+                || apiUrl.contains("api.moonshot.cn/anthropic") || apiUrl.contains("xiaomimimo.com");
     }
 
     /**
@@ -1371,11 +1422,65 @@ public class AnthropicRequestBuilder {
         }
     }
     /**
+     * 工具调用 id 规范：{@code ^[a-zA-Z0-9_-]+$}、最长 64 位、必填。
+     * <p>只改写不合规或缺失的 id（合规的原样保留，请求字节不变）；改写只依据 id 本身与调用内容，
+     * 同一段历史每次得到同样的结果。</p>
+     *
+     * @since 4.3.0
+     */
+    static void normalizeToolCallIds(ONode messagesNode) {
+        if (messagesNode == null || messagesNode.isArray() == false) {
+            return;
+        }
+
+        ToolCallIdNormalizer ids = new ToolCallIdNormalizer(true, 64, true);
+        for (ONode msg : messagesNode.getArray()) {
+            ONode content = msg.getOrNull("content");
+            if (content == null || content.isArray() == false) {
+                continue;
+            }
+
+            if ("assistant".equals(msg.get("role").getString())) {
+                String seed = null;
+                int index = 0;
+                for (ONode block : content.getArray()) {
+                    if ("tool_use".equals(block.get("type").getString()) == false) {
+                        continue;
+                    }
+                    if (seed == null) {
+                        ids.beginCalls();
+                        seed = msg.toJson();
+                    }
+                    ONode idNode = block.getOrNull("id");
+                    String id = idNode == null ? null : idNode.getString();
+                    String written = ids.call(id, seed + ":" + index++);
+                    if (written != null && written.equals(id) == false) {
+                        block.set("id", written);
+                    }
+                }
+            } else {
+                for (ONode block : content.getArray()) {
+                    if ("tool_result".equals(block.get("type").getString()) == false) {
+                        continue;
+                    }
+                    ONode idNode = block.getOrNull("tool_use_id");
+                    String id = idNode == null ? null : idNode.getString();
+                    String written = ids.result(id);
+                    if (written != null && written.equals(id) == false) {
+                        block.set("tool_use_id", written);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * 构建助手消息
      * @param node 父节点
      * @param assistantMessage 助手消息
      */
-    private void buildAssistantToolCallMessageNode(ONode node, AssistantMessage assistantMessage) {
+    private void buildAssistantToolCallMessageNode(ONode node, AssistantMessage assistantMessage,
+                                                   boolean unsignedThinking) {
         if (appendOrderedContentBlocks(node.getOrNew("content").asArray(), assistantMessage)) {
             return;
         }
@@ -1384,17 +1489,10 @@ public class AnthropicRequestBuilder {
         if (Utils.isNotEmpty(toolCalls)) {
             ONode contentArray = node.getOrNew("content").asArray();
 
-            // 仅当 thinkingSignature 有效时回传 thinking 块。
+            // 有效签名时回传 thinking 块；无签名时只对接受空签名的目标回传（见 acceptsUnsignedThinking）。
             // 兼容网关（如 DeepSeek claude_chat）在 tool 多轮回传无 signature 的 thinking，常触发 EMPTY_RESPONSE。
             // 官方 Claude 也要求 thinking 块带有效 signature 才能继续多轮。
-            String reasoning = assistantMessage.getThinking();
-            String signature = resolveThinkingSignature(assistantMessage);
-            if (Utils.isNotEmpty(reasoning) && Utils.isNotEmpty(signature)) {
-                contentArray.addNew()
-                        .set("type", "thinking")
-                        .set("thinking", reasoning)
-                        .set("signature", signature);
-            }
+            appendThinkingBlock(contentArray, assistantMessage, unsignedThinking);
 
             // 回传 redacted_thinking 块（安全过滤的推理内容，原样保留供多轮，对齐 Anthropic SDK）
             appendRedactedThinkingBlocks(contentArray, assistantMessage);
@@ -1462,7 +1560,7 @@ public class AnthropicRequestBuilder {
                 // 不带回去的后果：服务端无法认领上一轮的搜索凭证（encrypted_content），
                 // pause_turn 续跑退化为从头重跑（搜索与抓取按次重新计费）
                 ONode contentArray = node.getOrNew("content").asArray();
-                appendThinkingBlock(contentArray, assistantMessage);
+                appendThinkingBlock(contentArray, assistantMessage, unsignedThinking);
                 appendRedactedThinkingBlocks(contentArray, assistantMessage);
                 appendServerToolBlocks(contentArray, serverBlocks);
                 if (content != null) {
@@ -1477,20 +1575,20 @@ public class AnthropicRequestBuilder {
                 // 若仅有思考内容（无正文、无 tool）：仅在 signature 有效时回传 thinking；
                 // 否则只保留空 content，避免兼容网关因无 signature thinking 拒绝下一轮
                 ONode contentArray = node.getOrNew("content").asArray(); // Claude 需要 content 字段，即使是空数组
-                appendThinkingBlock(contentArray, assistantMessage);
+                appendThinkingBlock(contentArray, assistantMessage, unsignedThinking);
             }
         }
     }
 
     /**
-     * 回传 thinking 块（仅当 signature 有效）。
+     * 回传 thinking 块：有效签名时原样回传；没有签名时只对接受空签名的目标以空签名回传。
      *
      * <p>兼容网关（如 DeepSeek claude_chat）在多轮回传无 signature 的 thinking 时常触发
      * EMPTY_RESPONSE；官方 Claude 也要求 thinking 块带有效 signature 才能继续多轮。</p>
      *
      * @since 4.1
      */
-    private void appendThinkingBlock(ONode contentArray, AssistantMessage assistantMessage) {
+    private void appendThinkingBlock(ONode contentArray, AssistantMessage assistantMessage, boolean unsignedThinking) {
         String reasoning = assistantMessage.getThinking();
         String signature = resolveThinkingSignature(assistantMessage);
         if (Utils.isNotEmpty(reasoning) && Utils.isNotEmpty(signature)) {
@@ -1498,6 +1596,11 @@ public class AnthropicRequestBuilder {
                     .set("type", "thinking")
                     .set("thinking", reasoning)
                     .set("signature", signature);
+        } else if (unsignedThinking && Utils.isNotEmpty(reasoning) && reasoning.trim().isEmpty() == false) {
+            contentArray.addNew()
+                    .set("type", "thinking")
+                    .set("thinking", reasoning)
+                    .set("signature", "");
         }
     }
 

@@ -16,12 +16,16 @@
 package org.noear.solon.ai.llm.dialect.openai;
 
 import org.noear.solon.Utils;
+import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.chat.message.AssistantMessage;
+import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.message.MessageProtocolState;
+import org.noear.solon.ai.chat.message.ProtocolStateReplay;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.tool.ToolCallJsonSanitizer;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -56,7 +60,22 @@ final class OpenaiResponsesMessageStateSupport {
     static final String AGGREGATION_REASONING_ENCRYPTED_CONTENT = "__openai_responses.reasoning_encrypted_content";
     static final String AGGREGATION_PHASE = "__openai_responses.phase";
 
+    /**
+     * 端点级的键：多条 message 项的分段与 phase 标签不绑定模型；
+     * 其余（reasoning 项、id 与 encrypted_content、引用服务端条目的 output_items）只对产生它的模型有效
+     */
+    static final List<String> ENDPOINT_SCOPED_KEYS = Arrays.asList(MESSAGE_ITEMS, PHASE);
+
     private OpenaiResponsesMessageStateSupport() {
+    }
+
+    /**
+     * 按产生者去掉目标不能回放的协议数据（同一模型或产生者未知时原样返回）。
+     *
+     * @since 4.3.0
+     */
+    static List<ChatMessage> filterForTarget(List<ChatMessage> messages, ChatConfig target) {
+        return ProtocolStateReplay.filter(messages, target, PROTOCOL_ID, ENDPOINT_SCOPED_KEYS);
     }
 
     /**

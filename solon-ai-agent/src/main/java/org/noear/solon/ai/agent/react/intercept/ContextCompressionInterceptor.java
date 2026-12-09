@@ -859,7 +859,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
                             ? null : new ArrayList<>(assistant.resolveSearchResults()),
                     Utils.isEmpty(assistant.getCitations())
                             ? null : new ArrayList<>(assistant.getCitations()),
-                    null);
+                    null, null, assistant.getOrigin());
             detached = copy;
         } else if (origin instanceof UserMessage) {
             UserMessage user = (UserMessage) origin;
