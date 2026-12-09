@@ -1,5 +1,6 @@
 package org.noear.solon.ai.harness;
 
+import org.noear.solon.ai.harness.agent.ProjectRulesTalent;
 import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.noear.solon.ai.agent.history.HistoryMode;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
@@ -165,6 +166,12 @@ class HarnessOptionsAccessorTest {
         o.setProjectRulesEnabled(false);
         o.setProjectRulesEnabled(null);
         assertFalse(o.isProjectRulesEnabled());
+
+        assertEquals(ProjectRulesTalent.DEFAULT_MAX_BYTES, o.getProjectRulesMaxBytes(), "项目规范总预算缺省 64KB");
+        o.setProjectRulesMaxBytes(0);
+        o.setProjectRulesMaxBytes(null);
+        assertEquals(0, o.getProjectRulesMaxBytes(), "null 不覆盖；0 为不限");
+        assertTrue(o.getProjectRulesSources().isEmpty(), "附加来源缺省为空");
 
         o.setBashAsyncEnabled(true);
         o.setBashAsyncEnabled(null);
@@ -450,7 +457,7 @@ class HarnessOptionsAccessorTest {
                 "setCompressionDefaultContextLength",
                 "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
-                "setSubagentEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled",
+                "setSubagentEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled", "setProjectRulesMaxBytes",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
                 "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",
                 "setCommandPrefix", "setAgentPrefix", "setDefaultModel", "setLocale",

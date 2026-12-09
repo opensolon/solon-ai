@@ -36,6 +36,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -236,14 +237,44 @@ public class ProjectRulesTalentTest {
     }
 
     @Test
-    public void noTotalBudget() throws Exception {
+    public void withinBudgetIsInjectedInFull() throws Exception {
         write(ws.resolve("AGENTS.md"), repeat('r', 30000));
 
         HarnessEngine engine = engine(null);
+        assertEquals(ProjectRulesTalent.DEFAULT_MAX_BYTES, engine.getProjectRulesTalent().getMaxBytes());
         String ins = engine.getProjectRulesTalent().getInstruction(prompt(ws.toString(), Locale.ENGLISH));
         assertTrue(ins.startsWith("Instructions from: AGENTS.md\n"), "来源行格式: " + ins.substring(0, 40));
         assertTrue(ins.contains(repeat('r', 30000)), "完整注入");
         assertFalse(ins.contains("read `"), "没截断就不提示");
+    }
+
+    @Test
+    public void overBudgetTruncatesInInjectionOrderAndHintsRead() throws Exception {
+        write(userHome.resolve(HH + "AGENTS.md"), repeat('u', 40));
+        write(ws.resolve("a/AGENTS.md"), repeat('\u4e2d', 10)); // 30 字节
+        write(ws.resolve("AGENTS.md"), "root");
+        ProjectRulesSource user = ProjectRulesSource.ofUser("~/" + HH + "AGENTS.md", FileMountSource.of(userHome.resolve(HH)), "AGENTS.md");
+
+        ProjectRulesTalent talent = new ProjectRulesTalent(FileMountSource.of(ws), ws.toString(),
+                Collections.singletonList(user), 50);
+        List<ProjectRulesTalent.Part> parts = talent.load(ws.resolve("a").toString());
+
+        assertEquals(Arrays.asList("~/" + HH + "AGENTS.md", "a/AGENTS.md", "AGENTS.md"), labels(parts));
+        assertEquals(repeat('u', 40), parts.get(0).getContent(), "放得下的原样保留");
+        assertFalse(parts.get(0).isTruncated());
+        assertEquals(repeat('\u4e2d', 3), parts.get(1).getContent(), "剩 10 字节：按 UTF-8 边界取 3 个字");
+        assertTrue(parts.get(1).isTruncated());
+        assertEquals("", parts.get(2).getContent(), "预算用完：只留来源与提示");
+        assertTrue(parts.get(2).isTruncated());
+
+        String ins = talent.getInstruction(prompt(ws.resolve("a").toString(), Locale.ENGLISH));
+        assertTrue(ins.contains("read `a/AGENTS.md` for the full content"), ins);
+        assertTrue(ins.endsWith("Instructions from: AGENTS.md\n\n(Truncated; read `AGENTS.md` for the full content)"),
+                "预算用完的段只有来源行与提示: " + ins);
+
+        assertEquals(3, labels(new ProjectRulesTalent(FileMountSource.of(ws), ws.toString(),
+                Collections.singletonList(user), 0)
+                .load(ws.resolve("a").toString())).size(), "0 为不限");
     }
 
     @Test
@@ -294,11 +325,11 @@ public class ProjectRulesTalentTest {
     public void largeFileReadsOnlyHeadAndHintsRead() throws Exception {
         write(ws.resolve("AGENTS.md"), repeat('\u4e2d', 400_000)); // 约 1.2MB，每字 3 字节
         FlakySource src = new FlakySource(FileMountSource.of(ws));
-        ProjectRulesTalent talent = new ProjectRulesTalent(src, ws.toString());
+        ProjectRulesTalent talent = new ProjectRulesTalent(src, ws.toString(), null, 0); // 不限总预算：只看单文件上限
 
         ProjectRulesTalent.Part part = talent.load(null).get(0);
         assertTrue(part.isTruncated());
-        assertTrue(src.bytesRead.get() <= ProjectRulesTalent.MAX_FILE_BYTES + 1, "只读开头 1MB: " + src.bytesRead.get());
+        assertTrue(src.bytesRead.get() <= ProjectRulesTalent.MAX_FILE_BYTES + 1, "只读开头 512KB: " + src.bytesRead.get());
         assertEquals(ProjectRulesTalent.MAX_FILE_BYTES / 3, part.getContent().length(), "按 UTF-8 边界截断");
         assertEquals(-1, part.getContent().indexOf('\uFFFD'), "不切断多字节字符");
 
@@ -680,6 +711,101 @@ public class ProjectRulesTalentTest {
 
         List<String> names = talentNames(AgentFactory.create(engine, def).build());
         assertEquals(ProjectRulesTalent.NAME, names.get(0), "排在其它才能之前: " + names);
+    }
+
+    // ---------- 宿主登记的用户级规范 ----------
+
+    @Test
+    public void userLevelComesFirstAndToolDirIsNotARootLayer() throws Exception {
+        write(userHome.resolve(HH + "AGENTS.md"), "user rules");
+        write(ws.resolve("AGENTS.md"), "root agents");
+        write(ws.resolve("a/AGENTS.md"), "a agents");
+        write(ws.resolve(HH + "AGENTS.md"), "tool rules");
+        write(ws.resolve(HH + "notes.txt"), "x");
+
+        ProjectRulesTalent talent = new ProjectRulesTalent(FileMountSource.of(ws), ws.toString(), Collections.singletonList(
+                ProjectRulesSource.ofUser("~/" + HH + "AGENTS.md", FileMountSource.of(userHome.resolve(HH)), "AGENTS.md")),
+                ProjectRulesTalent.DEFAULT_MAX_BYTES);
+
+        List<ProjectRulesTalent.Part> parts = talent.load(ws.resolve("a").toString());
+        assertEquals(Arrays.asList("~/" + HH + "AGENTS.md", "a/AGENTS.md", "AGENTS.md"), labels(parts),
+                "用户级最前；工作区里工具目录下的 AGENTS.md 不是根规范");
+        assertEquals("user rules", parts.get(0).getContent());
+        assertEquals(Arrays.asList(HH + "AGENTS.md"), labels(talent.discover(null, HH + "notes.txt", false)),
+                "它只是普通子目录规范，读到该目录时才按需加载");
+
+        // 没有工作区来源时仍读用户级
+        ProjectRulesTalent userOnly = new ProjectRulesTalent(null, null, Collections.singletonList(
+                ProjectRulesSource.ofUser("~/" + HH + "AGENTS.md", FileMountSource.of(userHome.resolve(HH)), "AGENTS.md")), 0);
+        assertEquals(Arrays.asList("~/" + HH + "AGENTS.md"), labels(userOnly.load(null)));
+        assertEquals(1, userOnly.getSources().size());
+    }
+
+    @Test
+    public void userLevelThatIsTheWorkspaceRootFileIsLoadedOnce() throws Exception {
+        // 工作区就是用户配置目录：用户级与工作区根的 AGENTS.md 是同一个文件
+        write(ws.resolve("AGENTS.md"), "same file");
+        ProjectRulesTalent talent = new ProjectRulesTalent(FileMountSource.of(ws), ws.toString(), Collections.singletonList(
+                ProjectRulesSource.ofUser("~/" + HH + "AGENTS.md", FileMountSource.of(ws), "AGENTS.md")), 0);
+
+        assertEquals(Arrays.asList("~/" + HH + "AGENTS.md"), labels(talent.load(null)));
+    }
+
+    @Test
+    public void subagentGetsUserLevelRulesAndMidRunChangeArrivesAsMessage() throws Throwable {
+        write(userHome.resolve(HH + "AGENTS.md"), "USER-V1");
+        write(ws.resolve("x.txt"), "x");
+        ProjectRulesSource user = ProjectRulesSource.ofUser("~/" + HH + "AGENTS.md", FileMountSource.of(userHome.resolve(HH)), "AGENTS.md");
+        HarnessEngine engine = engine(b -> b.locale(Locale.ENGLISH).toolsAdd(ToolName.TOOL_READ).projectRulesSourceAdd(user));
+
+        HarnessFixtures.bindTrace(engine.getSession("s0"), HarnessFixtures.trace(null, false));
+        TaskTalent.SingleTaskOp op = new TaskTalent.SingleTaskOp();
+        op.agent_name = "explore";
+        op.description = "d";
+        op.prompt = "look";
+        ToolResult r = engine.getTaskTalent().task(op, ws.toString(), "s0", null);
+        assertFalse(r.isError(), r.getContent());
+        assertTrue(lastSystemPrompt().contains("~/" + HH + "AGENTS.md\nUSER-V1"), "子代理也带用户级规范: " + lastSystemPrompt());
+
+        requests.clear();
+        systemPrompts.clear();
+        scriptedToolCalls.add(new String[]{"read", "{\"file_path\":\"x.txt\"}"});
+        beforeReply.add(() -> write(userHome.resolve(HH + "AGENTS.md"), "USER-V2"));
+        engine.handle(HarnessInput.of(engine.getSession("s1"), "look")).call();
+
+        assertTrue(systemPrompts.get(0).contains("USER-V1"));
+        assertEquals(Arrays.asList("user: The instructions changed:\nInstructions from: ~/" + HH + "AGENTS.md\nUSER-V2"),
+                lastInjected(), "用户级规范运行中途改了也追加变更消息");
+    }
+
+    @Test
+    public void unchangedStableFileIsNotReadAgain() throws Exception {
+        Path file = ws.resolve("AGENTS.md");
+        write(file, "stable rules");
+        FileTime old = FileTime.fromMillis(System.currentTimeMillis() - 60_000);
+        Files.setLastModifiedTime(file, old);
+        FlakySource src = new FlakySource(FileMountSource.of(ws));
+        ProjectRulesTalent talent = new ProjectRulesTalent(src, ws.toString());
+
+        assertEquals("stable rules", talent.load(null).get(0).getContent());
+        long first = src.bytesRead.get();
+        assertTrue(first > 0);
+        for (int i = 0; i < 3; i++) {
+            assertEquals("stable rules", talent.load(null).get(0).getContent());
+        }
+        assertEquals(first, src.bytesRead.get(), "文件没变：只 stat 不重读");
+
+        // 同大小的改动：修改时间变了就重读
+        write(file, "stable RULES");
+        Files.setLastModifiedTime(file, FileTime.fromMillis(old.toMillis() + 1000));
+        assertEquals("stable RULES", talent.load(null).get(0).getContent());
+
+        // 刚改过的文件不信缓存：每次都重读
+        write(file, "fresh rules!");
+        long before = src.bytesRead.get();
+        talent.load(null);
+        talent.load(null);
+        assertTrue(src.bytesRead.get() >= before + 2 * "fresh rules!".length(), "刚改过的文件每次重读");
     }
 
     // ---------- 辅助 ----------

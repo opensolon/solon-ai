@@ -241,7 +241,9 @@ class HarnessStructureGuardTest {
             "HarnessEngine.java#public ApiSourceClient getApiServer(",
             "HarnessEngine.java#public Builder apiServerAdd(String ",
             // 4.2.0 已发布：4.3.0 记忆改为扩展（solon-ai-harness-memory），此名保留但不装配任何东西
-            "ToolName.java#TOOL_MEMORY(");
+            "ToolName.java#TOOL_MEMORY(",
+            // 4.2.0 已发布：4.3.0 去掉 CODE.md 机制（不再依赖 solon-ai-talent-code），此名保留但不装配任何东西
+            "ToolName.java#TOOL_CODE(");
 
     @Test
     void noDeprecatedInMainCode() throws IOException {

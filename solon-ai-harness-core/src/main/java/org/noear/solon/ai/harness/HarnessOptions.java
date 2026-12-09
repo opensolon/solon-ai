@@ -31,6 +31,8 @@ import org.noear.solon.ai.agent.react.intercept.StopLoopInterceptor;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.harness.permission.PermissionContext;
+import org.noear.solon.ai.harness.agent.ProjectRulesSource;
+import org.noear.solon.ai.harness.agent.ProjectRulesTalent;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
@@ -108,6 +110,9 @@ class HarnessOptions implements NonSerializable {
     private volatile boolean skillDiscoveryEnabled = true;
     // 项目规范（AGENTS.md 项目说明，与权限规则无关）
     private volatile boolean projectRulesEnabled = true;
+    // 项目规范的附加来源（宿主注册：用户级、工具专属目录）与一次注入的总预算
+    private final List<ProjectRulesSource> projectRulesSources = new CopyOnWriteArrayList<>();
+    private volatile int projectRulesMaxBytes = ProjectRulesTalent.DEFAULT_MAX_BYTES;
     private volatile boolean bashAsyncEnabled = false;
 
     // ========== 多租户 / 服务端 ==========
@@ -447,6 +452,20 @@ class HarnessOptions implements NonSerializable {
     void setProjectRulesEnabled(Boolean projectRulesEnabled) {
         if (projectRulesEnabled != null) {
             this.projectRulesEnabled = projectRulesEnabled;
+        }
+    }
+
+    List<ProjectRulesSource> getProjectRulesSources() {
+        return projectRulesSources;
+    }
+
+    int getProjectRulesMaxBytes() {
+        return projectRulesMaxBytes;
+    }
+
+    void setProjectRulesMaxBytes(Integer projectRulesMaxBytes) {
+        if (projectRulesMaxBytes != null) {
+            this.projectRulesMaxBytes = projectRulesMaxBytes;
         }
     }
 

@@ -43,6 +43,8 @@ public class AgentFactory {
     private static final Logger LOG = LoggerFactory.getLogger(AgentFactory.class);
     /** 已移除的 generate 只告警一次（每次构建代理都会走到，避免刷屏） */
     private static final AtomicBoolean GENERATE_REMOVED_WARNED = new AtomicBoolean();
+    /** 已去掉的 code（CODE.md 机制）只告警一次 */
+    private static final AtomicBoolean CODE_REMOVED_WARNED = new AtomicBoolean();
 
     /**
      * 根据定义生成代理
@@ -253,7 +255,11 @@ public class AgentFactory {
 
 
             case "code": {
-                builder.defaultTalentAdd(engine.getCodeTalent());
+                // 4.3.0 已去掉（CODE.md 机制与 AGENTS.md 重复，且每轮扫描工作区、要求模型先读文件）；旧定义里写了它只告警、不装配
+                if (CODE_REMOVED_WARNED.compareAndSet(false, true)) {
+                    LOG.warn("Tool 'code' (CODE.md) was removed in 4.3.0 and is ignored (agent: {}); "
+                            + "put project instructions in AGENTS.md instead", metadata.getName());
+                }
                 break;
             }
             case "mcp": {

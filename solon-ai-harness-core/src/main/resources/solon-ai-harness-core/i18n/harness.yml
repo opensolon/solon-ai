@@ -136,6 +136,59 @@ command.continue.description: |-
   Continue the last unfinished task
 command.continue.none: |-
   There is no task to continue
+command.init.description: |-
+  Create or update the workspace AGENTS.md (project instructions loaded into every session)
+command.init.no_args: |-
+  (none)
+command.init.prompt: |-
+  Create or update `AGENTS.md` at the workspace root.
+
+  AGENTS.md is loaded into every future session (the main agent and all subagents), so it should be a compact instruction file that helps them avoid mistakes and ramp up quickly. Every line costs context in every session: for each line ask "would an agent likely get this wrong without it?" If not, leave it out.
+
+  User-provided focus or constraints (honor these): {args}
+
+  ## How to investigate
+
+  Read the highest-value sources first:
+  - `README*`, root build manifests, multi-module or workspace config, lockfiles
+  - build, test, lint, formatter, typecheck and codegen config
+  - CI workflows and pre-commit or task runner config
+  - existing instruction files: `AGENTS.md` at any level, and other tools' rule files (such as `.cursorrules`, `.cursor/rules/`, `.github/copilot-instructions.md`, `CLAUDE.md`)
+
+  If the architecture is still unclear, read a few representative code files that show how the system is wired together (entry points, module boundaries, execution flow) rather than random leaf files.
+
+  Prefer executable sources of truth over prose: if docs conflict with config or scripts, trust the config and scripts, and keep only what you can verify.
+
+  ## What to extract
+
+  - exact developer commands, especially non-obvious ones
+  - how to run a single test, a single module or a focused verification step
+  - required command order when it matters (for example lint, then typecheck, then test)
+  - module or package boundaries, ownership of major directories, the real entry points
+  - toolchain quirks: generated code, migrations, codegen, build artifacts, special environment loading, dev servers
+  - testing quirks: fixtures, integration test prerequisites, snapshot workflows, required services, slow or flaky suites
+  - important constraints from existing instruction files worth preserving
+
+  ## Questions
+
+  Only ask the user when the repository cannot answer something important, and at most one short batch: undocumented team conventions, branch / PR / release expectations, setup prerequisites that are known but not written down. Do not ask about anything the repository already makes clear.
+
+  ## Writing rules
+
+  Include only high-signal, repository-specific guidance:
+  - exact commands and shortcuts an agent would otherwise guess wrong
+  - architecture notes that are not obvious from file names
+  - conventions that differ from language or framework defaults
+  - setup requirements, environment quirks and operational gotchas
+
+  Exclude:
+  - generic software advice and obvious language conventions
+  - long tutorials or exhaustive file trees
+  - speculative claims or anything you could not verify
+
+  When in doubt, omit. Prefer short sections and bullets; a simple repository gets a simple file.
+
+  If `AGENTS.md` already exists, improve it in place rather than rewriting it blindly: keep verified useful guidance, delete fluff and stale claims, and reconcile it with the current code. Finish with a short summary of what you changed.
 command.interrupt.description: |-
   Interrupt the running task
 command.interrupt.done: |-
@@ -201,7 +254,7 @@ run.cancelled: |-
 
 # ---- Project instructions (AGENTS.md) ----
 project_rules.description: |-
-  Project instructions: AGENTS.md files in the workspace (shared by the main agent and all subagents)
+  Project instructions: AGENTS.md files (shared by the main agent and all subagents)
 project_rules.source: |-
   Instructions from: {path}
 project_rules.truncated: |-

@@ -89,6 +89,8 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 |---|---|---|---|
 | 提示词 | `systemPrompt(String)` | `null` | 主代理系统提示词 |
 | 提示词 | `projectRulesEnabled(Boolean)` | `true` | 给主代理与所有子代理注入工作区里的 `AGENTS.md`（§1.6）；与权限规则无关 |
+| 提示词 | `projectRulesSourceAdd(ProjectRulesSource)` | — | 登记用户级 `AGENTS.md`（`ProjectRulesSource.ofUser`，排在项目各层之前）（§1.6） |
+| 提示词 | `projectRulesMaxBytes(Integer)` | `65536` | 项目规范一次注入的总预算（UTF-8 字节，`<=0` 不限）（§1.6） |
 | HTTP | `userAgent(String)` | `null` | 引擎级 User-Agent |
 | HTTP | `httpProxy(host, port)` / `httpProxy(Proxy)` | 直连 | 引擎级代理；传 `null`（Proxy 形式）表示直连 |
 | HTTP | `httpCustomizeAdd(Consumer<HttpUtils>)` | — | 每次 LLM 请求创建 `HttpUtils` 后执行，可覆盖/追加 proxy、header、timeout 等 |
@@ -243,19 +245,27 @@ AiI18n.setDefaultLocale(Locale.ENGLISH);
 
 引擎缺省给主代理和**所有子代理**注入工作区里的 `AGENTS.md`（`ProjectRulesTalent`，`engine.getProjectRulesTalent()` 可取）。整体关闭用 `Builder.projectRulesEnabled(false)`，代理定义里没有单独的开关。
 
+引擎自己只读项目各层；用户级规范（所有工作区都生效）的位置因产品而异，由宿主用 `ProjectRulesSource.ofUser` 登记，之后与项目各层同样送达（4.3.0 起，此前需宿主自行并入 `systemPrompt`，只进主代理）。不支持项目内工具专属目录里的规范（如 `.solon/AGENTS.md`）：同行（opencode / pi / deepseek-harness）都没有这种位置，它与根目录 `AGENTS.md` 作用重复。生成或更新根目录 `AGENTS.md` 可用内置的 `/init` 命令（`InitCommand`，需宿主注册）。
+
 ```java
 HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
         .projectRulesEnabled(true)     // 缺省即开启；不想要时传 false
+        // 用户级：排在项目各层之前
+        .projectRulesSourceAdd(ProjectRulesSource.ofUser("~/.solon/AGENTS.md", FileMountSource.of(userHome.resolve(".solon")), "AGENTS.md"))
+        .projectRulesMaxBytes(64 * 1024) // 一次注入的总预算（缺省即 64KB）
         /* ... */
         .build();
+
+engine.getCommandRegistry().register(new InitCommand()); // /init：生成或更新 AGENTS.md
 ```
 
 | 规则 | 说明 |
 |---|---|
 | 文件 | 只认 `AGENTS.md`（不读 `CLAUDE.md`，那不是本约定） |
 | 范围 | 从本轮工作目录（`__cwd`）往上到工作区根，每层一份、由近及远；工作目录在工作区外时只读工作区根，不读工作区之外的文件 |
-| 读取 | 经工作区来源（`getWorkspaceSource()`，可以是本地目录，也可以是数据库等实现）；按 UTF-8 读，单个文件最多 1MB，超出部分不读并提示模型用 `read` 读原文 |
-| 时机 | 每次运行开始时现读，写进系统提示词；运行中途文件改了，下一次推理前追加一条变更消息（不再适用 / 新增 / 有变化的整段原文） |
+| 顺序 | 用户级（`ofUser`）→ 工作目录由近及远到工作区根；同一个文件经不同来源到达只收一次 |
+| 读取 | 经工作区来源（`getWorkspaceSource()`，可以是本地目录，也可以是数据库等实现）；按 UTF-8 读，单个文件最多 512KB；一次注入（系统提示词里的一整段、子目录按需加载的一批）按注入顺序分配总预算（`projectRulesMaxBytes`，缺省 64KB），超出部分截断并提示模型用 `read` 读原文 |
+| 时机 | 每次运行开始时现读，写进系统提示词；运行中途文件改了，下一次推理前追加一条变更消息（不再适用 / 新增 / 有变化的整段原文）；文件大小、修改时间没变且不是刚改过的，只 stat 不重读内容 |
 | 子目录 | `read` / `ls` 成功后，从目标所在目录往上找到工作目录为止（不含），把途经的 `AGENTS.md` 以消息注入本次运行；按工作记忆里的注入记录去重，压缩后看不到了、再读到时会重新注入 |
 | 容错 | 读取出错时沿用上次读到的内容（条目确实不存在才去掉）；同一个文件经软链接别名到达只收一次；工作目录是否在工作区内按真实路径判断（与 `cwdPolicy` 一致） |
 
@@ -1781,7 +1791,6 @@ org.noear.solon.ai.harness
 |---|---|
 | `solon-ai-agent` | `ReActAgent` / `ChatModel` / 压缩与 HITL 拦截器 |
 | `solon-ai-talent-cli` | `TerminalTalent`（沙箱文件与命令、`SandboxBootstrap`）、`SkillTalent`、`ClockTalent`；传递引入 `solon-ai-mount`（`MountManager` / `MountSource`） |
-| `solon-ai-talent-code` | `CodeTalent`（技术栈识别 / CODE.md） |
 | `solon-ai-talent-todo` | `TodoTalent`（会话级任务清单，经状态来源存储） |
 | `solon-ai-talent-web` | `WebsearchTalent` / `WebfetchTalent` / `CodeSearchTalent` |
 | `solon-ai-talent-lsp` | `LspManager` / `LspTalent` |
@@ -1815,7 +1824,7 @@ org.noear.solon.ai.harness
 20. **显式 `HarnessInput.scope(...)` 进积压时只保存名单类维度**——续发时与最新解析结果取交集（只会变窄）；带 `chatModel` / `attr` 的显式作用域在忙时被拒绝（`scope_not_deferrable`）。服务端请用引擎级 `scopeResolver`。
 21. **删除会话前看 `isRemovable()`，不是 `isOccupied()`**——父流取消后子任务可能还在收尾，这时删掉，它收尾时会把子会话写回来；不可删是暂时状态（返回 409 让用户稍后重试），且只对本进程有效。
 22. **子会话不会自己消失**——引擎不删 `task-*` 子会话，`removeSession` 也不通知会话提供者；要么按 `parentSessionId` 存在父会话之下一并删，要么按过期清理。判断子会话用 `TaskTalent.isTaskId(id)`，不要只比前缀。
-23. **`AGENTS.md` 缺省就会注入**——主代理与所有子代理都带，只读工作区内各层、不读 `CLAUDE.md` 与用户级规范；不想要用 `projectRulesEnabled(false)`，用户级规范由宿主并入 `systemPrompt`（§1.6）。
+23. **`AGENTS.md` 缺省就会注入**——主代理与所有子代理都带，引擎只读工作区内各层、不读 `CLAUDE.md`；用户级规范由宿主用 `projectRulesSourceAdd` 登记（不要再并入 `systemPrompt`：只进主代理、改了要重建）；不想要用 `projectRulesEnabled(false)`（§1.6）。4.3.0 起不再有 CODE.md：旧代理定义里的 `code` 只告警、不装配。
 24. **子代理对话没有单独的持久化开关**——跟 `sessionProvider` 走：内存提供者重启即丢（接着做报「不存在或已过期」）；自建存储要连快照一起存，工具调用过程只在快照里（§6.3）。
 25. **`sessionWindowSize` 只管 `simple`**——换成 `digest` / `tiered` / `full` 后，带多少历史由轮数与 token 预算决定，调大窗口不起作用（设为 `0` 仍表示不带历史）；没有会话级模式，按轮覆盖走扩展 `onRequestAssemble` 或 `RunPrep.request().options(...)`（§1.7）。
 26. **插件相关的坑在各插件 README 的「注意事项」**——goal ProgramRound 派发有效性与忙时跳过、queue 续发、steer 拦截器与「interrupt 之后不要再 steer」、job 名前缀、没有「只关命令」的开关等。

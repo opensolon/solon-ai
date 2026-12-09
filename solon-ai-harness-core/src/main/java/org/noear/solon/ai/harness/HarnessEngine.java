@@ -71,7 +71,6 @@ import org.noear.solon.ai.mount.source.ClasspathMountSource;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.talents.cli.*;
 import org.noear.solon.ai.ignore.IgnoreRules;
-import org.noear.solon.ai.talents.code.CodeTalent;
 import org.noear.solon.ai.talents.todo.TodoTalent;
 import org.noear.solon.ai.talents.lsp.LspManager;
 import org.noear.solon.ai.talents.lsp.LspServerParameters;
@@ -138,7 +137,6 @@ public class HarnessEngine {
     private final DefaultSkillCatalog skillCatalog;
     private final DefaultAgentCatalog agentCatalog;
 
-    private final CodeTalent codeTalent;
     private final ProjectRulesTalent projectRulesTalent;
     private final TodoTalent todoTalent;
     private final TaskTalent taskTalent;
@@ -470,10 +468,6 @@ public class HarnessEngine {
 
     /** 扩展挂接完成且运行期不可改（runtimeMutable=false）时封口：之后不能再增删挂载 */
     private volatile boolean sealed;
-
-    public CodeTalent getCodeTalent() {
-        return codeTalent;
-    }
 
     /**
      * 项目规范才能（AGENTS.md）：主代理与所有子代理都挂
@@ -1319,10 +1313,6 @@ public class HarnessEngine {
             terminalTalent.setIgnoreRules(rules);
         }
 
-        if (codeTalent != null) {
-            codeTalent.ignoreRules(rules);
-        }
-
         if (skillCatalog != null) {
             skillCatalog.ignoreRules(rules);
         }
@@ -2052,11 +2042,10 @@ public class HarnessEngine {
 
         // 清单是会话级状态：经数据来源读写（默认 <workspace>/<harnessHome>/sessions/<sid>/TODO.md，与旧路径一致）
         this.todoTalent = new TodoTalent(options.getStateSource(), "sessions/");
-        //语言只走请求（prompt）：CODE.md 已有则沿用其语言，新建时用本轮请求语言（引擎默认语言已并入请求）
-        this.codeTalent = new CodeTalent(options.getWorkspace(), options.getHarnessHome());
-        //项目规范（AGENTS.md）：只读项目各层（通用约定）；用户级、工具专属目录等位置属宿主产品约定，由宿主自行处理（如并入 systemPrompt）
+        //项目规范（AGENTS.md）：引擎只读项目各层（通用约定）；用户级、工具专属目录等位置属宿主产品约定，由宿主用 projectRulesSourceAdd 注册
         //经工作区来源读取（可以是本地目录，也可以是数据库等实现），每次运行现读进系统提示词，运行中途的变更由拦截器以消息追加
-        this.projectRulesTalent = new ProjectRulesTalent(getWorkspaceSource(), options.getWorkspace());
+        this.projectRulesTalent = new ProjectRulesTalent(getWorkspaceSource(), options.getWorkspace(),
+                options.getProjectRulesSources(), options.getProjectRulesMaxBytes());
         this.projectRulesTalent.setEnabled(options.isProjectRulesEnabled());
         this.taskTalent = new TaskTalent(this, options.getTaskExecutor(), builder.taskCrossRound,
                 builder.taskCompletionDelivery, builder.taskMaxConsecutiveWakes);
@@ -2117,7 +2106,6 @@ public class HarnessEngine {
         // 目录/名称排除规则：引擎级唯一来源，下发到所有会遍历工作区的组件
         IgnoreRules ignoreRules = options.getIgnoreRules();
         terminalTalent.setIgnoreRules(ignoreRules);
-        codeTalent.ignoreRules(ignoreRules);
         skillCatalog.ignoreRules(ignoreRules);
         //harness 状态目录（缺省在工作区内）对模型不可读写：里面是其它会话/用户的数据
         terminalTalent.setProtectedStatePaths(options.getProtectedStatePaths());
@@ -2965,8 +2953,8 @@ public class HarnessEngine {
          * 规则见 {@link ProjectRulesTalent}：经工作区来源读取本轮工作目录由近及远到工作区根每一层的 AGENTS.md；
          * 每次运行现读进系统提示词，运行中途的变更以消息追加；read / ls 读到子目录时按需加载该处的规范。</p>
          *
-         * <p>只处理项目各层这一通用约定。用户级规范（如 {@code ~/.xxx/AGENTS.md}）、工具专属目录里的规范等位置因产品而异，
-         * 框架不读，由宿主自行读取（例如并入 {@link #systemPrompt}）。</p>
+         * <p>引擎自己只读项目各层这一通用约定。用户级规范（如 {@code ~/.xxx/AGENTS.md}）的位置因产品而异，
+         * 由宿主用 {@link #projectRulesSourceAdd(ProjectRulesSource)} 登记。</p>
          *
          * <p>这里的「规范」指 AGENTS.md 项目说明（Project rules），
          * 与权限规则（{@link #permissionRuleAdd(PermissionRule)}）无关，关闭它不影响权限判定。</p>
@@ -2975,6 +2963,33 @@ public class HarnessEngine {
          */
         public Builder projectRulesEnabled(Boolean projectRulesEnabled) {
             options.setProjectRulesEnabled(projectRulesEnabled);
+            return this;
+        }
+
+        /**
+         * 登记用户级项目规范（如 {@code ~/.xxx/AGENTS.md}，用 {@link ProjectRulesSource#ofUser} 创建）
+         *
+         * <p>登记后与项目各层的 AGENTS.md 一样：主代理与所有子代理都带上、每次运行现读、运行中途的变更以消息追加、计入总预算。
+         * 注入顺序：用户级（按登记顺序）→ 工作目录由近及远到工作区根。</p>
+         *
+         * @since 4.3.0
+         */
+        public Builder projectRulesSourceAdd(ProjectRulesSource source) {
+            if (source != null) {
+                options.getProjectRulesSources().add(source);
+            }
+            return this;
+        }
+
+        /**
+         * 项目规范一次注入的总预算（UTF-8 字节，缺省 {@link ProjectRulesTalent#DEFAULT_MAX_BYTES}，小于等于 0 为不限）
+         *
+         * <p>系统提示词里的一整段、子目录按需加载的一批各自按注入顺序分配，超出部分截断并提示模型用 read 读原文。</p>
+         *
+         * @since 4.3.0
+         */
+        public Builder projectRulesMaxBytes(Integer projectRulesMaxBytes) {
+            options.setProjectRulesMaxBytes(projectRulesMaxBytes);
             return this;
         }
 

@@ -44,6 +44,14 @@ class AgentToolsTest {
     }
 
     @Test
+    void codeNameIsInertSinceCodeMdRemoved() {
+        // 4.3.0 起去掉 CODE.md 机制：旧定义里写了 code 不装配任何东西，分组也不再包含它
+        assertEquals(Collections.emptyList(), AgentTools.availableOf(HarnessFixtures.engine(workspace), def("code")));
+        assertFalse(ToolName.expand("*").contains("code"), ToolName.expand("*").toString());
+        assertFalse(ToolName.expand("**").contains("code"), ToolName.expand("**").toString());
+    }
+
+    @Test
     void groupsAreExpandedWithoutTaskAndNonTools() {
         HarnessEngine engine = HarnessFixtures.engine(workspace);
         List<String> tools = AgentTools.availableOf(engine, def("**"));
@@ -51,7 +59,7 @@ class AgentToolsTest {
         assertTrue(tools.containsAll(Arrays.asList("read", "write", "edit", "bash", "mcp")), tools.toString());
         assertFalse(tools.contains("task"), "子代理不能再委派");
         assertFalse(tools.contains("generate"), "generate 已移除");
-        assertFalse(tools.contains("code"), "只有指令，没有工具");
+        assertFalse(tools.contains("code"), "CODE.md 机制已去掉");
         assertFalse(tools.contains("hitl"), "拦截器，不是工具");
         assertFalse(tools.contains("**"));
         assertFalse(tools.contains("memory"), "记忆没有专用工具");

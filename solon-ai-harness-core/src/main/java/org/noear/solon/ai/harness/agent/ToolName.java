@@ -36,6 +36,11 @@ public enum ToolName {
     TOOL_OPENAPI("openapi"),
     TOOL_MCP("mcp"),
     TOOL_LSP("lsp"),
+    /**
+     * @deprecated 4.3.0 引擎不再依赖 {@code solon-ai-talent-code}（CODE.md 机制已去掉，项目说明统一走 AGENTS.md），此名不再装配任何东西；
+     * 仍想用 {@code CodeTalent} 时在扩展的 {@code onAgentBuild} 里自行 {@code defaultTalentAdd}
+     */
+    @Deprecated
     TOOL_CODE("code"),
 
     TOOL_CODESEARCH("codesearch"),
@@ -89,11 +94,11 @@ public enum ToolName {
 
     /** 公有工具（不含委派 task 等私有工具） */
     private static final ToolName[] GROUP_PUBLIC = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_RM, TOOL_GLOB, TOOL_GREP, TOOL_LS,
-            TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH, TOOL_LSP};
+            TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH, TOOL_LSP};
 
     /** 完整工具（公有 + 私有） */
     private static final ToolName[] GROUP_FULL = {TOOL_READ, TOOL_WRITE, TOOL_EDIT, TOOL_RM, TOOL_GLOB, TOOL_GREP, TOOL_LS,
-            TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODE, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH,
+            TOOL_BASH, TOOL_SKILL, TOOL_TODO, TOOL_CODESEARCH, TOOL_WEBSEARCH, TOOL_WEBFETCH,
             TOOL_TASK, TOOL_MCP, TOOL_OPENAPI, TOOL_HITL, TOOL_LSP};
 
     /**
@@ -139,7 +144,7 @@ public enum ToolName {
         runtime("openapi", "search_apis", "get_api_detail", "call_api");
         runtime("restapi", "search_apis", "get_api_detail", "call_api");
         runtime("lsp", "lsp");
-        runtime("code"); // 只有指令，无工具
+        runtime("code"); // 4.3.0 起不再装配（CODE.md 机制已去掉），仅为旧定义兼容
         runtime("hitl"); // 拦截器，非工具
     }
 

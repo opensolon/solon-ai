@@ -1,7 +1,7 @@
 ---
 name: "explore"
 description: '全域信息探索专家：具备本地文件系统深度分析与全网知识检索能力'
-tools: ["code", "list", "read", "grep", "glob", "lsp", "bash", "skill", "webfetch", "websearch", "codesearch"]
+tools: ["list", "read", "grep", "glob", "lsp", "bash", "skill", "webfetch", "websearch", "codesearch"]
 permissionRules:
   - { toolName: "bash", behavior: "deny", priority: -100 }
   - { toolName: "bash", behavior: "allow", pattern: "git *" }

@@ -55,7 +55,6 @@ class ToolNameRuntimeDriftTest {
         talents.put("mcp", engine.getMcpGatewayTalent());
         talents.put("openapi", engine.getOpenApiGatewayTalent());
         talents.put("lsp", engine.getLspTalent());
-        talents.put("code", engine.getCodeTalent());
 
         for (Map.Entry<String, Talent> kv : talents.entrySet()) {
             if (kv.getValue() == null) {

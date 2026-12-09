@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -59,8 +60,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 从本轮工作目录（{@code __cwd}）往上到工作区根，由近及远收集每一层；
  * 工作目录在工作区外时只读工作区根（以工作区为界，不读工作区之外的文件）。</p>
  *
- * <p><b>只管通用约定</b>：项目各层的 AGENTS.md 是各工具共认的约定；用户级规范（如 {@code <配置目录>/AGENTS.md}）、
- * 工具专属目录里的规范、配置里的 instructions 等位置因产品而异，本才能不读，由宿主自行处理（例如并入引擎 systemPrompt）。</p>
+ * <p><b>用户级规范</b>：项目各层的 AGENTS.md 是各工具共认的约定，引擎自己只读这些；用户级规范（如 {@code ~/.xxx/AGENTS.md}）
+ * 的位置因产品而异，由宿主用 {@link ProjectRulesSource} 登记，排在项目各层之前。
+ * 注入顺序：用户级 → 工作目录由近及远到工作区根。</p>
  *
  * <p><b>每次运行现读</b>：每次运行开始时读取并写进系统提示词（文件改了，下一次运行的系统提示词随之变化）；
  * 运行中途文件改了，由 {@link #getInterceptor() 拦截器}在推理前追加一条变更消息（不再适用 / 新增 / 有变化的整段原文）。</p>
@@ -69,7 +71,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * 往上找规范文件，直到本轮工作目录（不含，工作目录及以上已在系统提示词里）；以消息注入本次运行，按工作记忆里的注入记录去重，
  * 压缩后不可见了，再读到时会重新注入。</p>
  *
- * <p><b>篇幅</b>：不设总预算；单个文件最多读 1MB 作为安全上限，超出部分不读，并提示模型用 read 读原文。</p>
+ * <p><b>篇幅</b>：单个文件最多读 512KB；一次注入（系统提示词里的一整段、子目录按需加载的一批）按注入顺序分配总预算
+ * （缺省 {@link #DEFAULT_MAX_BYTES}，小于等于 0 为不限），超出部分截断，并提示模型用 read 读原文。</p>
+ *
+ * <p><b>读取缓存</b>：文件大小、修改时间没变且修改时间早于上次读取一段时间时只 stat 不重读内容
+ * （拦截器每一步推理前都会重读）；刚改过的文件总是重读，避免时间精度不够时漏掉同大小的改动。</p>
  *
  * <p><b>健壮性</b>：读取出错时沿用上次读到的内容（只有条目确实不存在才去掉）；同一个文件经不同层（如软链接别名）到达时只收一次；
  * 判断工作目录是否在工作区内时按真实路径比较（与 cwdPolicy 一致）。</p>
@@ -88,7 +94,15 @@ public class ProjectRulesTalent extends AbsTalent {
     /** 规范文件名：只认 AGENTS.md（不读 CLAUDE.md，它不是本约定的规范） */
     static final String FILE_NAME = "AGENTS.md";
     /** 单个文件的读取安全上限（字节） */
-    static final int MAX_FILE_BYTES = 1024 * 1024;
+    static final int MAX_FILE_BYTES = 512 * 1024;
+    /**
+     * 一次注入的总预算缺省值（UTF-8 字节）
+     *
+     * @since 4.3.0
+     */
+    public static final int DEFAULT_MAX_BYTES = 64 * 1024;
+    /** 读取缓存：修改时间早于读取时刻这么久才信任缓存（毫秒） */
+    static final long STABLE_MS = 2000L;
 
     /** 注入消息的来源标记（metadata 的 source 值） */
     static final String MESSAGE_SOURCE = "project_rules";
@@ -101,17 +115,58 @@ public class ProjectRulesTalent extends AbsTalent {
 
     private final MountSource workspaceSource;
     private final String workspace;
+    /** 用户级规范（排在项目各层之前） */
+    private final List<ProjectRulesSource> userSources = new ArrayList<>();
+    private final int maxBytes;
     private final ProjectRulesInterceptor interceptor = new ProjectRulesInterceptor(this);
-    /** 每个文件上次读到的内容（读取出错时沿用） */
-    private final Map<String, Part> lastRead = new ConcurrentHashMap<>();
+    /** 每个文件上次读到的内容（读取出错时沿用；文件没变时直接用），键为展示路径 */
+    private final Map<String, Cached> lastRead = new ConcurrentHashMap<>();
 
     /**
-     * @param workspaceSource 工作区来源（为 null 时不读）
+     * @param workspaceSource 工作区来源（为 null 时不读项目各层）
      * @param workspace       工作区根路径（用于解析本轮工作目录；为空时只读工作区根）
      */
     public ProjectRulesTalent(@Nullable MountSource workspaceSource, @Nullable String workspace) {
+        this(workspaceSource, workspace, null, DEFAULT_MAX_BYTES);
+    }
+
+    /**
+     * @param workspaceSource 工作区来源（为 null 时不读项目各层）
+     * @param workspace       工作区根路径（用于解析本轮工作目录；为空时只读工作区根）
+     * @param sources         宿主登记的用户级规范（可为 null）
+     * @param maxBytes        一次注入的总预算（UTF-8 字节，小于等于 0 为不限）
+     * @since 4.3.0
+     */
+    public ProjectRulesTalent(@Nullable MountSource workspaceSource, @Nullable String workspace,
+                              @Nullable List<ProjectRulesSource> sources, int maxBytes) {
         this.workspaceSource = workspaceSource;
         this.workspace = workspace;
+        this.maxBytes = maxBytes;
+        if (sources != null) {
+            for (ProjectRulesSource s : sources) {
+                if (s != null) {
+                    userSources.add(s);
+                }
+            }
+        }
+    }
+
+    /**
+     * 一次注入的总预算（UTF-8 字节，小于等于 0 为不限）
+     *
+     * @since 4.3.0
+     */
+    public int getMaxBytes() {
+        return maxBytes;
+    }
+
+    /**
+     * 宿主登记的用户级规范（只读）
+     *
+     * @since 4.3.0
+     */
+    public List<ProjectRulesSource> getSources() {
+        return Collections.unmodifiableList(userSources);
     }
 
     @Override
@@ -149,24 +204,28 @@ public class ProjectRulesTalent extends AbsTalent {
     // ---------------- 收集 ----------------
 
     /**
-     * 按本轮工作目录收集规范（工作目录由近及远到工作区根；没有时返回空列表）
+     * 按本轮工作目录收集规范：用户级 → 工作目录由近及远到工作区根（没有时返回空列表），按总预算截断。
      *
      * @param cwd 本轮工作目录（为空时按工作区根）
      */
     List<Part> load(@Nullable String cwd) {
         List<Part> parts = new ArrayList<>();
-        if (workspaceSource == null) {
-            return parts;
+        Set<String> seen = new HashSet<>();
+
+        for (ProjectRulesSource s : userSources) {
+            addFile(parts, seen, s.getSource(), s.getSourcePath(), s.getPath());
         }
 
-        Set<String> seen = new HashSet<>();
-        List<String> dirs = new ArrayList<>(relativeDirsOf(workspace, cwd));
-        Collections.reverse(dirs);
-        dirs.add("");
-        for (String dir : dirs) {
-            addFile(parts, seen, dir + FILE_NAME);
+        if (workspaceSource != null) {
+            List<String> dirs = new ArrayList<>(relativeDirsOf(workspace, cwd));
+            Collections.reverse(dirs);
+            dirs.add("");
+            for (String dir : dirs) {
+                addFile(parts, seen, workspaceSource, dir + FILE_NAME, dir + FILE_NAME);
+            }
         }
-        return parts;
+
+        return budget(parts, maxBytes);
     }
 
     /**
@@ -215,10 +274,10 @@ public class ProjectRulesTalent extends AbsTalent {
                     continue; // 被读的就是它：模型已经看到，不再注入
                 }
                 if (injected != null && injected.contains(path)) {
-                    seen.add(identityOf(path)); // 已注入过：不读取；仍记下身份，经软链接别名到达的同一文件也跳过
+                    seen.add(identityOf(workspaceSource, path, path)); // 已注入过：不读取；仍记下身份，经软链接别名到达的同一文件也跳过
                     continue;
                 }
-                addFile(parts, seen, path);
+                addFile(parts, seen, workspaceSource, path, path);
             }
 
             if (injected != null) {
@@ -226,20 +285,26 @@ public class ProjectRulesTalent extends AbsTalent {
                     injected.add(part.getPath());
                 }
             }
-            return parts;
+            return budget(parts, maxBytes);
         } catch (Throwable e) {
             return Collections.emptyList(); // 发现失败不影响工具本身
         }
     }
 
-    /** 读一个文件并收入（已由前面的层收过、或不存在时跳过） */
-    private void addFile(List<Part> parts, Set<String> seen, String path) {
-        String id = identityOf(path);
+    /**
+     * 读一个文件并收入（已由前面的层收过、或不存在时跳过）
+     *
+     * @param source     文件所在来源
+     * @param sourcePath 在来源内的路径
+     * @param key        展示路径（也是缓存与去重的键）
+     */
+    private void addFile(List<Part> parts, Set<String> seen, MountSource source, String sourcePath, String key) {
+        String id = identityOf(source, sourcePath, key);
         if (seen.contains(id)) {
             return;
         }
 
-        Part part = read(path);
+        Part part = read(source, sourcePath, key);
         if (part != null) {
             seen.add(id);
             parts.add(part);
@@ -247,18 +312,74 @@ public class ProjectRulesTalent extends AbsTalent {
     }
 
     /**
-     * 文件身份（用于去重）：本地来源按真实路径（软链接别名也能认出同一个文件）；非本地来源按相对路径。
+     * 文件身份（用于去重）：本地来源按真实路径（软链接别名、用户级与工作区恰是同一文件时都能认出来）；
+     * 非本地来源按展示路径。
      */
-    private String identityOf(String path) {
+    private static String identityOf(MountSource source, String sourcePath, String key) {
         try {
-            Optional<Path> local = workspaceSource.getLocalPath(path);
+            Optional<Path> local = source.getLocalPath(sourcePath);
             if (local.isPresent()) {
                 return "f:" + realOf(local.get());
             }
         } catch (Throwable ignore) {
-            // 退回按相对路径
+            // 退回按展示路径
         }
-        return "w:" + path;
+        return "w:" + key;
+    }
+
+    /**
+     * 按注入顺序分配总预算：放得下的原样保留，放不下的截断（预算用完后的段只留来源行与读原文的提示）。
+     *
+     * @param maxBytes 总预算（UTF-8 字节，小于等于 0 为不限）
+     */
+    static List<Part> budget(List<Part> parts, int maxBytes) {
+        if (maxBytes <= 0 || parts.isEmpty()) {
+            return parts;
+        }
+
+        List<Part> out = new ArrayList<>(parts.size());
+        int remaining = maxBytes;
+        for (Part part : parts) {
+            int bytes = utf8Length(part.content);
+            if (bytes <= remaining) {
+                out.add(part);
+                remaining -= bytes;
+            } else {
+                out.add(new Part(part.path, utf8Head(part.content, remaining), true));
+                remaining = 0;
+            }
+        }
+        return out;
+    }
+
+    private static int utf8Length(String s) {
+        int n = 0;
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            n += utf8Bytes(cp);
+            i += Character.charCount(cp);
+        }
+        return n;
+    }
+
+    /** 按 UTF-8 字节数取开头一段（不切开字符） */
+    private static String utf8Head(String s, int maxBytes) {
+        int bytes = 0;
+        int i = 0;
+        while (i < s.length()) {
+            int cp = s.codePointAt(i);
+            int n = utf8Bytes(cp);
+            if (bytes + n > maxBytes) {
+                break;
+            }
+            bytes += n;
+            i += Character.charCount(cp);
+        }
+        return s.substring(0, i);
+    }
+
+    private static int utf8Bytes(int cp) {
+        return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
     }
 
     // ---------------- 渲染 ----------------
@@ -273,8 +394,10 @@ public class ProjectRulesTalent extends AbsTalent {
             if (i > 0) {
                 buf.append("\n\n");
             }
-            buf.append(HarnessI18n.fmt(locale, HarnessI18nKeys.PROJECT_RULES_SOURCE, "path", part.path))
-                    .append('\n').append(part.content);
+            buf.append(HarnessI18n.fmt(locale, HarnessI18nKeys.PROJECT_RULES_SOURCE, "path", part.path));
+            if (part.content.isEmpty() == false) {
+                buf.append('\n').append(part.content);
+            }
             if (part.truncated) {
                 buf.append("\n\n").append(HarnessI18n.fmt(locale, HarnessI18nKeys.PROJECT_RULES_TRUNCATED, "path", part.path));
             }
@@ -385,22 +508,69 @@ public class ProjectRulesTalent extends AbsTalent {
 
     /**
      * 读取一个文件：条目不存在、是目录或内容为空时返回 null；读取出错时沿用上次读到的内容（来源抖动不该让规范消失），
-     * 没有上次内容才返回 null。
+     * 没有上次内容才返回 null。文件没变（见 {@link Cached#isFreshFor}）时只 stat 不重读。
+     *
+     * @param key 展示路径（缓存键，也是返回段的路径）
      */
-    private @Nullable Part read(String path) {
+    private @Nullable Part read(MountSource source, String sourcePath, String key) {
         try {
-            MountEntry entry = workspaceSource.stat(path);
-            Part part = (entry == null || entry.isDirectory()) ? null : readLimited(workspaceSource, path, MAX_FILE_BYTES);
-            if (part == null) {
-                lastRead.remove(path);
-            } else {
-                lastRead.put(path, part);
+            MountEntry entry = source.stat(sourcePath);
+            if (entry == null || entry.isDirectory()) {
+                lastRead.remove(key);
+                return null;
             }
+
+            Cached cached = lastRead.get(key);
+            if (cached != null && cached.isFreshFor(entry)) {
+                return cached.part;
+            }
+
+            long readAt = System.currentTimeMillis();
+            Part part = readLimited(source, sourcePath, MAX_FILE_BYTES);
+            if (part != null && key.equals(part.path) == false) {
+                part = new Part(key, part.content, part.truncated);
+            }
+            lastRead.put(key, new Cached(part, entry, readAt));
             return part;
         } catch (Throwable e) {
-            Part last = lastRead.get(path);
-            LOG.warn("Project rules load failed{}: path={}, error={}", last == null ? "" : ", keep last content", path, e.getMessage());
-            return last;
+            Cached last = lastRead.get(key);
+            Part lastPart = last == null ? null : last.part;
+            LOG.warn("Project rules load failed{}: path={}, error={}", lastPart == null ? "" : ", keep last content", key, e.getMessage());
+            return lastPart;
+        }
+    }
+
+    /**
+     * 上次读到的内容与当时的文件状态
+     */
+    private static final class Cached {
+        final @Nullable Part part;
+        final long size;
+        final @Nullable Instant lastModified;
+        final @Nullable String version;
+        final long readAt;
+
+        Cached(@Nullable Part part, MountEntry entry, long readAt) {
+            this.part = part;
+            this.size = entry.getSize();
+            this.lastModified = entry.getLastModified();
+            this.version = entry.getVersion();
+            this.readAt = readAt;
+        }
+
+        /**
+         * 文件没变：大小、修改时间、版本都相同，且读取时修改时间已早于读取时刻 {@link #STABLE_MS}
+         * （刚改过的文件不信缓存：文件系统的时间精度可能分辨不出紧接着的同大小改动）。
+         * 取不到修改时间时总是重读。
+         */
+        boolean isFreshFor(MountEntry entry) {
+            if (lastModified == null || entry.getLastModified() == null) {
+                return false;
+            }
+            return size == entry.getSize()
+                    && lastModified.equals(entry.getLastModified())
+                    && Objects.equals(version, entry.getVersion())
+                    && lastModified.toEpochMilli() + STABLE_MS < readAt;
         }
     }
 

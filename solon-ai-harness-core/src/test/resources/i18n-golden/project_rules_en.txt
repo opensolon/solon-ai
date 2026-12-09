@@ -1,4 +1,4 @@
-Project instructions: AGENTS.md files in the workspace (shared by the main agent and all subagents)
+Project instructions: AGENTS.md files (shared by the main agent and all subagents)
 ----
 Instructions from: app/AGENTS.md
 App module: keep answers short.
