@@ -116,7 +116,7 @@ public class GoalTalent extends AbsTalent {
             goalNode.set("remainingDurationSeconds", remainingSec);
         }
 
-        // Codex 对齐：wrapper 结构 { goal: {...}, remaining_tokens: N, completionBudgetReport: null }
+        // wrapper 结构 { goal: {...}, remaining_tokens: N, completionBudgetReport: null }
         ONode root = new ONode(Options.of(Feature.Write_PrettyFormat));
         root.set("goal", goalNode);
         root.set("remaining_tokens", gs.getMaxTokens() > 0

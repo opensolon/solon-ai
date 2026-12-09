@@ -27,7 +27,7 @@ import java.util.function.Supplier;
  *   <li>{@code onAgentEnd}：收轮，残留转排队并推出 {@link SteerDroppedEvent}（{@link SteerDroppedEvent.Reason#RUN_ENDED}）。</li>
  * </ul>
  *
- * <p>守卫体系（对齐 Codex 已踩过的坑）：</p>
+ * <p>守卫体系：</p>
  * <ul>
  *   <li>守卫 1：首轮 reason 不注入，确保本轮原始 prompt 先被采样，不篡改初始意图
  *       （也是 {@link SteerProtocol} 对外承诺的位置保证）；</li>
@@ -35,7 +35,7 @@ import java.util.function.Supplier;
  *       避免 user 消息打断 tool_use/tool_result 配对导致部分模型报错；</li>
  *   <li>压缩共存：请求级挂载天然排在默认的 ContextCompressionInterceptor 之后，向压缩产物尾部追加；</li>
  *   <li>无悬挂：残留一律转排队，转排队失败的暂存为 orphans 并永不注入，
- *       绝不允许"已接受但永不生效"（Codex issue #15842 教训）。</li>
+ *       绝不允许"已接受但永不生效"。</li>
  * </ul>
  *
  * <p><b>展示与持久化分离</b>：转排队在推事件之前完成，不看有没有订阅者；事件只负责展示。</p>

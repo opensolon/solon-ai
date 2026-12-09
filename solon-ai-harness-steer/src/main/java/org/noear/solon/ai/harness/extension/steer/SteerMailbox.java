@@ -27,7 +27,7 @@ import java.util.function.BooleanSupplier;
  * <p>宿主一律走 {@link SteerExtension} 门面（经 {@code engine.getExtension(SteerExtension.class)} 获取）；
  * 注入消息格式见 {@link SteerProtocol}。</p>
  *
- * <p>参考 Codex 的 steering 设计：用户在任务运行中插入的纠偏/补充消息存放在
+ * <p>用户在任务运行中插入的纠偏/补充消息存放在
  * {@link AgentSession#attrs()} 上的会话级状态（{@link SteerState}，transient，不落 snapshot.json，任务级易失），
  * 由拦截器在 {@code onReasonStart}（消息组装前的采样边界）排空并注入工作记忆。
  * 不打断进行中的模型流与工具调用；注入的消息只进当前任务的工作记忆，任务结束即失效。</p>
@@ -40,7 +40,7 @@ import java.util.function.BooleanSupplier;
  * 下一轮开轮自动把残留转排队——宿主不再承担任何「开流前交接」义务。</p>
  *
  * <p><b>邮箱契约</b>：容量上限由 {@link SteerLimits} 给出；判重、容量校验与入队在同一临界区内完成；
- * 投递后按轮次代际复查，异常时回滚本次投递；残留兜底绝不静默丢弃（Codex issue #15842 教训）——
+ * 投递后按轮次代际复查，异常时回滚本次投递；残留兜底绝不静默丢弃——
  * 转排队失败的暂存为 orphans（永不注入），下次开轮/收轮重试。</p>
  *
  * @author noear
@@ -49,7 +49,7 @@ import java.util.function.BooleanSupplier;
 final class SteerMailbox {
     private static final Logger LOG = LoggerFactory.getLogger(SteerMailbox.class);
 
-    /** 缺省邮箱容量上限（Codex 建议：频繁 steer 加速上下文膨胀，高频场景应改用排队）。可经 {@link SteerLimits} 覆盖 */
+    /** 缺省邮箱容量上限（频繁 steer 会加速上下文膨胀，高频场景应改用排队）。可经 {@link SteerLimits} 覆盖 */
     public static final int MAX_BOX_SIZE = 5;
     /** 缺省单条插话长度上限。可经 {@link SteerLimits} 覆盖 */
     public static final int MAX_TEXT_LENGTH = 4096;

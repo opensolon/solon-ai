@@ -154,7 +154,7 @@ class GoalPromptBuilder {
     }
 
     /**
-     * 构建 budget_limit 引导词（对齐 Codex budget_limit.md）
+     * 构建 budget_limit 引导词
      */
     public String buildBudgetLimitPrompt(Goal gs, @Nullable Locale locale) {
         StringBuilder sb = new StringBuilder();
