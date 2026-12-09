@@ -135,13 +135,6 @@ public final class HarnessI18nKeys {
     public static final String COMMAND_CLEAR_DESCRIPTION = "command.clear.description";
     public static final String COMMAND_CONTINUE_DESCRIPTION = "command.continue.description";
     public static final String COMMAND_CONTINUE_NONE = "command.continue.none";
-    public static final String COMMAND_INIT_DESCRIPTION = "command.init.description";
-    /** /init 没带参数时，提示词里「侧重点」一栏的占位 */
-    public static final String COMMAND_INIT_NO_ARGS = "command.init.no_args";
-    /**
-     * /init 交给模型的任务提示词；变量：args
-     */
-    public static final String COMMAND_INIT_PROMPT = "command.init.prompt";
     public static final String COMMAND_INTERRUPT_DESCRIPTION = "command.interrupt.description";
     public static final String COMMAND_INTERRUPT_DONE = "command.interrupt.done";
     public static final String COMMAND_INTERRUPT_IDLE = "command.interrupt.idle";

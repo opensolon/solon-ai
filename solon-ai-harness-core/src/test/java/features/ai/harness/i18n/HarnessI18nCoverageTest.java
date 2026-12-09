@@ -3,7 +3,6 @@ package features.ai.harness.i18n;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.harness.agent.AgentPermissionGoldenTest;
 import org.noear.solon.ai.harness.agent.ProjectRulesGoldenTest;
-import org.noear.solon.ai.harness.command.builtin.InitCommandTest;
 import org.noear.solon.ai.harness.i18n.HarnessI18n;
 import org.noear.solon.ai.i18n.testkit.I18nKeyCoverage;
 
@@ -20,7 +19,7 @@ public class HarnessI18nCoverageTest {
     static final List<String> PRODUCTION = Collections.singletonList("org.noear.solon.ai.harness.");
     static final List<Class<?>> FACADES = Collections.singletonList(HarnessI18n.class);
     static final List<Class<?>> SUITES = Arrays.<Class<?>>asList(HarnessRenderGoldenTest.class, HarnessI18nScenarioTest.class,
-            ProjectRulesGoldenTest.class, AgentPermissionGoldenTest.class, InitCommandTest.class);
+            ProjectRulesGoldenTest.class, AgentPermissionGoldenTest.class);
 
     @Test
     public void testEveryKeyIsExercised() throws Throwable {

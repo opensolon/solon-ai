@@ -245,7 +245,7 @@ AiI18n.setDefaultLocale(Locale.ENGLISH);
 
 引擎缺省给主代理和**所有子代理**注入工作区里的 `AGENTS.md`（`ProjectRulesTalent`，`engine.getProjectRulesTalent()` 可取）。整体关闭用 `Builder.projectRulesEnabled(false)`，代理定义里没有单独的开关。
 
-引擎自己只读项目各层；用户级规范（所有工作区都生效）的位置因产品而异，由宿主用 `ProjectRulesSource.ofUser` 登记，之后与项目各层同样送达（4.3.0 起，此前需宿主自行并入 `systemPrompt`，只进主代理）。不支持项目内工具专属目录里的规范（如 `.solon/AGENTS.md`）：同行（opencode / pi / deepseek-harness）都没有这种位置，它与根目录 `AGENTS.md` 作用重复。生成或更新根目录 `AGENTS.md` 可用内置的 `/init` 命令（`InitCommand`，需宿主注册）。
+引擎自己只读项目各层；用户级规范（所有工作区都生效）的位置因产品而异，由宿主用 `ProjectRulesSource.ofUser` 登记，之后与项目各层同样送达（4.3.0 起，此前需宿主自行并入 `systemPrompt`，只进主代理）。不支持项目内工具专属目录里的规范（如 `.solon/AGENTS.md`）：同行（opencode / pi / deepseek-harness）都没有这种位置，它与根目录 `AGENTS.md` 作用重复。引擎不提供生成 `AGENTS.md` 的命令：它应由人维护、在使用中积累，只写仓库里看不出来的内容（确切的构建与单测命令、不合常规的约定、容易踩的坑），不写项目概览；需要时可自行放一个 Markdown 自定义命令。
 
 ```java
 HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
@@ -255,8 +255,6 @@ HarnessEngine engine = HarnessEngine.of(ws, ".solon/")
         .projectRulesMaxBytes(64 * 1024) // 一次注入的总预算（缺省即 64KB）
         /* ... */
         .build();
-
-engine.getCommandRegistry().register(new InitCommand()); // /init：生成或更新 AGENTS.md
 ```
 
 | 规则 | 说明 |

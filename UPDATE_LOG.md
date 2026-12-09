@@ -29,7 +29,6 @@
 * 调整 solon-ai-harness-core 去掉 CODE.md 机制、不再依赖 solon-ai-talent-code（该模块保留，可单独使用）：删除 `HarnessEngine.getCodeTalent()`（**不兼容变更**）；`ToolName.TOOL_CODE` 标为弃用且不再装配任何东西，`*` / `**` 不再包含 `code`，旧代理定义里写了 `code` 只告警一次；内置子代理 explore / plan 去掉 `code`。原因：主代理与子代理每轮都要扫描工作区、改写 `.soloncode/CODE.md` 与 `.gitignore`，且要求模型开工前先读该文件（多一次往返），内容又是按技术栈套的模板命令与通用准则；项目说明统一走 `AGENTS.md`。仍想用 `CodeTalent` 时在扩展的 `onAgentBuild` 里自行 `defaultTalentAdd`
 * 添加 solon-ai-harness-core 用户级项目规范：`ProjectRulesSource.ofUser(displayPath, source, path)` 经 `Builder.projectRulesSourceAdd(..)` 登记（如 `~/.xxx/AGENTS.md`），排在项目各层之前，与项目各层同样送达主代理与所有子代理、每次运行现读、运行中途的变更以消息追加；同一个文件经不同来源到达只收一次（参考 opencode / pi / deepseek-harness 的全局 AGENTS.md，不读 CLAUDE.md；同行都没有项目内工具目录里的 AGENTS.md，故不提供）
 * 添加 solon-ai-harness-core 项目规范总预算 `Builder.projectRulesMaxBytes(..)`（缺省 `ProjectRulesTalent.DEFAULT_MAX_BYTES` = 64KB，`<=0` 不限，参考 deepseek-harness）：一次注入（系统提示词里的一整段、子目录按需加载的一批）按注入顺序分配，超出部分截断并提示用 read 读原文；单个文件读取上限由 1MB 降为 512KB（与 opencode 一致）；读取加缓存：文件大小、修改时间、版本没变且不是刚改过的（2 秒内）只 stat 不重读内容（原来每一步推理前都整份重读）（有行为变化）
-* 添加 solon-ai-harness-core 内置命令 `/init`（`InitCommand`，参考 opencode）：让模型调研仓库（README、构建与测试配置、CI、已有说明文件）后生成或原地改进工作区根目录的 `AGENTS.md`，只写代理不提示就会弄错的内容；`/init <侧重点>` 带上约束；只声明任务意图，需宿主注册
 * 添加 solon-ai-harness-memory `MemoryExtension.syncIndex(scope)`：按对账结果增量修复 `MEMORY.md`（补上没写进索引的记忆文件、去掉只指向已删文件的行，模型写的标题、钩子、顺序与注释原样保留，不整份重生成），供宿主管理面板「同步索引」使用
 * 添加 solon-ai-agent `ReActOptions.getSystemPrompt()`：取本轮生效的系统提示词生成器（按同一配置再发起一次请求时用）
 * 添加 solon-ai-core 才能（Talent）按 index 顺序激活，
