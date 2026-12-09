@@ -175,7 +175,7 @@ class SessionSelectionTest {
         // 一个可用、一个停用的 MCP 服务：都以停用状态注册（只进管理表、不建连），再把 m1 打开
         engine.getMcpGatewayTalent().addMcpServer("m1", stdio());
         engine.getMcpGatewayTalent().addMcpServer("m-off", stdio());
-        engine.getMcpServer("m1").setEnabled(true);
+        engine.getMcpClient("m1").setEnabled(true);
         return engine;
     }
 

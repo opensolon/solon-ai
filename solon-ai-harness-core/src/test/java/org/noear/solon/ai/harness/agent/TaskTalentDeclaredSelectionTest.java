@@ -116,7 +116,7 @@ class TaskTalentDeclaredSelectionTest {
             p.setCommand("soloncode-test-no-such-command");
             p.setEnabled(false);
             engine.getMcpGatewayTalent().addMcpServer(name, p);
-            engine.getMcpServer(name).setEnabled(true);
+            engine.getMcpClient(name).setEnabled(true);
         }
         return engine;
     }

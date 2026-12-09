@@ -292,7 +292,8 @@ public class McpGatewayTalent extends AbsTalent {
     /**
      * 添加 MCP 服务（通过 McpClientProvider）；同名已存在时替换并关闭旧连接。
      *
-     * <p>先用新连接握手、拉取工具，再整体换上：握手期间旧服务的工具仍可用。拉取失败时新服务照样登记（没有工具）。
+     * <p>先用新连接握手（自动协商的客户端在此完成协商）、拉取工具，再整体换上：握手期间旧服务的工具仍可用。
+     * 拉取失败时新服务照样登记（没有工具）。
      *
      * @param name 服务配置名（如 "weather"），用于后续按名移除，也是模型看到的服务名
      */
@@ -308,6 +309,8 @@ public class McpGatewayTalent extends AbsTalent {
     /**
      * 添加 MCP 服务（通过 McpServerParameters，内部自动构建 Provider）；同名替换的语义同 {@link #addMcpServer(String, McpClientProvider)}。
      * 配置构建失败时也移除旧服务（不留与新配置不符的旧连接）。
+     *
+     * <p>protocol 不填即自动协商（先探测新协议 2026-07-28，不支持时回退旧协议），也可显式写 legacy / modern。</p>
      */
     public McpGatewayTalent addMcpServer(String name, McpServerParameters mcpParameters) {
         if (Utils.isEmpty(name) || mcpParameters == null) {
@@ -341,7 +344,7 @@ public class McpGatewayTalent extends AbsTalent {
     }
 
     /**
-     * 刷新指定 MCP 服务的工具列表（McpClientProvider 的 allowedTools / disallowedTools 或启用状态变更后调用）
+     * 刷新指定 MCP 服务的工具列表（客户端的 allowedTools / disallowedTools 或启用状态变更后调用）
      *
      * <p>先建好新工具表再整表替换，调用中的线程不会看到半更新的状态；拉取失败时保留原表。
      */

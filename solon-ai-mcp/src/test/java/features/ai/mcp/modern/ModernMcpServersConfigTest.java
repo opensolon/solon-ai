@@ -33,7 +33,7 @@ public class ModernMcpServersConfigTest {
 
         try (McpClientProviders providers = McpClientProviders.fromMcpServers(ONode.ofJson(json))) {
             assertEquals(2, providers.size());
-            assertNotNull(providers.getModernProvider("weather-modern"));
+            assertNotNull(providers.getProvider("weather-modern"));
             assertNotNull(providers.getProvider("weather-legacy"));
 
             Collection<FunctionTool> tools = providers.getTools();
@@ -43,7 +43,11 @@ public class ModernMcpServersConfigTest {
             assertEquals(6, names.size(), names.toString());
             assertTrue(names.contains("bookTable"), names.toString());
 
-            String text = providers.getModernProvider("weather-modern")
+            //显式 modern；不填 protocol 的 legacy 端点经自动协商回退旧协议
+            assertEquals("modern", providers.getProvider("weather-modern").getProtocol());
+            assertEquals("legacy", providers.getProvider("weather-legacy").getProtocol());
+
+            String text = providers.getProvider("weather-modern")
                     .callTool("getWeather", Collections.singletonMap("location", "上海"))
                     .getContent();
             assertTrue(text.contains("上海"), text);

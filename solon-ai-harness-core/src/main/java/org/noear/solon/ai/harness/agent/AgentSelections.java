@@ -127,7 +127,7 @@ public final class AgentSelections {
 
         final List<String> valid = new ArrayList<>();
         for (String name : normalize(names)) {
-            McpClientProvider provider = engine.getMcpServer(name);
+            McpClientProvider provider = engine.getMcpClient(name);
             if (provider != null && provider.isEnabled()) {
                 valid.add(name);
             }

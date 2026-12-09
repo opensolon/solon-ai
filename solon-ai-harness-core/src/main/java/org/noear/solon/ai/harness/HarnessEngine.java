@@ -1734,7 +1734,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 动态添加 MCP 服务
+     * 动态添加 MCP 服务（protocol 不填即自动协商：先探测新协议 2026-07-28，不支持时回退旧协议）
      */
     public void addMcpServer(String name, McpServerParameters mcpServer) {
         assertMutable("addMcpServer");
@@ -1742,6 +1742,9 @@ public class HarnessEngine {
         options.getMcpServers().put(name, mcpServer);
     }
 
+    /**
+     * MCP 客户端（协议协商门面；含停用的；未登记返回 null）
+     */
     public McpClientProvider getMcpClient(String name) {
         return mcpGatewayTalent.getMcpServer(name);
     }

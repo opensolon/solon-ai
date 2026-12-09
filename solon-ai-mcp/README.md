@@ -31,7 +31,7 @@ Solon AI 的 MCP（Model Context Protocol）集成：用 `@ToolMapping`、`@Reso
 
 | | 旧协议 legacy（2025-11-25 及更早） | 新协议 modern（2026-07-28） |
 |---|---|---|
-| 选择方式 | `protocol` 不填（默认） | `protocol = McpProtocol.MODERN` |
+| 选择方式 | 服务端：`protocol` 不填（默认）；客户端：`protocol = legacy`，或自动协商（客户端缺省，见 4.1）的结果 | `protocol = McpProtocol.MODERN`；客户端也可由自动协商得到 |
 | 会话与握手 | 有会话，需要 `initialize` 握手 | 无状态；每个请求在 `_meta` 里自带协议版本与客户端能力 |
 | 服务发现 | `initialize` 结果 | `server/discover`（可缓存） |
 | 可用的 channel | `stdio`、`sse`、`streamable`、`streamable_stateless` | `streamable`（`streamable_stateless` 视同）、`stdio` |
@@ -209,21 +209,51 @@ public class LegacyWeatherTools { ... }
 
 ## 4. 客户端
 
-### 4.1 旧协议
+客户端有三个类：
+
+| 类 | 协议 | 用途 |
+|---|---|---|
+| `McpClientProvider` | 自动协商（缺省），也可指定 `legacy` / `modern` | 日常使用。配置注入、`mcpServers` 配置、MCP 网关都用它 |
+| `LegacyMcpClientProvider` | 旧协议 | 需要旧协议专属能力（sampling、roots、logging、心跳重连），且确定服务端只说旧协议（4.3 之前名为 `McpClientProvider`） |
+| `ModernMcpClientProvider` | 新协议 | 需要新协议专属能力（elicitation、subscriptions/listen 等），且确定服务端说新协议 |
+
+三者都实现 `McpProvider`（工具 / 资源 / 提示词 + 服务信息），都可直接作为 ChatModel 的工具源。
+
+### 4.1 McpClientProvider（自动协商）
 
 ```java
 McpClientProvider mcpClient = McpClientProvider.builder()
-        .channel(McpChannel.STREAMABLE)
-        .url("http://localhost:8080/mcp")
-        .build();
+        .url("http://localhost:8080/mcp")   //不填 channel：有 url 为 streamable，否则 stdio
+        .build();                           //不填 protocol：自动协商
 
 ChatModel chatModel = ChatModel.of("http://127.0.0.1:11434/api/chat")
         .model("qwen2.5:7b")
         .defaultToolAdd(mcpClient)
         .build();
+
+mcpClient.getProtocol();   //协商完成后为 legacy 或 modern（尚未使用时为 null）
 ```
 
-### 4.2 新协议
+自动协商与 opencode、ZCode（均基于官方 TypeScript SDK 的 `versionNegotiation: auto`）一致：
+
+1. 构建不发生网络请求；第一次使用时用新协议的 `server/discover` 探测，限时 min(5 秒, timeout / 2)（`probeTimeout(..)` 可改）；
+2. 服务端在限时内答复、且声明支持 `2026-07-28`，就用新协议（stdio 沿用探测进程）；
+3. 否则（超时、HTTP 错误、JSON-RPC 错误、连接被关闭）回退旧协议并完成握手。stdio 回退时先回收探测进程，再拉起服务进程；探测期间被关闭则不再拉起；
+4. 两种协议都连不上时原样抛出旧协议的异常（按异常判断 401 等情形的代码不受影响），新协议探测失败的原因用 `McpProtocolProbeException.findIn(error)` 取；不记住结果，下次使用重新协商。
+
+指定协议：`.protocol(McpProtocol.LEGACY)` 或 `.protocol(McpProtocol.MODERN)`，构建时即创建对应客户端（旧协议与此前一样启动心跳）。新协议不支持 sse 通道，sse 一律按旧协议。
+
+旧协议专属方法（`getClient()`、`executeWithRetry(..)`、`callToolRequest(..)`、分页列表等）在实际说旧协议时转发，说新协议时抛 `UnsupportedOperationException`。新协议专属选项用 `.modern(b -> b.formElicitation(..).listen(true))` 配置，只在实际使用新协议时生效。
+
+配置注入同样支持 `protocol`：
+
+```yaml
+solon.ai.mcp.client.demo:
+  url: "http://localhost:8080/mcp"
+  protocol: "auto"     # legacy / modern / auto（缺省）
+```
+
+### 4.2 新协议（ModernMcpClientProvider）
 
 ```java
 ModernMcpClientProvider mcpClient = ModernMcpClientProvider.builder()
@@ -273,13 +303,27 @@ CallToolResult result = client.tool("getWeather")
 
 > 一个客户端代表一个调用身份。服务端按调用者返回不同工具列表时，请为每个用户创建一个客户端（可以共享同一个传输）。
 
-### 4.3 mcpServers 配置
+### 4.3 旧协议（LegacyMcpClientProvider）
 
-`protocol` 字段选择协议（不填为 legacy）：
+```java
+LegacyMcpClientProvider mcpClient = LegacyMcpClientProvider.builder()
+        .channel(McpChannel.STREAMABLE)
+        .url("http://localhost:8080/mcp")
+        .build();
+```
+
+用法与 4.3 之前的 `McpClientProvider` 完全相同（只是改了名字）。
+
+### 4.4 mcpServers 配置
+
+`protocol` 字段选择协议：`legacy`、`modern`、`auto`（不填即 `auto`）：
 
 ```json
 {
   "mcpServers": {
+    "weather": {
+      "url": "http://localhost:8080/mcp"
+    },
     "weather-modern": {
       "type": "streamable",
       "protocol": "modern",
@@ -287,6 +331,7 @@ CallToolResult result = client.tool("getWeather")
     },
     "weather-legacy": {
       "type": "streamable",
+      "protocol": "legacy",
       "url": "http://localhost:8080/legacy/mcp"
     }
   }
@@ -296,24 +341,15 @@ CallToolResult result = client.tool("getWeather")
 ```java
 McpClientProviders providers = McpClientProviders.fromMcpServers("classpath:mcpServers.json");
 
-providers.getTools();                           //新旧协议的工具合并
-providers.getProvider("weather-legacy");        //旧协议提供者
-providers.getModernProvider("weather-modern");  //新协议提供者
+providers.getTools();                     //各服务的工具合并
+providers.getProvider("weather");         //McpClientProvider（自动协商）
+
+McpClientProvider one = McpClientProviders.fromMcpServer(params);   //单个服务
 ```
 
-各入口对 `protocol` 的支持：
+MCP 网关（`McpGatewayTalent.addMcpServer(name, McpServerParameters)`）与 harness 的 mcpServers 配置都走 `fromMcpServer`，规则相同。
 
-| 入口 | `protocol: modern` |
-|---|---|
-| `McpClientProviders.fromMcpServers(..)` | 支持，新旧协议分别创建；`getTools()` 等聚合方法合并两边 |
-| `McpClientProviders.fromModernMcpServer(..)` | 支持（只创建新协议客户端） |
-| `McpClientProviders.fromMcpServer(..)` | 不支持，抛 `IllegalArgumentException`（返回类型是旧协议的 `McpClientProvider`） |
-| `McpClientProvider.fromMcpServers(..)`（已弃用） | 不支持，配置中有启用的 modern 服务时抛 `IllegalArgumentException` |
-
-> MCP 网关（`McpGatewayTalent.addMcpServer(name, McpServerParameters)`）与 harness 的 mcpServers 配置走的是 `fromMcpServer`，目前只能连接旧协议服务；
-> 配置为 `protocol: modern` 时该服务会创建失败，并在日志中给出上述原因。
-
-### 4.4 示例：连接 Floo 远程 MCP 服务
+### 4.5 示例：连接 Floo 远程 MCP 服务
 
 [Floo](https://getfloo.com) 是供智能体构建和运行生产级 Web 应用的平台（托管、Postgres、人员与智能体登录、定时任务、文件存储），通过 MCP 管理。它的 MCP 服务是远程服务（Streamable HTTP），用 Floo API 密钥（环境变量 `FLOO_KEY`）以 Bearer 头鉴权。用 4.1 的 `McpClientProvider` 即可接入：
 
@@ -332,7 +368,7 @@ ChatModel chatModel = ChatModel.of(...)
 mcpClient.callTool("list_apps", Collections.emptyMap());
 ```
 
-也可以写进 4.3 的 mcpServers 配置：
+也可以写进 4.4 的 mcpServers 配置：
 
 ```json
 {
@@ -379,7 +415,7 @@ mcpClient.callTool("list_apps", Collections.emptyMap());
 * 调用中途的 `elicit` / `sample` / `roots` 改为返回 `InputRequiredResult`（多轮往返）。
 * `setLoggingLevel` 与 `ping` 在新协议下无效。
 * `channel = sse` 不支持新协议（启动时报错）。
-* 客户端从 `McpClientProvider` 换成 `ModernMcpClientProvider`（或在 mcpServers 配置里加 `"protocol": "modern"`）。
+* 客户端不用改：`McpClientProvider` 缺省自动协商，服务端升级后会自动用上新协议；要固定新协议时加 `.protocol(McpProtocol.MODERN)`（或在 mcpServers 配置里加 `"protocol": "modern"`），需要新协议专属能力时用 `ModernMcpClientProvider`。
 
 ---
 
@@ -387,5 +423,6 @@ mcpClient.callTool("list_apps", Collections.emptyMap());
 
 * 服务端（新旧并存）：`src/test/java/demo/ai/mcp/modern/ModernServerApp.java`、`demo/ai/mcp/modern/server/*`
 * 客户端：`src/test/java/demo/ai/mcp/modern/client/ModernClientDemo.java`
+* 自动协商：`src/test/java/features/ai/mcp/modern/AutoProtocolNegotiationTest.java`
 * 测试：`src/test/java/features/ai/mcp/modern/*`（传输层状态码、端到端调用、多轮往返、listen 变更通知、mcpServers 配置）
 * 旧协议示例：`src/test/java/demo/ai/mcp/server/*`、`demo/ai/mcp/client/*`

@@ -63,6 +63,23 @@ public class McpClientProperties {
     private String type;
 
     /**
+     * 协议（legacy、modern 或 auto；不填为 auto：先探测新协议 2026-07-28，不支持时回退旧协议）
+     *
+     * <p>只有 {@link McpClientProvider}（协商门面）读取；{@link LegacyMcpClientProvider}、
+     * {@link ModernMcpClientProvider} 各自固定协议，忽略此项。</p>
+     *
+     * @since 4.3
+     */
+    private String protocol;
+
+    /**
+     * 自动协商时新协议探测的限时（不填为 min(5 秒, timeout / 2)，与 ZCode 一致）
+     *
+     * @since 4.3
+     */
+    private Duration probeTimeout;
+
+    /**
      * http 接口完整地址
      */
     private String url;
@@ -209,6 +226,34 @@ public class McpClientProperties {
     public void setChannel(String channel) {
         this.type = channel;
         this.channel = channel;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public String getProtocol() {
+        return protocol;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public void setProtocol(String protocol) {
+        this.protocol = protocol;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public Duration getProbeTimeout() {
+        return probeTimeout;
+    }
+
+    /**
+     * @since 4.3
+     */
+    public void setProbeTimeout(Duration probeTimeout) {
+        this.probeTimeout = probeTimeout;
     }
 
     public String getUrl() {
@@ -438,6 +483,7 @@ public class McpClientProperties {
                 "name='" + name + '\'' +
                 ", version='" + version + '\'' +
                 ", channel='" + channel + '\'' +
+                ", protocol='" + protocol + '\'' +
                 ", url='" + url + '\'' +
                 ", headers=" + headers +
                 ", timeout=" + timeout +

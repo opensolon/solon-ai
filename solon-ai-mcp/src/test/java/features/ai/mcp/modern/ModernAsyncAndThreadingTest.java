@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -176,31 +177,32 @@ public class ModernAsyncAndThreadingTest {
         assertFalse(blocking.contains("boundedElastic"), blocking);
     }
 
-    /// ///////////// 问题 3：只支持旧协议的入口遇到 protocol=modern 时明确失败
+    /// ///////////// 问题 3：配置入口按 protocol 创建（4.3 起 McpClientProvider 为协商门面，modern 也可用）
 
     @Test
-    public void from_mcp_server_rejects_modern() {
+    public void from_mcp_server_accepts_modern() throws Exception {
         McpServerParameters params = new McpServerParameters();
         params.setType(McpChannel.STREAMABLE);
         params.setProtocol(McpProtocol.MODERN);
         params.setUrl(ASYNC_URL);
 
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
-                () -> McpClientProviders.fromMcpServer(params));
-        assertTrue(err.getMessage().contains("fromModernMcpServer"), err.getMessage());
-
-        //新协议入口可用
-        ModernMcpClientProvider modern = McpClientProviders.fromModernMcpServer(params);
+        McpClientProvider provider = McpClientProviders.fromMcpServer(params);
         try {
-            assertEquals("future", modern.callTool("futureTool", Collections.emptyMap()).getContent());
+            assertEquals(McpProtocol.MODERN, provider.getProtocol());
+            assertTrue(provider.getDelegate() instanceof ModernMcpClientProvider);
+            assertEquals("future", provider.callTool("futureTool", Collections.emptyMap()).getContent());
+
+            //旧协议专属能力：说新协议时明确拒绝
+            UnsupportedOperationException err = assertThrows(UnsupportedOperationException.class, provider::getClient);
+            assertTrue(err.getMessage().contains("legacy"), err.getMessage());
         } finally {
-            modern.close();
+            provider.close();
         }
     }
 
     @Test
     @SuppressWarnings("deprecation")
-    public void deprecated_from_mcp_servers_rejects_modern() throws Exception {
+    public void deprecated_from_mcp_servers_accepts_modern() throws Exception {
         String json = "{\"mcpServers\": {" +
                 "\"a-modern\": {\"type\": \"streamable\", \"protocol\": \"modern\", \"url\": \"" + ASYNC_URL + "\"}" +
                 "}}";
@@ -209,8 +211,11 @@ public class ModernAsyncAndThreadingTest {
         file.deleteOnExit();
         Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
 
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
-                () -> McpClientProvider.fromMcpServers(file.toURI().toString()));
-        assertTrue(err.getMessage().contains("a-modern"), err.getMessage());
+        Map<String, McpClientProvider> providers = McpClientProvider.fromMcpServers(file.toURI().toString());
+        try {
+            assertEquals(McpProtocol.MODERN, providers.get("a-modern").getProtocol());
+        } finally {
+            providers.values().forEach(McpClientProvider::close);
+        }
     }
 }

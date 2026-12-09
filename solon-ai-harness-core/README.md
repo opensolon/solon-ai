@@ -159,13 +159,13 @@ AgentSessionProvider provider = (id, parentId, create) -> create
 ```java
 AgentSession session = engine.getSession("demo");               // 不存在则新建（取会话口径见下表）
 
-InputOutcome outcome = engine.handle(HarnessInput.ofUser(session, "看下当前项目结构"));
+InputOutcome outcome = engine.handle(HarnessInput.of(session, "看下当前项目结构"));
 if (outcome.getKind() == InputOutcome.Kind.TASK) {
     outcome.getRequest().stream().blockLast();                  // 事件流；订阅时机由你定
 }
 
 // 一次性拿最终文本（只适合短任务：它同样只转发 getRequest().call()）
-String answer = engine.handle(HarnessInput.ofUser(session, "总结一下这个仓库"))
+String answer = engine.handle(HarnessInput.of(session, "总结一下这个仓库"))
         .call()
         .getContent();
 ```
@@ -378,7 +378,7 @@ InputOutcome outcome = engine.handle(input);
 
 | 分类 | 方法 | 说明 |
 |---|---|---|
-| 普通输入正文 | `ofUser(session, text)` / `ofUser(text)` | 明确表示非程序输入；宿主不带会话时由外层用 `copyFor` 绑定。已发布的 `of(session, text)` / `of(text)` 仍保留并与 `ofUser` 等价；`engine.handle(session, text)` 可直接受理短文本 |
+| 普通输入正文 | `of(session, text)` / `of(text)` | 明确表示非程序输入；宿主不带会话时由外层用 `copyFor` 绑定。`engine.handle(session, text)` 可直接受理短文本 |
 | 提示词 | `systemPrompt(String)` | 整体替换目标智能体的系统提示词；为空沿用配置 |
 | 选择 | `selectedModel(String)` | 显式模型，优先于会话级选择，再回退默认模型 |
 | 选择 | `selectedAgent(String)` | 选择器兜底子代理；HITL 决策与续流路径上优先级最高 |
@@ -539,7 +539,7 @@ HarnessInput next = input.derive("按新目标重跑一遍测试");   // command
 HarnessInput program = HarnessInput.ofProgram(session, prompt, "scheduler").locale(locale);
 ```
 
-`ofProgram` 与普通输入工厂 `ofUser` 对称，但有明确的程序轮标记；不识别命令与提及（`commandAware/agentAware` 均关闭）、忙时直接 `REJECTED(busy)`（`whenBusy` 固定为 `REJECT`）、`outcome.getDispatchOrigin()` 为该轮带上回复路由来源。
+`ofProgram` 与普通输入工厂 `of` 对称，但有明确的程序轮标记；不识别命令与提及（`commandAware/agentAware` 均关闭）、忙时直接 `REJECTED(busy)`（`whenBusy` 固定为 `REJECT`）、`outcome.getDispatchOrigin()` 为该轮带上回复路由来源。
 
 ---
 

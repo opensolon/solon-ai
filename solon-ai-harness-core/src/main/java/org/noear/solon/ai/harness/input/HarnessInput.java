@@ -154,22 +154,10 @@ public final class HarnessInput {
      *
      * @param session 会话（可为空，由请求使用临时会话）
      * @param text    原始输入（可包含命令前缀与子代理提及前缀）
-     * @since 4.3.0
+     * @since 4.2.0
      */
-    public static HarnessInput ofUser(@Nullable AgentSession session, @Nullable String text) {
-        return new HarnessInput(session, text);
-    }
-
-    /**
-     * 创建输入上下文（{@link #ofUser(AgentSession, String)} 的兼容写法）。
-     *
-     * @param session 会话（可为空，由请求使用临时会话）
-     * @param text    原始输入（可包含命令前缀与子代理提及前缀）
-     * @deprecated 4.3.0 {@link #ofUser(String)}
-     */
-    @Deprecated
     public static HarnessInput of(@Nullable AgentSession session, @Nullable String text) {
-        return ofUser(session, text);
+        return new HarnessInput(session, text);
     }
 
     /**
@@ -178,22 +166,10 @@ public final class HarnessInput {
      * <p>直接交给 {@code engine.handle} 时走临时会话。</p>
      *
      * @param text 原始输入（可包含命令前缀与子代理提及前缀；只带附件时可为 null）
-     * @since 4.3.0
-     */
-    public static HarnessInput ofUser(@Nullable String text) {
-        return new HarnessInput(null, text);
-    }
-
-    /**
-     * 创建输入上下文（{@link #ofUser(String)} 的兼容写法）。
-     *
-     * @param text 原始输入（可包含命令前缀与子代理提及前缀；只带附件时可为 null）
      * @since 4.2.0
-     * @deprecated 4.3.0 {@link #ofUser(String)}
      */
-    @Deprecated
     public static HarnessInput of(@Nullable String text) {
-        return ofUser(text);
+        return new HarnessInput(null, text);
     }
 
     /**
@@ -273,7 +249,7 @@ public final class HarnessInput {
     /**
      * 创建「程序代替用户发起一轮」的输入（goal / loop 等调度插件与宿主自动化使用）。
      *
-     * <p>等价于 {@code ofUser(session, text).commandAware(false).agentAware(false).origin(InputOrigin.channel(channel))}：
+     * <p>等价于 {@code of(session, text).commandAware(false).agentAware(false).origin(InputOrigin.channel(channel))}：
      * 正文不按命令或 {@code @子代理} 解析（程序生成的 prompt 不应被意外解释），并以 {@code channel} 标注来源。</p>
      *
      * @param session 会话

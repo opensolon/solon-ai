@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.harness.command;
 
+import org.noear.solon.core.util.Assert;
 import org.noear.solon.lang.Nullable;
 
 /**
@@ -60,7 +61,7 @@ public final class AgentTaskIntent {
      * 是否为续流意图（正文为空）
      */
     public boolean isResume() {
-        return prompt == null || prompt.isEmpty();
+        return Assert.isEmpty(prompt);
     }
 
     @Override

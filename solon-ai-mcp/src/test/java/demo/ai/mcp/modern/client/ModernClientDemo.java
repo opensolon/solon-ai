@@ -30,7 +30,7 @@ public class ModernClientDemo {
     }
 
     /**
-     * 用法1：ModernMcpClientProvider（与旧协议的 McpClientProvider 用法一致，可直接给 ChatModel 当工具源）
+     * 用法1：ModernMcpClientProvider（与 LegacyMcpClientProvider 用法一致，可直接给 ChatModel 当工具源；不确定协议时用 McpClientProvider 自动协商）
      */
     static void demo1_provider() throws Exception {
         ModernMcpClientProvider mcpClient = ModernMcpClientProvider.builder()

@@ -108,7 +108,7 @@ class ProgramInboxLoadStressTest {
             for (int i = 0; i < sessionCount; i++) {
                 AgentSession session = engine.getSession("depth-" + i);
                 indexes.put(session.getSessionId(), i);
-                InputOutcome hold = engine.handle(HarnessInput.ofUser(session, "hold"));
+                InputOutcome hold = engine.handle(HarnessInput.of(session, "hold"));
                 assertEquals(InputOutcome.Kind.TASK, hold.getKind());
                 holds.add(hold);
                 List<CompletableFuture<RoundResult>> items = new ArrayList<>();
@@ -141,7 +141,7 @@ class ProgramInboxLoadStressTest {
                     assertEquals(InputOutcome.Kind.TASK, admitted.getKind());
                     // 验证已经受理的占位，而不是正在排队的程序输入，会拦截抢先输入。
                     if (seq == 0) {
-                        InputOutcome competing = engine.handle(HarnessInput.ofUser(input.getSession(), "competing")
+                        InputOutcome competing = engine.handle(HarnessInput.of(input.getSession(), "competing")
                                 .whenBusy(BusyPolicy.REJECT));
                         assertEquals(InputOutcome.Kind.REJECTED, competing.getKind());
                         assertEquals("busy", competing.getRejectReason().code());

@@ -44,6 +44,7 @@ import org.noear.solon.ai.chat.tool.FunctionToolDesc;
 import org.noear.solon.ai.chat.tool.ToolProvider;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.mcp.McpChannel;
+import org.noear.solon.ai.mcp.McpProtocol;
 import org.noear.solon.core.Props;
 import org.noear.solon.core.util.RunUtil;
 import org.noear.solon.net.http.HttpUtilsBuilder;
@@ -63,7 +64,8 @@ import java.util.stream.Collectors;
 /**
  * 新协议（MCP 2026-07-28，modern）客户端提供者
  *
- * <p>与 {@link McpClientProvider}（旧协议）用法一致，可直接作为 ChatModel 的工具源。区别：</p>
+ * <p>与 {@link LegacyMcpClientProvider}（旧协议）用法一致，可直接作为 ChatModel 的工具源。
+ * 不确定服务端说哪一版时用 {@link McpClientProvider}（缺省自动协商）。区别：</p>
  * <ul>
  *     <li>构建时不发生任何网络请求（新协议没有 initialize 握手），也就不需要心跳与重连</li>
  *     <li>服务端要用户输入时（elicitation），由客户端处理器回答后自动重发同一请求（多轮往返）</li>
@@ -84,7 +86,7 @@ import java.util.stream.Collectors;
  * @author noear
  * @since 4.3
  */
-public class ModernMcpClientProvider implements AiSwitchable, ToolProvider, ResourceProvider, PromptProvider, Closeable {
+public class ModernMcpClientProvider implements McpProvider {
     private static final Logger log = LoggerFactory.getLogger(ModernMcpClientProvider.class);
 
     private static final String cache_tools = "tools";
@@ -100,6 +102,8 @@ public class ModernMcpClientProvider implements AiSwitchable, ToolProvider, Reso
     private final McpClientTransport transport;
     private final McpSyncClient client;
     private McpSyncClient.Listening listening;
+    // 最近一次 server/discover 的结果（服务说明只取一次，避免每次渲染都发请求）
+    private volatile McpSchema.DiscoverResult lastDiscover;
 
     private final Map<String, CacheItem> cache = new ConcurrentHashMap<>();
 
@@ -362,13 +366,38 @@ public class ModernMcpClientProvider implements AiSwitchable, ToolProvider, Reso
      * 服务发现（版本、能力、说明；结果按服务端的 ttlMs 缓存）
      */
     public McpSchema.DiscoverResult discover() {
-        return getClient().discover();
+        McpSchema.DiscoverResult result = getClient().discover();
+        lastDiscover = result;
+        return result;
     }
 
     /**
-     * 服务端说明（instructions；获取失败时返回 null）
+     * 实际使用的协议（固定为新协议）
      */
+    @Override
+    public String getProtocol() {
+        return McpProtocol.MODERN;
+    }
+
+    /**
+     * 服务端描述（新协议的 server/discover 不含 serverInfo，恒为 null）
+     */
+    @Override
+    public String getServerDescription() {
+        return null;
+    }
+
+    /**
+     * 服务端说明（instructions）：取最近一次 server/discover 的结果；尚未取得时发一次请求并记住（失败时返回 null）。
+     * {@link #clearCache()} 后下次会重新获取。
+     */
+    @Override
     public String getServerInstructions() {
+        McpSchema.DiscoverResult known = lastDiscover;
+        if (known != null) {
+            return known.instructions();
+        }
+
         try {
             return discover().instructions();
         } catch (Throwable e) {
@@ -378,10 +407,12 @@ public class ModernMcpClientProvider implements AiSwitchable, ToolProvider, Reso
     }
 
     /**
-     * 清理缓存
+     * 清理缓存（含服务发现结果）
      */
+    @Override
     public void clearCache() {
         cache.clear();
+        lastDiscover = null;
     }
 
     @Override
@@ -772,11 +803,19 @@ public class ModernMcpClientProvider implements AiSwitchable, ToolProvider, Reso
     }
 
     public static class Builder {
-        private final McpClientProperties props = new McpClientProperties();
+        private final McpClientProperties props;
         private final Options options = new Options();
 
         public Builder() {
+            props = new McpClientProperties();
             props.setChannel(McpChannel.STREAMABLE);
+        }
+
+        /**
+         * 基于已有属性构建（协商门面 {@link McpClientProvider} 用：新旧协议共用同一份连接属性）
+         */
+        Builder(McpClientProperties props) {
+            this.props = props;
         }
 
         /**

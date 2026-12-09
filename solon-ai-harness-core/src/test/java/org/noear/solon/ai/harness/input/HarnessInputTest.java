@@ -19,8 +19,6 @@ import org.noear.solon.ai.agent.react.intercept.HITLAction;
 import org.noear.solon.ai.chat.content.ImageBlock;
 import org.junit.jupiter.api.Test;
 
-import java.util.Collections;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,8 +34,8 @@ class HarnessInputTest {
 
     @Test
     void explicitUserFactoryMatchesLegacyOfFactory() {
-        HarnessInput withSession = HarnessInput.ofUser(null, "hello");
-        HarnessInput withoutSession = HarnessInput.ofUser("hello");
+        HarnessInput withSession = HarnessInput.of(null, "hello");
+        HarnessInput withoutSession = HarnessInput.of("hello");
 
         assertEquals("hello", withSession.getText());
         assertEquals("hello", withoutSession.getText());

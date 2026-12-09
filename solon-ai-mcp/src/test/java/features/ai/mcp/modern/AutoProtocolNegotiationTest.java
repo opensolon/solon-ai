@@ -1,0 +1,292 @@
+package features.ai.mcp.modern;
+
+import demo.ai.mcp.modern.ModernServerApp;
+import org.junit.jupiter.api.Test;
+import org.noear.snack4.ONode;
+import org.noear.solon.ai.chat.tool.FunctionTool;
+import org.noear.solon.ai.mcp.McpChannel;
+import org.noear.solon.ai.mcp.McpProtocol;
+import org.noear.solon.ai.mcp.client.LegacyMcpClientProvider;
+import org.noear.solon.ai.mcp.client.McpClientProperties;
+import org.noear.solon.ai.mcp.client.McpClientProvider;
+import org.noear.solon.ai.mcp.client.McpClientProviders;
+import org.noear.solon.ai.mcp.client.McpProtocolProbeException;
+import org.noear.solon.ai.mcp.client.McpServerParameters;
+import org.noear.solon.ai.mcp.client.ModernMcpClientProvider;
+import org.noear.solon.core.Props;
+import org.noear.solon.test.SolonTest;
+
+import java.io.InputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * McpClientProvider（协议协商门面）：缺省自动协商，先探测新协议，不支持时回退旧协议
+ *
+ * @author noear
+ * @since 4.3
+ */
+@SolonTest(ModernServerApp.class)
+public class AutoProtocolNegotiationTest {
+    static final String MODERN_URL = "http://localhost:8083/modern/mcp";
+    static final String LEGACY_URL = "http://localhost:8083/legacy/mcp";
+
+    private static McpClientProvider client(String url, String protocol) {
+        return McpClientProvider.builder()
+                .url(url)
+                .protocol(protocol)
+                .header("user", "noear")
+                .build();
+    }
+
+    private static List<String> names(McpClientProvider provider) {
+        return provider.getTools().stream().map(FunctionTool::name).collect(Collectors.toList());
+    }
+
+    /**
+     * 只接受连接、从不答复的服务（模拟卡住的服务端）
+     */
+    private static ServerSocket silentServer(AtomicInteger accepted) throws Exception {
+        ServerSocket silent = new ServerSocket(0);
+        Thread acceptor = new Thread(() -> {
+            try {
+                while (true) {
+                    Socket socket = silent.accept();
+                    accepted.incrementAndGet();
+                    InputStream in = socket.getInputStream();
+                    Thread reader = new Thread(() -> {
+                        try {
+                            while (in.read() >= 0) {
+                                //吞掉请求，不答复
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    });
+                    reader.setDaemon(true);
+                    reader.start();
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        acceptor.setDaemon(true);
+        acceptor.start();
+        return silent;
+    }
+
+    @Test
+    public void builder_defaults_to_auto_and_negotiates_modern() {
+        McpClientProvider provider = client(MODERN_URL, null);
+        try {
+            assertEquals(McpProtocol.AUTO, provider.getProtocolMode());
+            assertNull(provider.getProtocol(), "构建不发生网络请求，协商在第一次使用时进行");
+
+            assertTrue(names(provider).contains("getWeather"));
+            assertEquals(McpProtocol.MODERN, provider.getProtocol());
+            assertTrue(provider.getDelegate() instanceof ModernMcpClientProvider);
+
+            assertEquals("2026-07-28", provider.callTool("protocolInfo", Collections.emptyMap()).getContent());
+            assertEquals("noear", provider.callTool("getHeader", Collections.emptyMap()).getContent());
+            assertNull(provider.getServerInfo(), "新协议没有 serverInfo");
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    public void auto_falls_back_to_legacy() {
+        McpClientProvider provider = client(LEGACY_URL, McpProtocol.AUTO);
+        try {
+            assertTrue(names(provider).contains("getWeather"));
+            assertEquals(McpProtocol.LEGACY, provider.getProtocol());
+            assertTrue(provider.getDelegate() instanceof LegacyMcpClientProvider);
+
+            String text = provider.callTool("getWeather", Collections.singletonMap("location", "杭州")).getContent();
+            assertTrue(text.contains("杭州"), text);
+
+            //旧协议专属能力在实际说旧协议时转发
+            assertNotNull(provider.getClient());
+            assertNotNull(provider.getServerInfo());
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    public void injection_constructor_reads_protocol() {
+        //配置注入（@Inject("${..}") McpClientProvider / toBean）走 Properties 构造：protocol 一并绑定
+        Properties props = new Properties();
+        props.setProperty("url", MODERN_URL);
+        props.setProperty("protocol", "modern");
+        McpClientProvider provider = Props.from(props).toBean(McpClientProvider.class);
+        try {
+            assertEquals(McpProtocol.MODERN, provider.getProtocolMode());
+            assertEquals(McpProtocol.MODERN, provider.getProtocol());
+            assertTrue(names(provider).contains("getWeather"));
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    public void allowed_and_disallowed_tools_apply_after_negotiation() {
+        McpClientProvider provider = client(MODERN_URL, null);
+        provider.setDisallowedTools(Collections.singletonList("bookTable"));
+        try {
+            List<String> active = provider.getToolsActivated().stream().map(FunctionTool::name).collect(Collectors.toList());
+            assertFalse(active.contains("bookTable"), active.toString());
+            assertTrue(active.contains("getWeather"), active.toString());
+
+            provider.setDisallowedTools(Collections.singletonList("getWeather"));
+            active = provider.getToolsActivated().stream().map(FunctionTool::name).collect(Collectors.toList());
+            assertFalse(active.contains("getWeather"), "协商后改黑名单要转给实际客户端");
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    public void unreachable_fails_without_caching() throws Exception {
+        int port;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+
+        McpClientProvider provider = McpClientProvider.builder()
+                .url("http://localhost:" + port + "/mcp")
+                .timeout(Duration.ofSeconds(2))
+                .build();
+        try {
+            RuntimeException e = assertThrows(RuntimeException.class, provider::getTools);
+            assertNotNull(McpProtocolProbeException.findIn(e), "旧协议的异常原样抛出，探测失败的原因挂在 suppressed 上");
+            assertNull(provider.getDelegate(), "协商失败不记住结果，下次使用重新协商");
+            assertNull(provider.getProtocol());
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    public void unanswered_probe_falls_back_within_probe_timeout() throws Exception {
+        //探测按限时放弃，再回退旧协议（同样无答复，按配置超时失败）
+        try (ServerSocket silent = silentServer(new AtomicInteger())) {
+            McpClientProvider provider = McpClientProvider.builder()
+                    .url("http://localhost:" + silent.getLocalPort() + "/mcp")
+                    .timeout(Duration.ofSeconds(2))
+                    .probeTimeout(Duration.ofMillis(500))
+                    .build();
+            try {
+                long start = System.currentTimeMillis();
+                RuntimeException e = assertThrows(RuntimeException.class, provider::getTools);
+                long cost = System.currentTimeMillis() - start;
+
+                McpProtocolProbeException probe = McpProtocolProbeException.findIn(e);
+                assertNotNull(probe);
+                assertTrue(probe.getMessage().contains("server/discover timed out"), probe.getMessage());
+                assertTrue(cost < 20_000, "cost: " + cost);
+            } finally {
+                provider.close();
+            }
+        }
+    }
+
+    @Test
+    public void probe_timeout_defaults() {
+        //与 ZCode 一致：min(5 秒, timeout / 2)
+        assertEquals(Duration.ofSeconds(5), client(MODERN_URL, null).getProbeTimeout());
+
+        McpClientProvider shortTimeout = McpClientProvider.builder().url(MODERN_URL).timeout(Duration.ofSeconds(4)).build();
+        assertEquals(Duration.ofSeconds(2), shortTimeout.getProbeTimeout());
+
+        McpClientProvider explicit = McpClientProvider.builder().url(MODERN_URL).probeTimeout(Duration.ofSeconds(9)).build();
+        assertEquals(Duration.ofSeconds(9), explicit.getProbeTimeout());
+    }
+
+    @Test
+    public void close_during_probe_does_not_fall_back() throws Exception {
+        AtomicInteger accepted = new AtomicInteger();
+        try (ServerSocket silent = silentServer(accepted)) {
+            McpClientProvider provider = McpClientProvider.builder()
+                    .url("http://localhost:" + silent.getLocalPort() + "/mcp")
+                    .timeout(Duration.ofSeconds(5))
+                    .probeTimeout(Duration.ofSeconds(1))
+                    .build();
+
+            AtomicReference<Throwable> error = new AtomicReference<>();
+            Thread user = new Thread(() -> {
+                try {
+                    provider.getTools();
+                } catch (Throwable e) {
+                    error.set(e);
+                }
+            });
+            user.start();
+            Thread.sleep(300);
+            provider.close();
+            user.join(15_000);
+
+            assertNotNull(error.get());
+            assertTrue(String.valueOf(error.get().getMessage()).contains("closed"), String.valueOf(error.get()));
+            assertEquals(1, accepted.get(), "探测期间被关闭：不应再发起旧协议连接");
+            assertNull(provider.getDelegate());
+        }
+    }
+
+    @Test
+    public void explicit_protocol_and_sse() {
+        McpClientProvider legacy = McpClientProvider.builder().channel(McpChannel.STREAMABLE).url(LEGACY_URL)
+                .protocol(McpProtocol.LEGACY).build();
+        McpClientProvider modern = client(MODERN_URL, McpProtocol.MODERN);
+        McpClientProvider sse = McpClientProvider.builder().channel(McpChannel.SSE).url(LEGACY_URL).build();
+        try {
+            assertEquals(McpProtocol.LEGACY, legacy.getProtocol(), "显式协议在构建时确定");
+            assertTrue(legacy.getDelegate() instanceof LegacyMcpClientProvider);
+            assertEquals(McpProtocol.MODERN, modern.getProtocol());
+            assertTrue(modern.getDelegate() instanceof ModernMcpClientProvider);
+            assertEquals(McpProtocol.LEGACY, sse.getProtocolMode(), "新协议不支持 sse：直接用旧协议");
+        } finally {
+            legacy.close();
+            modern.close();
+            sse.close();
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> client(MODERN_URL, "v2"));
+        assertThrows(IllegalArgumentException.class, () -> McpClientProvider.builder()
+                .channel(McpChannel.SSE).url(LEGACY_URL).protocol(McpProtocol.MODERN).build());
+        assertThrows(IllegalArgumentException.class, () -> new McpClientProvider(new McpClientProperties()),
+                "stdio（未给 url）缺 command");
+    }
+
+    @Test
+    public void mcp_servers_config_defaults_to_auto() throws Exception {
+        String json = "{\"mcpServers\":{"
+                + "\"plain\":{\"url\":\"" + LEGACY_URL + "\"},"
+                + "\"pinned\":{\"type\":\"streamable\",\"protocol\":\"legacy\",\"url\":\"" + LEGACY_URL + "\"}"
+                + "}}";
+
+        try (McpClientProviders providers = McpClientProviders.fromMcpServers(ONode.ofJson(json))) {
+            assertEquals(2, providers.size());
+            assertEquals(McpProtocol.AUTO, providers.getProvider("plain").getProtocolMode(), "不填 type 与 protocol 也可用");
+            assertEquals(McpProtocol.LEGACY, providers.getProvider("pinned").getProtocol());
+        }
+
+        McpServerParameters params = new McpServerParameters();
+        params.setUrl(MODERN_URL);
+        McpClientProvider provider = McpClientProviders.fromMcpServer(params);
+        try {
+            assertNull(provider.getProtocol(), "尚未协商");
+            provider.getTools();
+            assertEquals(McpProtocol.MODERN, provider.getProtocol());
+        } finally {
+            provider.close();
+        }
+    }
+}

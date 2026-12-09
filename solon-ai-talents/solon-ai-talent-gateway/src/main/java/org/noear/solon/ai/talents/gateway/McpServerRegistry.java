@@ -15,7 +15,6 @@
  */
 package org.noear.solon.ai.talents.gateway;
 
-import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.mcp.client.McpClientProvider;
@@ -347,10 +346,10 @@ final class McpServerRegistry {
     }
 
     /**
-     * 服务端握手信息：已连接时读实时值并更新快照；读不到（尚未连接，或出错后连接已被清掉）时用同一 provider 的快照。
+     * 服务端握手信息：读得到时用实时值并更新快照；读不到（尚未连接，或出错后连接已被清掉）时用同一 provider 的快照。
      *
-     * <p>已完成握手的服务一定上报 serverInfo（MCP 规范必填），所以 serverInfo 与 instructions 都为 null 就是「读不到」，
-     * 不是「服务没有描述」。不会为此建立连接。
+     * <p>描述与 instructions 都为 null 视为「读不到」。旧协议不会为此建立连接；新协议没有握手，
+     * 说明取自 server/discover（客户端只取一次并记住）。
      *
      * @param server 规范服务名
      */
@@ -362,10 +361,10 @@ final class McpServerRegistry {
         }
 
         try {
-            McpSchema.Implementation info = provider.getServerInfo();
+            String description = provider.getServerDescription();
             String instructions = provider.getServerInstructions();
-            if (info != null || instructions != null) {
-                ServerMeta meta = new ServerMeta(provider, info == null ? null : info.description(), instructions);
+            if (description != null || instructions != null) {
+                ServerMeta meta = new ServerMeta(provider, description, instructions);
                 serverMetas.put(server, meta);
                 return meta;
             }
