@@ -19,7 +19,7 @@ import java.util.*;
 import java.util.function.BiFunction;
 
 /**
- * Ralph循环策略 —— 对标 oh-my-claudecode 的 ralph/loop.ts。
+ * Ralph循环策略。
  *
  * <p>PRD驱动的持久化循环，直到所有用户故事完成并验证。
  * 重写后集成了完整的 PRD 系统、验证状态机和进度记忆系统。</p>

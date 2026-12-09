@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 第三轮新增测试——Autopilot Pipeline 扩展覆盖
  *
- * 覆盖对标 oh-my-claudecode 的 pipeline-orchestrator.test.ts 中缺失的：
+ * 补充覆盖：
  * - PipelineConfig 默认/自定义配置解析
  * - PipelineTracking 追踪构建/阶段推进/完成/跳过
  * - PipelineStage 映射完整性

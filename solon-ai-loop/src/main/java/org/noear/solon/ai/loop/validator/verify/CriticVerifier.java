@@ -4,7 +4,7 @@ import org.noear.solon.ai.loop.prd.UserStory;
 import org.noear.solon.ai.loop.strategy.LoopContext;
 
 /**
- * Critic 验证器 —— 对标 oh-my-claudecode 的 ralph/loop.ts 中的 critic_mode。
+ * Critic 验证器。
  *
  * <p>Critic 角色提供第二层验证，可以设置为不同的模式：
  * <ul>

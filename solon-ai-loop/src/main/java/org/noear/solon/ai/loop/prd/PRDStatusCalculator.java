@@ -9,8 +9,6 @@ import java.util.stream.Collectors;
 /**
  * PRD 状态计算器 —— 计算 PRD 文档的完成状态。
  *
- * <p>对标 oh-my-claudecode 的 getPrdStatus 函数。</p>
- *
  * @since 4.0.3
  */
 public class PRDStatusCalculator {

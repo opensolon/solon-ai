@@ -8,7 +8,7 @@ import org.noear.solon.ai.loop.strategy.UltraQAStrategy;
 import java.util.*;
 
 /**
- * Pipeline 配置 —— 对标 oh-my-claudecode 的 PipelineConfig。
+ * Pipeline 配置。
  *
  * <p>配置 Autopilot 管道中各个阶段的启用/禁用状态，
  * 以及各阶段应使用的循环策略。</p>

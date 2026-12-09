@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 进度条目 —— 对标 oh-my-claudecode 的 ralph/progress.ts 中的 ProgressEntry。
+ * 进度条目。
  *
  * <p>记录一次迭代实现的具体信息：实现了什么、改了哪些文件、学到了什么。</p>
  *

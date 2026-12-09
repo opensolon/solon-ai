@@ -8,8 +8,6 @@ import java.util.List;
 /**
  * 进度管理器 —— 负责进度文件的读写和管理。
  *
- * <p>对标 oh-my-claudecode 的 ralph/progress.ts 中的进度管理逻辑。</p>
- *
  * @since 4.0.3
  */
 public class ProgressManager {

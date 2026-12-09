@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
- * 磁盘状态管理器 —— 对标 oh-my-claudecode 的 lib/mode-state-io.ts
+ * 磁盘状态管理器。
  *
  * <p>将循环状态持久化到本地磁盘 JSON 文件，支持：
  * <ul>
@@ -461,7 +461,7 @@ public class DiskStateManager implements StateManager {
     /**
      * 清理幽灵/遗留状态文件。
      *
-     * <p>对标 oh-my-claudecode 的 ghost-legacy 清理逻辑。处理以下场景：</p>
+     * <p>处理以下场景：</p>
      * <ul>
      *   <li>孤儿文件：属于已不存在 session 的状态文件</li>
      *   <li>不属于当前 projectPath 的 session 文件</li>

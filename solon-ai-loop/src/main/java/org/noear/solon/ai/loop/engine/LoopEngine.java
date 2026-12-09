@@ -5,7 +5,7 @@ import org.noear.solon.ai.loop.config.LoopConfig;
 
 /**
  * 循环引擎核心接口
- * 借鉴oh-my-claudecode的循环引擎设计，提供持久化执行能力
+ * 提供持久化执行能力
  * 
  * @author noear
  * @since 4.0.3

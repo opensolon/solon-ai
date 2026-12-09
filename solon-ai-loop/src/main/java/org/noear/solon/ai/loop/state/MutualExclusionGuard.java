@@ -4,7 +4,7 @@ import org.noear.solon.ai.loop.state.LoopStateData;
 import org.noear.solon.ai.loop.state.disk.DiskStateManager;
 
 /**
- * 策略互斥守卫 —— 对标 oh-my-claudecode 的 ralph/loop.ts:isUltraQAActive / ultraqa/index.ts:isRalphLoopActive
+ * 策略互斥守卫。
  *
  * <p>确保 Ralph 循环和 UltraQA 循环不会同时运行。
  * 同时对 Team Pipeline 提供基本互斥保护。</p>

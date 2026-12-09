@@ -5,7 +5,7 @@ import org.noear.solon.ai.loop.prd.UserStory;
 import org.noear.solon.ai.loop.strategy.LoopContext;
 
 /**
- * Architect 验证器 —— 对标 oh-my-claudecode 的 ralph/prd.ts 中的 architectVerified 机制。
+ * Architect 验证器。
  *
  * <p>Architect 角色负责审核用户故事的实现质量，确保代码层面通过后，
  * 再由 Architect 做架构层面的确认。</p>

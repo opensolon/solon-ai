@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
  * Team Pipeline 循环策略（重写版）
  * 多阶段管道：plan → prd → exec → verify → fix (loop)
  *
- * <p>对标 oh-my-claudecode 的 team-pipeline/types.ts，精细化管理：
+ * <p>精细化管理：
  * <ul>
  *   <li>阶段历史追踪（phase_history）</li>
  *   <li>执行追踪（workers/tasks）</li>

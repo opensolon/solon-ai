@@ -3,7 +3,7 @@ package org.noear.solon.ai.loop.strategy;
 import java.io.IOException;
 
 /**
- * 命令执行器接口 —— 对标 oh-my-claudecode 中 UltraQA 的真实验证命令执行。
+ * 命令执行器接口。
  *
  * <p>抽象命令执行能力，支持真实 Process 执行和模拟执行两种模式。
  * 核心语义：给定命令返回执行结果（含退出码、标准输出、错误输出）。</p>

@@ -16,8 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 阶段适配器 SPI 接口 —— 插件化的阶段处理器。
  *
- * <p>对标 oh-my-claudecode 的 PipelineStageAdapter 设计，
- * 允许为每个 Pipeline 阶段注入自定义处理逻辑。</p>
+ * <p>允许为每个 Pipeline 阶段注入自定义处理逻辑。</p>
  *
  * @since 4.0.3
  */

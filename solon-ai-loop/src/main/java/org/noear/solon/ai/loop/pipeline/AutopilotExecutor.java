@@ -18,8 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Autopilot 编排执行器 —— 统一管理多阶段 Pipeline 执行。
  *
- * <p>对标 oh-my-claudecode 的 Autopilot/PipelineOrchestrator 设计。
- * 在每个阶段委托给 LoopEngine + 对应的 LoopStrategy 执行。</p>
+ * <p>在每个阶段委托给 LoopEngine + 对应的 LoopStrategy 执行。</p>
  *
  * <p>执行流程：</p>
  * <ol>
@@ -155,7 +154,6 @@ public class AutopilotExecutor {
 
     /**
      * 初始化管道跟踪（独立方法）。
-     * 对标 oh-my-claudecode 的 initPipeline。
      *
      * @param sessionId 会话 ID
      * @param request   Pipeline 请求
@@ -169,7 +167,6 @@ public class AutopilotExecutor {
 
     /**
      * 推进到下一个阶段（独立方法）。
-     * 对标 oh-my-claudecode 的 advanceStage。
      *
      * @param sessionId 会话 ID
      * @return 是否成功推进
@@ -195,7 +192,6 @@ public class AutopilotExecutor {
 
     /**
      * 标记当前阶段失败（独立方法）。
-     * 对标 oh-my-claudecode 的 failCurrentStage。
      *
      * @param sessionId 会话 ID
      * @param message   失败消息
@@ -211,7 +207,6 @@ public class AutopilotExecutor {
 
     /**
      * 获取格式化的 HUD 显示信息。
-     * 对标 oh-my-claudecode 的 formatPipelineHUD。
      *
      * @param sessionId 会话 ID
      * @return HUD 文本
@@ -260,7 +255,6 @@ public class AutopilotExecutor {
 
     /**
      * 获取当前管道状态。
-     * 对标 oh-my-claudecode 的 getPipelineStatus。
      *
      * @param sessionId 会话 ID
      * @return 状态描述

@@ -8,7 +8,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Set;
 
 /**
- * 文件权限工具 —— 对标 oh-my-claudecode 的 0o600 权限设置。
+ * 文件权限工具。
  *
  * <p>提供 POSIX 权限设置能力。在支持 POSIX 的文件系统上，
  * 将文件权限设置为 0o600（owner 读写，group/other 无权限）。</p>

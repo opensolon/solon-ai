@@ -5,8 +5,6 @@ import org.noear.solon.ai.loop.strategy.TeamPipelineStrategy;
 /**
  * Pipeline 阶段定义。
  *
- * <p>对标 oh-my-claudecode 的 Autopilot 多阶段编排中的阶段定义。</p>
- *
  * @since 4.0.3
  */
 public enum PipelineStage {

@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 第三轮新增测试——进度记忆系统与 UltraQA 扩展覆盖
  *
- * 覆盖对标 oh-my-claudecode 中缺失的：
+ * 补充覆盖：
  * - ProgressEntry/ProgressLog 序列化与反序列化
  * - ProgressManager 追加/读取/模式管理
  * - UltraQA goalType -> 命令映射

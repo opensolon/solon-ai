@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * UltraQA 循环策略（重写版）—— 对标 oh-my-claudecode 的 ultraqa/index.ts。
+ * UltraQA 循环策略（重写版）。
  *
  * <p>质量门禁循环，重复测试直到通过。</p>
  *

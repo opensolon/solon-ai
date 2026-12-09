@@ -6,8 +6,6 @@ import java.util.stream.Collectors;
 /**
  * PRD 状态模型 —— 表示 PRD 文档的当前完成状态。
  *
- * <p>对标 oh-my-claudecode 的 getPrdStatus 函数返回的状态信息。</p>
- *
  * @since 4.0.3
  */
 public class PRDStatus {

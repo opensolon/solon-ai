@@ -10,8 +10,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 基于 {@link ProcessBuilder} 的真实命令执行器。
  *
- * <p>对标 oh-my-claudecode 中 UltraQA 的子进程执行模式。
- * 支持超时控制、工作目录设置、标准输出/错误捕获。</p>
+ * <p>支持超时控制、工作目录设置、标准输出/错误捕获。</p>
  *
  * <p>默认超时 5 分钟，可通过构造函数调整。</p>
  *

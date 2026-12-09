@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 第三轮新增测试——PRD 系统扩展覆盖
  *
- * 覆盖对标 oh-my-claudecode 的 ralph-prd.test.ts 中缺失的：
+ * 补充覆盖：
  * - readPrd 畸形 JSON/缺失字段
  * - ensurePrdForStartup scaffold/已存在/无效文件
  * - PRD 状态计算（空 stories、allComplete、优先级排序）

@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * PRD 文档模型 —— 对标 oh-my-claudecode 的 ralph/prd.ts 中的 PRD 数据结构。
+ * PRD 文档模型。
  *
  * <p>描述项目的 PRD（产品需求文档），包含项目名称、Git 分支、总体描述和用户故事列表。</p>
  *

@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 第三轮新增测试——DiskStateManager 扩展覆盖
  *
- * 覆盖对标 oh-my-claudecode 的 mode-state-io.test.ts 中缺失的：
+ * 补充覆盖：
  * - _meta 写入/读取剥离
  * - 旧版兼容（无 _meta 格式）
  * - 异常 JSON 处理

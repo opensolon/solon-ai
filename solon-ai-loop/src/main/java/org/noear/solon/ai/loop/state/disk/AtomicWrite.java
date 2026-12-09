@@ -9,7 +9,7 @@ import java.nio.file.*;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * 原子写入工具 —— 对标 oh-my-claudecode 的 lib/atomic-write.ts
+ * 原子写入工具。
  *
  * <p>核心策略：先写入临时文件（.tmp），再通过原子重命名覆盖目标文件。
  * 配合文件锁保证并发安全，可有效防止写入中断导致的文件损坏。</p>

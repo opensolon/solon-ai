@@ -5,8 +5,7 @@ import org.noear.solon.ai.loop.state.disk.DiskStateManager;
 /**
  * Session 身份验证器 —— 确保 session_id + project_path 双重隔离
  *
- * <p>对标 oh-my-claudecode 的 session_id + project_path 绑定机制。
- * 防止跨项目、跨工作区的 session 访问泄漏。</p>
+ * <p>防止跨项目、跨工作区的 session 访问泄漏。</p>
  *
  * @since 4.0.3
  */

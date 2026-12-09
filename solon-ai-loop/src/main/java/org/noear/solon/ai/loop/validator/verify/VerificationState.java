@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * 验证状态对象 —— 对标 oh-my-claudecode 的 ralph/verifier.ts 中的 VerificationState。
+ * 验证状态对象。
  *
  * <p>记录单次验证的完整状态，包括尝试次数、反馈、UUID关联等。</p>
  *

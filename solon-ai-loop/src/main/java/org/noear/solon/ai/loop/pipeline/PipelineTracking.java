@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.*;
 
 /**
- * Pipeline 状态跟踪 —— 对标 oh-my-claudecode 的 PipelineTracking。
+ * Pipeline 状态跟踪。
  *
  * <p>追踪 Autopilot 管道的执行状态，包括当前阶段、阶段历史和各阶段指标。</p>
  *

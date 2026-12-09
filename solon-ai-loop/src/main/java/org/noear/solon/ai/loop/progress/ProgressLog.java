@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 进度日志 —— 对标 oh-my-claudecode 的 ralph/progress.ts 中的 ProgressLog。
+ * 进度日志。
  *
  * <p>包含 Codebase Patterns 和 ProgressEntry 列表，用于在迭代之间传递经验。</p>
  *

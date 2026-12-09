@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 用户故事模型 —— 对标 oh-my-claudecode 的 ralph/prd.ts 中的 UserStory 接口。
+ * 用户故事模型。
  *
  * <p>描述一个功能需求的完整定义，包含 ID、标题、描述、验收条件和验证状态。</p>
  *

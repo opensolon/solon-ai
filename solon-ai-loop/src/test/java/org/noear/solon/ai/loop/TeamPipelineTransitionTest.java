@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 第三轮新增测试——Team Pipeline 阶段转换测试
  *
- * 覆盖对标 oh-my-claudecode 的 transitions.test.ts 中缺失的：
+ * 补充覆盖：
  * - 合法/非法阶段转换路径
  * - 修复循环溢出进入 COMPLETED
  * - VERIFY 阶段守卫检查（tasksTotal/tasksCompleted）

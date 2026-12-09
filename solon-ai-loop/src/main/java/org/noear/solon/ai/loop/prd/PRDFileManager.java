@@ -17,8 +17,6 @@ import java.util.regex.Pattern;
 /**
  * PRD 文件管理器 —— 负责 PRD 文档的读写和启动确认。
  *
- * <p>对标 oh-my-claudecode 的 ralph/prd.ts 中的 PRD 文件操作逻辑。</p>
- *
  * @since 4.0.3
  */
 public class PRDFileManager {
@@ -139,7 +137,6 @@ public class PRDFileManager {
 
     /**
      * 生成下一个待实现故事的 LLM prompt。
-     * 对标 oh-my-claudecode 的 formatNextStoryPrompt。
      *
      * @param prd PRD 文档
      * @return XML 标签格式的 prompt 文本，如果全部完成则返回空字符串
@@ -173,7 +170,6 @@ public class PRDFileManager {
 
     /**
      * 格式化单个故事的输出（包含状态标记）。
-     * 对标 oh-my-claudecode 的 formatStory。
      *
      * @param story 用户故事
      * @return 格式化文本
@@ -204,7 +200,6 @@ public class PRDFileManager {
 
     /**
      * 检测内容中是否包含 -no-prd / --no-prd 标记。
-     * 对标 oh-my-claudecode 的 detectNoPrdFlag。
      *
      * @param content 用户输入内容
      * @return true 如果包含 no-prd 标记
@@ -216,7 +211,6 @@ public class PRDFileManager {
 
     /**
      * 移除内容中的 -no-prd / --no-prd 标记。
-     * 对标 oh-my-claudecode 的 stripNoPrdFlag。
      *
      * @param content 用户输入内容
      * @return 移除标记后的内容
@@ -228,7 +222,6 @@ public class PRDFileManager {
 
     /**
      * 检测内容中的 critic mode 标记，返回模式值。
-     * 对标 oh-my-claudecode 的 detectCriticModeFlag。
      *
      * <p>支持格式：-critic-mode arch, --critic-mode arch, -cm arch, --cm arch</p>
      *
@@ -254,7 +247,6 @@ public class PRDFileManager {
 
     /**
      * 移除内容中的 critic mode 标记。
-     * 对标 oh-my-claudecode 的 stripCriticModeFlag。
      *
      * @param content 用户输入内容
      * @return 移除标记后的内容
@@ -268,7 +260,6 @@ public class PRDFileManager {
 
     /**
      * 查找 PRD 文件路径（优先按 session，否则按 root）。
-     * 对标 oh-my-claudecode 的 findPrdPath。
      *
      * @param sessionId 会话 ID
      * @return PRD 文件路径
@@ -379,7 +370,6 @@ public class PRDFileManager {
 
     /**
      * 创建最小 scaffold PRD 模板。
-     * 对标 oh-my-claudecode 中 ensurePrdForStartup 的 scaffold 创建逻辑。
      *
      * <p>当 session 中不存在 PRD 且 root 也没有 prd.json 时，
      * 自动创建一个带有默认用户故事的 PRD，确保启动流程可以继续。</p>
@@ -467,7 +457,6 @@ public class PRDFileManager {
 
     /**
      * 带 scaffold 创建的 ensurePrdForStartup（三路径检查）。
-     * 对标 oh-my-claudecode 的三层检查：session/root/scaffold。
      */
     public EnsurePrdResult ensurePrdForStartup(String sessionId, boolean autoScaffold) {
         // 1. 检查 Session 级 PRD
