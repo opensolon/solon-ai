@@ -15,6 +15,8 @@
  */
 package org.noear.solon.ai.talents.code;
 
+import org.noear.solon.lang.Preview;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -34,7 +36,10 @@ import java.util.regex.Pattern;
  *
  * @author noear
  * @since 3.10.5
+ * @deprecated 4.3.0
  */
+@Deprecated
+@Preview("3.10.5")
 public interface LanguageProvider {
     /**
      * 语言 ID (如 "Maven", "Go")

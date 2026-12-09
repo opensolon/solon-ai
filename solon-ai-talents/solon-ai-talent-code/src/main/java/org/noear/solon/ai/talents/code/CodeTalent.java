@@ -23,6 +23,7 @@ import org.noear.solon.ai.talents.code.i18n.CodeI18nKeys;
 import org.noear.solon.ai.talents.code.impl.*;
 import org.noear.solon.ai.ignore.GitIgnoreMatcher;
 import org.noear.solon.ai.ignore.IgnoreRules;
+import org.noear.solon.lang.Preview;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,7 +41,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * @author noear
  * @since 3.9.4
+ * @deprecated 4.3.0
  */
+@Deprecated
+@Preview("3.9.4")
 public class CodeTalent extends AbsTalent {
     private static final Logger LOG = LoggerFactory.getLogger(CodeTalent.class);
 
