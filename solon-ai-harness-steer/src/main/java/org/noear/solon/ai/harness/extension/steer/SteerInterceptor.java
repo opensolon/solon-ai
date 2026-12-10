@@ -144,7 +144,7 @@ public class SteerInterceptor extends AbsReActInterceptor {
         }
 
         List<SteerMessage> failed = SteerMailbox.transferToBacklog(backlog(), session, leftovers,
-                HarnessI18n.localeOf(trace));
+                HarnessI18n.localeOf(trace), trace.getAgentName());
         if (failed.isEmpty() == false) {
             state.park(failed);
         }

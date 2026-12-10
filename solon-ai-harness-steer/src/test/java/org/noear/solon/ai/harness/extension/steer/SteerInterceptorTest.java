@@ -568,23 +568,94 @@ public class SteerInterceptorTest {
         List<SteerMessage> items = new ArrayList<>();
         items.add(new SteerMessage("s1", "more", InputOrigin.channel("web")));
 
-        assertTrue(SteerMailbox.transferToBacklog(backlog, session, items, Locale.ENGLISH).isEmpty());
+        assertTrue(SteerMailbox.transferToBacklog(backlog, session, items, Locale.ENGLISH, null).isEmpty());
         assertEquals(1, offered.size());
         assertEquals(Locale.ENGLISH, offered.get(0).getLocale());
         assertEquals("web", offered.get(0).getOrigin().getChannel());
 
         offered.clear();
-        assertTrue(SteerMailbox.transferToBacklog(backlog, session, items, null).isEmpty());
+        assertTrue(SteerMailbox.transferToBacklog(backlog, session, items, null, null).isEmpty());
         assertNull(offered.get(0).getLocale(), "本轮没有语言时不指定（续发时按引擎默认语言）");
+    }
+
+    @Test
+    @DisplayName("子代理轮次的插话未消费转排队：续发仍交给同一子代理，不落回主代理")
+    public void dropped_keepsRunAgent() {
+        List<HarnessInput> offered = recordingBacklogInterceptor();
+        ReActTrace explore = namedTrace("explore");
+        interceptor.onAgentStart(explore);
+        assertTrue(steerNow("a", "顺便看下测试目录").isOk());
+
+        interceptor.onAgentEnd(explore);
+
+        assertEquals(1, offered.size());
+        assertEquals("explore", offered.get(0).getSelectedAgent());
+    }
+
+    @Test
+    @DisplayName("主代理轮次的插话转排队：不带子代理选择（main 与未知同为 null）")
+    public void dropped_mainRunHasNoSelectedAgent() {
+        List<HarnessInput> offered = recordingBacklogInterceptor();
+        ReActTrace main = namedTrace("main");
+        interceptor.onAgentStart(main);
+        assertTrue(steerNow("a", "补充").isOk());
+        interceptor.onAgentEnd(main);
+
+        // trace 没有代理名（如中途启用、测试桩）
+        interceptor.onAgentStart(trace);
+        assertTrue(steerNow("b", "补充").isOk());
+        interceptor.onAgentEnd(trace);
+
+        assertEquals(2, offered.size());
+        assertNull(offered.get(0).getSelectedAgent());
+        assertNull(offered.get(1).getSelectedAgent());
+    }
+
+    private ReActTrace namedTrace(String agentName) {
+        return new ReActTrace() {
+            @Override
+            public AgentSession getSession() {
+                return session;
+            }
+
+            @Override
+            public String getAgentName() {
+                return agentName;
+            }
+
+            @Override
+            public void pushAgentEvent(AgentEvent event) {
+                pushed.add(event);
+            }
+        };
+    }
+
+    /** 把拦截器的积压换成记录器，返回转入的输入 */
+    private List<HarnessInput> recordingBacklogInterceptor() {
+        List<HarnessInput> offered = new ArrayList<>();
+        InputBacklog backlog = new InputBacklog() {
+            @Override
+            public int offer(AgentSession s, HarnessInput input) {
+                offered.add(input);
+                return offered.size();
+            }
+
+            @Override
+            public boolean hasPending(AgentSession s) {
+                return offered.isEmpty() == false;
+            }
+        };
+        interceptor = new SteerInterceptor(() -> backlog);
+        return offered;
     }
 
     @Test
     @DisplayName("transferToBacklog: 空列表 / null 会话零行为，不抛异常")
     public void transferToBacklog_noop() {
         QueueExtension backlog = new QueueExtension();
-        assertTrue(SteerMailbox.transferToBacklog(backlog, null, new ArrayList<>(), null).isEmpty());
-        assertTrue(SteerMailbox.transferToBacklog(backlog, session, null, null).isEmpty());
-        assertTrue(SteerMailbox.transferToBacklog(backlog, session, new ArrayList<>(), null).isEmpty());
+        assertTrue(SteerMailbox.transferToBacklog(backlog, null, new ArrayList<>(), null, null).isEmpty());
+        assertTrue(SteerMailbox.transferToBacklog(backlog, session, null, null, null).isEmpty());
+        assertTrue(SteerMailbox.transferToBacklog(backlog, session, new ArrayList<>(), null, null).isEmpty());
         assertEquals(0, new org.noear.solon.ai.harness.extension.queue.QueueExtension().pendingSize(session));
     }
 

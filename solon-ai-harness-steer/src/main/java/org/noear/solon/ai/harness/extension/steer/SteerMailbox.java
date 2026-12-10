@@ -7,6 +7,7 @@ package org.noear.solon.ai.harness.extension.steer;
 import org.noear.solon.Utils;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.harness.HarnessResult;
+import org.noear.solon.ai.harness.agent.AgentDefinition;
 import org.noear.solon.ai.harness.input.HarnessInput;
 import org.noear.solon.ai.harness.input.InputOrigin;
 import org.noear.solon.ai.harness.spi.InputBacklog;
@@ -208,22 +209,31 @@ final class SteerMailbox {
      * <p>没有积压能力（{@code backlog == null}，即未装 queue 插件）、积压停用或拒收、入队异常，
      * 均按失败计（拦截器链遍历处没有 try，异常不得冒泡）。</p>
      *
-     * @param backlog 积压能力（可为 null）
-     * @param locale  本轮的语言（转入积压的输入带上它，续发时与原轮次同一语言；可为 null）
+     * @param backlog   积压能力（可为 null）
+     * @param locale    本轮的语言（转入积压的输入带上它，续发时与原轮次同一语言；可为 null）
+     * @param agentName 本轮的代理名：插话是说给它听的，续发仍交给它（主代理或 null 时不指定，按主代理执行）
      * @return 转入失败的插话（永不为 null）
      */
     static List<SteerMessage> transferToBacklog(@Nullable InputBacklog backlog, AgentSession session,
-                                                List<SteerMessage> items, @Nullable Locale locale) {
+                                                List<SteerMessage> items, @Nullable Locale locale,
+                                                @Nullable String agentName) {
         List<SteerMessage> failed = new ArrayList<>();
         if (session == null || items == null || items.isEmpty()) {
             return failed;
         }
 
+        // 不带选择时引擎按主代理执行：子代理的插话会静默换成主代理
+        String selectedAgent = (agentName == null || agentName.isEmpty() || AgentDefinition.AGENT_MAIN.equals(agentName))
+                ? null : agentName;
+
         for (SteerMessage message : items) {
             boolean ok;
             try {
                 ok = backlog != null && backlog.offer(session,
-                        HarnessInput.of(session, message.getText()).origin(message.getOrigin()).locale(locale)) >= 0;
+                        HarnessInput.of(session, message.getText())
+                                .origin(message.getOrigin())
+                                .locale(locale)
+                                .selectedAgent(selectedAgent)) >= 0;
             } catch (RuntimeException e) {
                 LOG.warn("[SteerMailbox] enqueue steer failed for session {}: {}",
                         session.getSessionId(), e.getMessage());
