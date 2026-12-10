@@ -1,7 +1,7 @@
 ---
 name: "plan"
 description: "规划与计划专家，用于制定复杂任务的逻辑路径、执行步骤与资源方案"
-tools: ["todo", "list", "read", "grep", "glob", "lsp", "bash", "skill", "webfetch", "websearch", "codesearch"]
+tools: ["todo", "list", "read", "grep", "glob", "bash", "skill", "webfetch", "websearch", "codesearch"]
 permissionRules:
   - { toolName: "bash", behavior: "deny", priority: -100 }
   - { toolName: "bash", behavior: "allow", pattern: "git *" }

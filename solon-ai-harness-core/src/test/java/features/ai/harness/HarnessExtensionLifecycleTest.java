@@ -41,7 +41,6 @@ class HarnessExtensionLifecycleTest {
             assertNotNull(engine.getAgentCatalog());
             assertNotNull(engine.getAgentManager());
             assertNotNull(engine.getMcpGatewayTalent());
-            assertNotNull(engine.getLspTalent());
             assertNotNull(engine.getMount("@harness-agents"));
         }
 

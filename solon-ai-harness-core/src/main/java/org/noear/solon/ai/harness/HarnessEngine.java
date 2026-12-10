@@ -72,9 +72,6 @@ import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.talents.cli.*;
 import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.talents.todo.TodoTalent;
-import org.noear.solon.ai.talents.lsp.LspManager;
-import org.noear.solon.ai.talents.lsp.LspServerParameters;
-import org.noear.solon.ai.talents.lsp.LspTalent;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
 
 import java.util.function.Predicate;
@@ -148,8 +145,6 @@ public class HarnessEngine {
     private final WebsearchTalent websearchTalent;
     private final CodeSearchTalent codeSearchTalent;
 
-    private final LspManager lspManager;
-    private final LspTalent lspTalent;
 
     private final McpGatewayTalent mcpGatewayTalent;
     private final OpenApiGatewayTalent openApiGatewayTalent;
@@ -450,8 +445,7 @@ public class HarnessEngine {
         }
 
         quietly("taskExecutor", taskTalent::shutdown);
-        // LSP 子进程与 MCP 连接归引擎所有：引擎池回收时不关会泄漏进程与连接
-        quietly("lsp", lspManager::shutdownAll);
+        // MCP 连接归引擎所有：引擎池回收时不关会泄漏连接
         quietly("mcp", () -> {
             for (String name : new ArrayList<>(mcpGatewayTalent.getMcpServerNames())) {
                 quietly("mcp:" + name, () -> mcpGatewayTalent.removeMcpServer(name));
@@ -504,10 +498,6 @@ public class HarnessEngine {
 
     public OpenApiGatewayTalent getOpenApiGatewayTalent() {
         return openApiGatewayTalent;
-    }
-
-    public LspTalent getLspTalent() {
-        return lspTalent;
     }
 
     public AgentSessionProvider getSessionProvider() {
@@ -1192,10 +1182,6 @@ public class HarnessEngine {
         return Collections.unmodifiableMap(options.getApiServers());
     }
 
-    public Map<String, LspServerParameters> getLspServers() {
-        return Collections.unmodifiableMap(options.getLspServers());
-    }
-
     public Collection<ChatConfig> getModels() {
         return Collections.unmodifiableCollection(options.getModels().values());
     }
@@ -1861,39 +1847,6 @@ public class HarnessEngine {
         options.getMcpServers().remove(name);
     }
 
-    /**
-     * 动态添加一个 LSP 服务器
-     */
-    public void addLspServer(String name, LspServerParameters lspServer) {
-        assertMutable("addLspServer");
-        if (lspServer == null) {
-            return;
-        }
-
-        // 将配置同步到 options 中，以便后续快照使用
-        options.getLspServers().put(name, lspServer);
-        // 让 LspManager 运行时加载该服务器
-        lspManager.registerServer(name, lspServer);
-
-        // LSP 工具的增减会影响 Agent 的可用工具集，需重建 Agent
-        rebuildMainAgentIfBuilt();
-    }
-
-    /**
-     * 动态移除一个 LSP 服务器
-     */
-    public void removeLspServer(String name) {
-        assertMutable("removeLspServer");
-        if (name == null) {
-            return;
-        }
-
-        options.getLspServers().remove(name);
-        lspManager.unregisterServer(name);
-
-        rebuildMainAgentIfBuilt();
-    }
-
 
     /**
      * 动态开关一个扩展
@@ -2162,21 +2115,6 @@ public class HarnessEngine {
         this.websearchTalent = new WebsearchTalent().retryConfig(options.getMcpRetries());
         this.webfetchTalent = new WebfetchTalent().retryConfig(options.getApiRetries());
 
-        //lsp
-        this.lspManager = new LspManager(options.getWorkspace());
-        if (Assert.isNotEmpty(options.getLspServers())) {
-            for (Map.Entry<String, LspServerParameters> entry : options.getLspServers().entrySet()) {
-                lspManager.registerServer(entry.getKey(), entry.getValue());
-            }
-        }
-        this.lspTalent = new LspTalent(lspManager, options.getWorkspace());
-        this.lspManager.setDiagnosticsCallback(lspTalent::updateDiagnostics);
-        if (options.mountManager != null) {
-            //lsp 工具的路径入参要与 read/grep 一致地支持挂载点逻辑路径，否则同一个 @xx/a.java
-            //能 read 却做不了导航，只报「文件不存在」
-            this.lspTalent.setPathResolver(options.mountManager::resolve);
-        }
-
         openApiGatewayTalent = new OpenApiGatewayTalent().retryConfig(options.getApiRetries());
         if (Assert.isNotEmpty(options.getApiServers())) {
             for (Map.Entry<String, ApiSource> entry : options.getApiServers().entrySet()) {
@@ -2218,11 +2156,6 @@ public class HarnessEngine {
         if (cwdPolicy != null) {
             terminalTalent.setWorkRootPolicy(path -> cwdPolicy.test(path.toString()));
         }
-
-        //LSP 与文件工具接线：诊断靠 write/edit 自动注入（不依赖模型主动调工具），read 后异步预热。
-        //钩子内部会在总开关关闭 / 文件类型无匹配服务器 / 服务器已知启动失败时零成本短路。
-        terminalTalent.setFileDiagnosticsHook(lspTalent::reportFileDiagnostics);
-        terminalTalent.setFileWarmupHook(lspTalent::warmupFile);
 
         //mainAgent = createMainAgent(); //改为懒加载
     }
@@ -3282,11 +3215,6 @@ public class HarnessEngine {
         @Deprecated
         public Builder apiServerAdd(String name, ApiSource source) {
             return apiServerAdd(source);
-        }
-
-        public Builder lspServerAdd(String name, LspServerParameters lspServer) {
-            options.getLspServers().put(name, lspServer);
-            return this;
         }
 
         public Builder defaultModel(String defaultModel) {

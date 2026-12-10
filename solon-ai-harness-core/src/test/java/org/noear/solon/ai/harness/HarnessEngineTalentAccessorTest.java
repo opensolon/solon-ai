@@ -55,7 +55,6 @@ class HarnessEngineTalentAccessorTest {
         assertNotNull(e.getWebfetchTalent());
         assertNotNull(e.getMcpGatewayTalent());
         assertNotNull(e.getOpenApiGatewayTalent());
-        assertNotNull(e.getLspTalent());
         assertNotNull(e.getSessionProvider());
         assertNotNull(e.getSkillCatalog());
         assertNotNull(e.getAgentCatalog());

@@ -580,7 +580,7 @@ Agent 定义（Markdown 文件，含 YAML Front Matter）可以用 `permissionRu
 ```yaml
 ---
 name: "explore"
-tools: ["list", "read", "grep", "glob", "lsp", "bash", "skill", "webfetch", "websearch", "codesearch"]
+tools: ["list", "read", "grep", "glob", "bash", "skill", "webfetch", "websearch", "codesearch"]
 permissionRules:
   # shell：兜底拒绝，只放行只读的 git 子命令与管道里常用的只读文本工具
   - { toolName: "bash", behavior: "deny", priority: -100 }

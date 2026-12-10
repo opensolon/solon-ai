@@ -165,7 +165,7 @@ public class TerminalTalent extends AbsTalent {
      * 写入后的诊断钩子：入参为文件绝对路径，返回待追加到工具输出的诊断片段（无则 null）。
      *
      * <p>诊断不能指望模型主动去查：只有把它贴在 write/edit 的返回值上，模型才会在下一轮看到。
-     * 用钩子而非直接依赖是为了不让 talent-cli 反向依赖 talent-lsp（由 harness 层接线）。
+     * 用钩子而非直接依赖是为了不让 talent-cli 依赖具体的诊断实现（如 talent-lsp）；缺省不接，由使用方自行设置（4.3.0 起 harness 不再默认接 LSP）。
      */
     private Function<Path, String> fileDiagnosticsHook;
 

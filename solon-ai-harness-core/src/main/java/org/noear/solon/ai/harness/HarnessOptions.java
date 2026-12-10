@@ -36,7 +36,6 @@ import org.noear.solon.ai.harness.agent.ProjectRulesTalent;
 import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.agent.ToolName;
 import org.noear.solon.ai.mcp.client.McpServerParameters;
-import org.noear.solon.ai.talents.lsp.LspServerParameters;
 import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.mount.MountManager;
 import org.noear.solon.ai.talents.gateway.openapi.ApiSource;
@@ -182,7 +181,6 @@ class HarnessOptions implements NonSerializable {
     private final Map<String, ChatConfig> models = new ConcurrentHashMap<>();
     private final Map<String, McpServerParameters> mcpServers = new ConcurrentHashMap<>();
     private final Map<String, ApiSource> apiServers = new ConcurrentHashMap<>();
-    private final Map<String, LspServerParameters> lspServers = new ConcurrentHashMap<>();
     private final List<HarnessExtension> extensions = new CopyOnWriteArrayList<>();
 
     // ========== 服务注入 ==========
@@ -736,10 +734,6 @@ class HarnessOptions implements NonSerializable {
 
     Map<String, ApiSource> getApiServers() {
         return apiServers;
-    }
-
-    Map<String, LspServerParameters> getLspServers() {
-        return lspServers;
     }
 
     // ========== 集合操作方法 ==========

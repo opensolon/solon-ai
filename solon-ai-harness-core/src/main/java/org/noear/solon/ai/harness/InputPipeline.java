@@ -121,7 +121,7 @@ final class InputPipeline {
         final Map<AgentSession, Boolean> admittedOnThread = ADMITTED_ON_THREAD.get();
 
         if (engine.isClosed()) {
-            // 宿主持有过期引用：明确失败，而不是悄悄重新拉起 LSP / MCP 等已释放的资源
+            // 宿主持有过期引用：明确失败，而不是悄悄重新拉起 MCP 连接等已释放的资源
             return InputOutcome.rejected(RejectReason.ENGINE_CLOSED, null);
         }
 

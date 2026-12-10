@@ -272,7 +272,7 @@ class HarnessEngineBuilderTest {
     }
 
     @Test
-    void mountMcpApiLspServersAreRegistered() {
+    void mountMcpServersAreRegistered() {
         Mount mount = Mount.builder()
                 .alias("stuffs")
                 .type(MountType.FILES)

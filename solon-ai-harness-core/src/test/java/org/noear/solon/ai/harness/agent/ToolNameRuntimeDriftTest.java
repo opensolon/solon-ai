@@ -54,11 +54,10 @@ class ToolNameRuntimeDriftTest {
         talents.put("task", engine.getTaskTalent());
         talents.put("mcp", engine.getMcpGatewayTalent());
         talents.put("openapi", engine.getOpenApiGatewayTalent());
-        talents.put("lsp", engine.getLspTalent());
 
         for (Map.Entry<String, Talent> kv : talents.entrySet()) {
             if (kv.getValue() == null) {
-                continue; // 未启用（如未配置 LSP）
+                continue; // 未启用
             }
             Set<String> mapped = new TreeSet<>(ToolName.runtimeNamesOf(kv.getKey()));
             Set<String> actual = namesOf(kv.getValue());
@@ -79,5 +78,20 @@ class ToolNameRuntimeDriftTest {
         }
         assertTrue(ToolName.isAlwaysAllowed("now"));
         assertTrue(namesOf(engine.getClockTalent()).contains("now"));
+    }
+
+    /**
+     * 4.3.0 去掉的工具名（code / memory / lsp）：仍是已登记的逻辑名（旧定义里写了不报未知工具），
+     * 但不展开出任何运行时工具，也不在 {@code *} / {@code **} 分组里。
+     */
+    @Test
+    void removedToolNamesAreMappedButEmpty() {
+        for (String removed : Arrays.asList("code", "memory", "lsp")) {
+            assertTrue(ToolName.isMapped(removed), removed);
+            assertTrue(ToolName.runtimeNamesOf(removed).isEmpty(), removed);
+            assertFalse(ToolName.isBuiltinRuntime(removed), removed);
+            assertFalse(ToolName.expand("*").contains(removed), removed);
+            assertFalse(ToolName.expand("**").contains(removed), removed);
+        }
     }
 }

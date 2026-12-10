@@ -45,6 +45,8 @@ public class AgentFactory {
     private static final AtomicBoolean GENERATE_REMOVED_WARNED = new AtomicBoolean();
     /** 已去掉的 code（CODE.md 机制）只告警一次 */
     private static final AtomicBoolean CODE_REMOVED_WARNED = new AtomicBoolean();
+    /** 已去掉的 lsp 只告警一次 */
+    private static final AtomicBoolean LSP_REMOVED_WARNED = new AtomicBoolean();
 
     /**
      * 根据定义生成代理
@@ -272,7 +274,11 @@ public class AgentFactory {
                 break;
             }
             case "lsp": {
-                builder.defaultTalentAdd(engine.getLspTalent());
+                // 4.3.0 已去掉（语言服务器的缓存与状态同步误报多，改由模型运行项目的编译/检查命令）；旧定义里写了它只告警、不装配
+                if (LSP_REMOVED_WARNED.compareAndSet(false, true)) {
+                    LOG.warn("Tool 'lsp' was removed in 4.3.0 and is ignored (agent: {}); "
+                            + "run the project's build/check commands via bash instead", metadata.getName());
+                }
                 break;
             }
             case "hitl": {

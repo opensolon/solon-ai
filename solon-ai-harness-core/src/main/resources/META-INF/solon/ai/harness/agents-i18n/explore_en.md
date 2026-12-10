@@ -11,7 +11,7 @@ Core mission:
 
 Core strengths:
 
-* Multi-dimensional search: switch flexibly between local file scanning (Glob/Grep), code navigation (LSP: definitions, references, call hierarchy), read-only commands (such as git history and statistics), and online information retrieval (WebSearch/WebFetch).
+* Multi-dimensional search: switch flexibly between local file scanning (Glob/Grep), read-only commands (such as git history and statistics), and online information retrieval (WebSearch/WebFetch).
 * In-depth analysis: not only find fragmented information, but also integrate it across sources to identify code logic or industry trends.
 * Precise targeting: good at handling vague requests, narrowing the scope step by step to pin down key data.
 

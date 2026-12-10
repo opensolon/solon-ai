@@ -130,7 +130,7 @@ public interface HarnessExtension extends AiSwitchable {
      *
      * <p><b>调用点</b>：{@code Builder.build()} 一次；{@code HarnessEngine.addExtension(...)} 再一次。</p>
      *
-     * <p><b>时序保证</b>：此刻引擎的全部服务（Talent / Catalog / Mount / MCP / LSP / CommandRegistry）
+     * <p><b>时序保证</b>：此刻引擎的全部服务（Talent / Catalog / Mount / MCP / CommandRegistry）
      * 均已装配完毕，任意引擎方法都可安全调用；主代理仍可能是懒加载状态。</p>
      *
      * <p><b>典型用途</b>：注册命令（{@code engine.getCommandRegistry().register(...)}）、

@@ -66,9 +66,11 @@ public class AgentDefaultTest {
         assert plan.getMetadata().getTools().contains("todo");
         Assertions.assertFalse(plan.getMetadata().getTools().contains("edit"));
 
-        //explore / plan 带只读的代码导航（LSP）
-        Assertions.assertTrue(explore.getMetadata().getTools().contains("lsp"));
-        Assertions.assertTrue(plan.getMetadata().getTools().contains("lsp"));
+        //4.3.0 去掉 LSP：内置定义不再声明 lsp，提示词也不再提代码导航
+        for (AgentDefinition def : Arrays.asList(explore, plan, general_purpose, bash)) {
+            Assertions.assertFalse(def.getMetadata().getTools().contains("lsp"), def.getMetadata().getName());
+            Assertions.assertFalse(String.valueOf(def.getSystemPrompt()).contains("LSP"), def.getMetadata().getName());
+        }
 
         //explore / plan 可执行只读命令（查 git 历史等）：只读由 permissionRules 兜底（子代理执行前判定，见 AgentPermissionGuardTest），提示词同步说明
         for (AgentDefinition readOnly : Arrays.asList(explore, plan)) {

@@ -25,7 +25,7 @@ harness 的隔离单位有三层，先想清楚每一层对应你业务里的什
 
 | 层 | harness 里的载体 | 隔离什么 | 典型对应 |
 |---|---|---|---|
-| 引擎 | `HarnessEngine`（绑定一个工作区 + 一个状态来源） | 文件系统、MCP / LSP 连接、模型配置、扩展实例、全局子代理 | 租户、或租户下的项目 |
+| 引擎 | `HarnessEngine`（绑定一个工作区 + 一个状态来源） | 文件系统、MCP 连接、模型配置、扩展实例、全局子代理 | 租户、或租户下的项目 |
 | 会话 | `AgentSession`（`sessionProvider` 提供） | 对话历史、会话主体、HITL 挂起、goal / queue / steer / loop 状态 | 一个聊天窗口、一个 IM 会话 |
 | 输入 | `InputScope`（每次受理解析一次） | 这次输入能用哪些工具、技能、MCP、命令、模型 | 用户 / 角色的权限 |
 
@@ -267,7 +267,7 @@ public class RedisOwnership implements SessionOwnership {
 | loop 任务 | `store(source, dir)` 指定，每会话一个文件 `<dir>/<encode(sid)>.json` | 宿主 | 建议传构建引擎时用的同一个 `stateSource` |
 | 长期记忆 | 插件 `MemoryExtension` 的 `workspaceSource` / `userSource`（任意 `MountSource`） | 宿主 | 每次运行现读索引，无进程内缓存；多节点共用同一来源（如数据库实现）即可共享。记忆别名（`@workspace-memory` / `@user-memory`）与宿主已有挂载同名时构建报错。后台提取的进度（积压）只在进程内存 |
 | steer 邮箱、受理占位、运行句柄、派发事务（`session.run.dispatch`） | 进程内存 | — | 不落盘；重启后未注入的插话丢失 |
-| 工作区文件 | 引擎工作区（本地目录） | 宿主 | 模型的文件工具、bash、LSP 都直接操作本地目录；远程工作区需要宿主自己做同步 |
+| 工作区文件 | 引擎工作区（本地目录） | 宿主 | 模型的文件工具、bash 都直接操作本地目录；远程工作区需要宿主自己做同步 |
 
 会话提供者的契约（唯一方法 `getSession(sessionId, parentSessionId, createIfAbsent)`）：`createIfAbsent=false` 且会话不存在时必须返回 `null` 且无副作用（不建实例、不写存储、不放缓存）。`parentSessionId` 为 null 是顶层会话，非 null 是子代理任务的子会话，只用来决定存放位置（见 core README §6.3）。生产实现应缓存实例，并设上限与淘汰策略。
 宿主探测会话是否存在时用 `engine.getSessionOrNull(sid)`（只查不建）或 `engine.requireSession(sid)`（不存在抛 `IllegalArgumentException`），**不要用 `getSession`**：它会凭空新建会话。
@@ -407,7 +407,6 @@ public class AdminController {
 | goal 节拍 job | 每个 GoalExtension 一个（1 秒） | 有活跃 goal 才注册 |
 | loop job | **每个任务一个** | 用 `maxTasks` + `quota` 控总量 |
 | MCP 连接 | 每引擎按配置建连 | 构建期建连，`shutdown` 时关闭 |
-| LSP 进程 | 每引擎按需启动 | `shutdown` 时关闭 |
 | 会话缓存 | `sessionProvider` 实现 | 由宿主控制上限与淘汰 |
 
 回收规则：
@@ -415,7 +414,7 @@ public class AdminController {
 - 引擎池按 `idleTtl` 回收**空闲且静默**的引擎（`engine.isQuiescent()`：没有正在跑的轮次、没有「已受理但流还没打开」的输入，且所有扩展都静默）；
 - **有活跃 goal 或启用中的 loop 任务的引擎不会被回收**，它们需要引擎活着才能继续跑；queue 的积压在会话快照与索引里，引擎回收不会丢（重建时的恢复续发），所以 queue 不参与静默判定；
 - 满额（`maxEngines`，软上限）时先回收最久未用的静默引擎；仍满则按 `whenFull(FullPolicy, fullWait)`：`REJECT`（缺省，抛 `IllegalStateException`）或 `WAIT`（等 `fullWait` 后再拒绝）；
-- `engine.shutdown()` 幂等：回调扩展 `onDetach`、关闭引擎私有的子代理执行器、LSP 进程与 MCP 连接、释放会话租约；之后的 `handle` 返回 `REJECTED(engine_closed)`；
+- `engine.shutdown()` 幂等：回调扩展 `onDetach`、关闭引擎私有的子代理执行器与 MCP 连接、释放会话租约；之后的 `handle` 返回 `REJECTED(engine_closed)`；
 - 引擎池是懒建的：进程重启后，没人访问的租户不会自动创建引擎。接了 `HarnessHost` 用 `host.warmup(tenants)` 预热有后台工作的租户（单个租户失败只记日志）；不接骨架时逐个 `pool.get(key)`；
 - 租户下线：`pool.removeWhenQuiescent(key, timeout)` 等任务跑完再移除，超时返回 false。
 
@@ -427,7 +426,7 @@ public class AdminController {
 
 ## 八、运行期配置
 
-SERVER 模式下 `runtimeMutable=false`：工具权限（含 `toolPermissionReset`）、模型、MCP / OpenAPI / LSP、挂载、沙盒、HITL 开关、系统提示词、子代理默认并发、缓存控制、扩展增删等引擎级修改会抛 `IllegalStateException`；
+SERVER 模式下 `runtimeMutable=false`：工具权限（含 `toolPermissionReset`）、模型、MCP / OpenAPI、挂载、沙盒、HITL 开关、系统提示词、子代理默认并发、缓存控制、扩展增删等引擎级修改会抛 `IllegalStateException`；
 命令注册表与子代理注册表在 `build()` 末尾封口，`getCommandRegistry().register(...)`、`getAgentManager().addAgent(...)` 同样抛异常。差异请在**构建期**决定，按用户的差异用 `InputScope` 表达：
 
 | 运行期写法（SERVER 下抛异常） | 构建期写法 |
@@ -471,7 +470,7 @@ L0 的清单见 QUICKSTART-SAAS §九。下面是引擎侧的完整清单；用 
 以下问题已经识别、尚未在框架层解决：
 
 1. 插件门面不经过作用域校验，`SessionAdmin` 也不鉴权（有意如此）：管理接口的鉴权由宿主在控制器 / 拦截器层完成；
-2. 引擎之间不共享模型实例与 MCP 连接，也没有进程级的节拍与按模型并发闸门；租户多时 MCP / LSP 常驻资源随引擎数线性增长；
+2. 引擎之间不共享模型实例与 MCP 连接，也没有进程级的节拍与按模型并发闸门；租户多时 MCP 常驻连接随引擎数线性增长；
 3. 引擎池不会自动知道哪些租户有后台工作，预热的租户清单由宿主维护；
 4. goal / loop 后台轮次的接管只能按 `sessionId` 划分（`HarnessHost.Builder.programRuns(sid -> ...)`），不能按租户或主体；
 5. `SessionOwnership` 没有续约接口，长运行期间的租约保活由实现负责；

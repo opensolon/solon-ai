@@ -124,7 +124,6 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 资源 | `mountAdd(Mount)` | — | 挂载（`@harness-agents` 内置挂载不可替换，会抛 `IllegalArgumentException`） |
 | 资源 | `mcpServerAdd(name, params)` | 空 | MCP 服务器 |
 | 资源 | `apiServerAdd(ApiSource)` | 空 | OpenAPI 来源（键为 `getDocUrl()`） |
-| 资源 | `lspServerAdd(name, params)` | 空 | LSP 服务器 |
 | 命令 | `commandAdd(Command)` / `commandLoad(source, dir)` | 空 | 构建期注册命令（SERVER 下只能这样，§5.1） |
 | 前缀 | `commandPrefix(String)` | `"/"` | 命令前缀，支持多字符（§5.5） |
 | 前缀 | `agentPrefix(String)` | `"@"` | 子代理提及前缀，支持多字符（§5.5） |
@@ -348,14 +347,13 @@ if (outcome.getKind() == InputOutcome.Kind.TASK) {
 ```java
 engine.addMcpServer("slack", mcpServerParams);       // 运行期加资源
 engine.addApiServer(apiSource);
-engine.addLspServer("java-lsp", lspServerParams);
 engine.addMount(Mount.builder().alias("@project-agents").type(MountType.AGENTS)
         .source(FileMountSource.of(Paths.get("project-agents"))).build());
 
 // addMount / removeMount 在构建期扩展挂接时（onAttach）总是可以调用（如记忆扩展挂 @workspace-memory）；
 // 构建完成后受 runtimeMutable 约束
 
-engine.shutdown();     // 幂等：遍历回调每个扩展的 onDetach + 关闭 LSP 进程 / MCP 连接 / 子代理执行器
+engine.shutdown();     // 幂等：遍历回调每个扩展的 onDetach + 关闭 MCP 连接 / 子代理执行器
 ```
 
 `shutdown()` 之后的 `handle` 返回 `REJECTED(engine_closed)`（`isClosed()` 为 true），据此可以判断手里的引擎引用是否还有效。
@@ -1263,8 +1261,8 @@ HarnessEngine.of("/data/work", ".solon/")
 |---|---|---|
 | `general` | `*` | 通用全能，其它子代理不合适时的默认解 |
 | `bash` | `list, read, bash` | 命令行执行（无文件写权限） |
-| `explore` | `code, list, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch` | 信息探索（无写权限；`bash` 受定义里的 `permissionRules` 约束，只放行 `git log/show/diff/blame/status` 等只读命令，见 [docs/hitl.md](docs/hitl.md) §9.2） |
-| `plan` | `code, todo, list, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch` | 方案规划（无写权限；`bash` 的规则与 `explore` 相同，只放行只读命令） |
+| `explore` | `code, list, read, grep, glob, bash, skill, webfetch, websearch, codesearch` | 信息探索（无写权限；`bash` 受定义里的 `permissionRules` 约束，只放行 `git log/show/diff/blame/status` 等只读命令，见 [docs/hitl.md](docs/hitl.md) §9.2） |
+| `plan` | `code, todo, list, read, grep, glob, bash, skill, webfetch, websearch, codesearch` | 方案规划（无写权限；`bash` 的规则与 `explore` 相同，只放行只读命令） |
 | `git-summary` | 无（`hidden: true`） | 生成提交摘要 |
 
 内置子代理默认全部注册。不想要某个，按名字禁用；想换成自己的版本，注册同名定义（`addAgent` 优先于挂载目录，也可在构建期 `mountAdd` 的目录里放同名文件）：
@@ -1544,7 +1542,7 @@ enabled: true
 | 权限 | 标识 | 实际展开 |
 |---|---|---|
 | 核心操作 | `pi` | `read, write, edit, bash` |
-| 全部公有 | `*` | `read, write, edit, glob, grep, ls, bash, skill, todo, code, codesearch, websearch, webfetch, lsp` |
+| 全部公有 | `*` | `read, write, edit, glob, grep, ls, bash, skill, todo, code, codesearch, websearch, webfetch` |
 | 全部完整 | `**` | `*` + `task, mcp, openapi, hitl` |
 
 以上标识均定义在 `ToolName`（`@Preview("4.0.4")`），如 `ToolName.TOOL_ALL_PUBLIC`。
@@ -1602,7 +1600,7 @@ public interface HarnessExtension extends AiSwitchable {
 engine.addExtension(new HarnessExtension() {
     @Override
     public void onAttach(HarnessEngine engine) {
-        // 注册命令 / 挂载 / MCP·LSP 连接 / 建调度器等引擎级资源
+        // 注册命令 / 挂载 / MCP 连接 / 建调度器等引擎级资源
     }
 
     @Override
@@ -1800,7 +1798,6 @@ org.noear.solon.ai.harness
 | `solon-ai-talent-cli` | `TerminalTalent`（沙箱文件与命令、`SandboxBootstrap`）、`SkillTalent`、`ClockTalent`；传递引入 `solon-ai-mount`（`MountManager` / `MountSource`） |
 | `solon-ai-talent-todo` | `TodoTalent`（会话级任务清单，经状态来源存储） |
 | `solon-ai-talent-web` | `WebsearchTalent` / `WebfetchTalent` / `CodeSearchTalent` |
-| `solon-ai-talent-lsp` | `LspManager` / `LspTalent` |
 | `solon-ai-talent-gateway` | `McpGatewayTalent` / `OpenApiGatewayTalent` |
 | `solon-lib` | IoC / 配置 / 生命周期 |
 | `solon-serialization-snack4` | JSON 序列化 |

@@ -651,7 +651,6 @@ class HarnessEngineAccessorTest {
         assertTrue(e.getMounts().size() > 0);
         assertTrue(e.getMcpServers().isEmpty());
         assertTrue(e.getApiServers().isEmpty());
-        assertTrue(e.getLspServers().isEmpty());
     }
 
     // ---------- 反射巡检：setter 是否都有用例触达 ----------
@@ -668,11 +667,10 @@ class HarnessEngineAccessorTest {
                 .distinct()
                 .collect(Collectors.toList());
 
-        // 动态增删的 MCP / API / LSP server 需要外部运行时，单独由 HarnessEngineServerTest 覆盖
+        // 动态增删的 MCP / API server 需要外部运行时，单独由 HarnessEngineServerTest 覆盖
         List<String> delegated = Arrays.asList(
                 "addMcpServer", "getMcpServer", "refreshMcpServer", "removeMcpServer",
                 "addApiServer", "getApiServer", "refreshApiServer", "removeApiServer",
-                "addLspServer", "removeLspServer",
                 // 程序派发器由 ProgramInboxTest / HarnessHostContractTest 覆盖
                 "addProgramDispatcher");
 
