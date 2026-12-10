@@ -191,7 +191,9 @@ public class BashCommandClassifier {
             case "file":
                 return !hasShortFlag(args, "C", "eFfmP") && !hasPrefix(args, "--compile");
             case "xmllint":
-                return !hasPrefix(args, "--output");
+                // xmllint 同时接受单横线长选项：-o / -output / --output 写文件；
+                // -shell / --shell 从 stdin 读指令，其中 save / write 能写文件（管道或 bash_wait 写入即可触发）
+                return !hasPrefix(args, "-o", "--output", "-shell", "--shell");
             case "yq":
                 return !hasShortFlag(args, "i", "") && !hasPrefix(args, "--inplace");
             case "sort":

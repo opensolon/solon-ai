@@ -279,6 +279,26 @@ public class BashCommandClassifierTest {
         Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("less -o log.txt f"));
     }
 
+    /**
+     * xmllint 同时接受单横线长选项（-output、-shell）与 -o 短选项（已在 libxml2 xmllint 上实测会写文件）；
+     * --shell 从 stdin 读指令，其中 save / write 能写文件，配合管道或 bash_wait 写入即可绕过审批。
+     */
+    @Test
+    public void testXmllintWriteForms_Ask() {
+        Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("xmllint -o out.xml f.xml"));
+        Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("xmllint -output out.xml f.xml"));
+        Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("xmllint --output=out.xml f.xml"));
+        Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("xmllint --shell f.xml"));
+        Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("xmllint -shell f.xml"));
+        Assertions.assertEquals(PermissionBehavior.ASK, classifier.classify("printf 'write out.xml' | xmllint --shell f.xml"));
+    }
+
+    @Test
+    public void testXmllintRead_Allow() {
+        Assertions.assertEquals(PermissionBehavior.ALLOW, classifier.classify("xmllint --format f.xml"));
+        Assertions.assertEquals(PermissionBehavior.ALLOW, classifier.classify("xmllint --noout --xpath '//a' f.xml"));
+    }
+
     @Test
     public void testTextToolRead_Allow() {
         Assertions.assertEquals(PermissionBehavior.ALLOW, classifier.classify("sort -k2 -t, f"));

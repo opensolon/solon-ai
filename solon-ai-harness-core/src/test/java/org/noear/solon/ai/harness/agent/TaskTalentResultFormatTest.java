@@ -227,8 +227,8 @@ public class TaskTalentResultFormatTest {
     public void spillSourceFallsBackToLocalWhenWorkspaceSourceIsRemote(@TempDir Path workspace) throws Exception {
         MountSource remote = new InMemoryMountSource();
 
-        MountSource byWorkspace = TaskTalent.spillSourceOf(remote, workspace.toString(), null);
-        MountSource byCwd = TaskTalent.spillSourceOf(remote, workspace.toString(), workspace.toString());
+        MountSource byWorkspace = TaskResults.spillSourceOf(remote, workspace.toString(), null);
+        MountSource byCwd = TaskResults.spillSourceOf(remote, workspace.toString(), workspace.toString());
         assertNotSame(remote, byWorkspace, "远程工作区来源不得用于落盘");
         assertNotSame(remote, byCwd, "远程工作区来源不得用于落盘");
 
@@ -236,9 +236,9 @@ public class TaskTalentResultFormatTest {
         assertTrue(Files.isRegularFile(workspace.resolve(".files/task/t/result.txt")), "必须落在本地本轮根");
 
         // 既无 cwd 也无工作区根：远程来源不可用 → null（降级为纯截断）；本地来源仍可用
-        assertNull(TaskTalent.spillSourceOf(remote, null, null));
+        assertNull(TaskResults.spillSourceOf(remote, null, null));
         MountSource local = FileMountSource.of(workspace);
-        assertSame(local, TaskTalent.spillSourceOf(local, null, null));
+        assertSame(local, TaskResults.spillSourceOf(local, null, null));
     }
 
     /** 短结果不落盘：不能为普通任务制造文件系统副作用 */

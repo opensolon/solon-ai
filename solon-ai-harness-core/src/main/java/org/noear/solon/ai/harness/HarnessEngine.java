@@ -166,6 +166,9 @@ public class HarnessEngine {
 
     private volatile ReActAgent mainAgent; //允许运行时切换
 
+    /** 上下文压缩拦截器是否由引擎自建（用户传入的不替用户改配置）。 */
+    private final boolean compressionInterceptorOwned;
+
     public String getName() {
         return getMainAgent().name();
     }
@@ -1235,15 +1238,27 @@ public class HarnessEngine {
 
     // ========== 运行时动态修改 ==========
 
+    /**
+     * 修改最大推理回合（0 不限）。主代理已构建时随即重建：回合数只在构建代理时读取一次。
+     */
     public void setMaxTurns(Integer maxTurns) {
-        if (maxTurns != null) {
+        if (maxTurns != null && maxTurns != options.getMaxTurns()) {
             options.setMaxTurns(maxTurns);
+            rebuildMainAgentIfBuilt();
         }
     }
 
+    /**
+     * 修改模型重试次数：作用于主代理（已构建时重建）与引擎自建的上下文压缩拦截器；
+     * 通过 {@link Builder#compressionInterceptor} 传入的拦截器由使用方自行配置，不替它改。
+     */
     public void setModelRetries(Integer modelRetries) {
-        if (modelRetries != null) {
+        if (modelRetries != null && modelRetries != options.getModelRetries()) {
             options.setModelRetries(modelRetries);
+            if (compressionInterceptorOwned) {
+                options.getCompressionInterceptor().setMaxRetries(modelRetries);
+            }
+            rebuildMainAgentIfBuilt();
         }
     }
 
@@ -1411,8 +1426,14 @@ public class HarnessEngine {
         terminalTalent.setBashAsyncEnabled(bashAsyncEnabled);
     }
 
+    /**
+     * 修改历史条数（只对 simple 历史策略有效）。主代理已构建时随即重建。
+     */
     public void setSessionWindowSize(Integer sessionWindowSize) {
-        options.setSessionWindowSize(sessionWindowSize);
+        if (sessionWindowSize != null && sessionWindowSize != options.getSessionWindowSize()) {
+            options.setSessionWindowSize(sessionWindowSize);
+            rebuildMainAgentIfBuilt();
+        }
     }
 
     /**
@@ -1450,10 +1471,14 @@ public class HarnessEngine {
     }
 
 
+    /**
+     * 修改主代理系统提示词。主代理已构建时随即重建。
+     */
     public void setSystemPrompt(String systemPrompt) {
         assertMutable("setSystemPrompt");
-        if (Assert.isNotEmpty(systemPrompt)) {
+        if (Assert.isNotEmpty(systemPrompt) && !systemPrompt.equals(options.getSystemPrompt())) {
             options.setSystemPrompt(systemPrompt);
+            rebuildMainAgentIfBuilt();
         }
     }
 
@@ -1991,8 +2016,9 @@ public class HarnessEngine {
         this.programInbox = new ProgramInbox(this, sessionControl, builder.programDispatchTimeoutMs,
                 builder.programSweepIntervalMs, builder.programMaxQueuedPerSession, builder.programHeadlessMaxThreads);
 
-        //上下文压缩拦截器默认处理
-        if (options.getCompressionInterceptor() == null) {
+        //上下文压缩拦截器默认处理（引擎自建的才跟随运行期的模型重试次数）
+        this.compressionInterceptorOwned = options.getCompressionInterceptor() == null;
+        if (compressionInterceptorOwned) {
             // 单一层级滚动摘要：每次压缩只调用一次模型，上下文里只有一份摘要。
             // 不再默认叠加 KeyInfoExtractionStrategy：两份摘要高度重叠，且会把上一代摘要当历史重复提取（gitee IKZUUD）。
             // 需要组合策略时，通过 Builder.compressionInterceptor(...) 自行装配。

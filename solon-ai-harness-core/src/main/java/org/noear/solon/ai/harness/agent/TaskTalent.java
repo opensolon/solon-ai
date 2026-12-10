@@ -54,8 +54,6 @@ import org.noear.solon.ai.harness.i18n.HarnessI18n;
 import org.noear.solon.ai.harness.i18n.HarnessI18nKeys;
 import org.noear.solon.ai.harness.util.TraceUtil;
 import org.noear.solon.ai.i18n.AiI18n;
-import org.noear.solon.ai.mount.source.MountSource;
-import org.noear.solon.ai.mount.source.FileMountSource;
 import org.noear.solon.ai.talents.cli.SkillTalent;
 import org.noear.solon.ai.talents.cli.TerminalTalent;
 import org.noear.solon.ai.talents.gateway.McpGatewayTalent;
@@ -70,8 +68,6 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
 
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -149,14 +145,6 @@ public class TaskTalent extends AbsTalent {
                 TOOL_TASK_START.equals(toolName);
     }
 
-    /**
-     * 超长结果落盘目录（相对 workspace）。
-     *
-     * <p>{@code .files} 是与宿主共享的 workspace 级文件根（宿主把上传附件落 {@code .files/uploads}），
-     * 引擎把超长子任务结果放同一根下（{@code .files/task/<taskId>/result.txt}），可统一忽略与浏览。</p>
-     */
-    static final String SPILL_DIR = ".files/task";
-
     /** 默认并发上限的缺省值：配置为 0（未设置）时使用 */
     public static final int DEFAULT_CONCURRENCY = 5;
 
@@ -174,9 +162,6 @@ public class TaskTalent extends AbsTalent {
      * 超过就按停止口径报失败，不让停止无限期地等下去。
      */
     private static final long SETTLE_WAIT_MS = 10_000L;
-
-    /** 单条结果的字符上限：避免单个子代理的输出独占父会话上下文 */
-    private static final int MAX_RESULT_CHARS = 20000;
 
     /**
      * 子任务信息在子会话 context 里的键（随快照落盘，重启后仍可校验归属）。
@@ -298,7 +283,7 @@ public class TaskTalent extends AbsTalent {
     /**
      * 一次送达（task_wait 不带 task_id、自动通知）合计的结果字符上限：多个结果合成一条时超过单条消息上限会被头尾截断，
      * 中间的任务整段丢失。放不下的留到下次（至少送一个）。按字符计而单条上限按 token 计（大窗口下 32k），
-     * 中文约 0.6~1 token/字，取 24K 字符留足余量；单个结果最多 {@link #MAX_RESULT_CHARS}，至少放得下一个。
+     * 中文约 0.6~1 token/字，取 24K 字符留足余量；单个结果最多 {@link TaskResults#MAX_RESULT_CHARS}，至少放得下一个。
      */
     static final int RESULT_BATCH_CHARS = 24 * 1024;
 
@@ -308,6 +293,8 @@ public class TaskTalent extends AbsTalent {
     private volatile int maxConsecutiveWakes;
 
     private final HarnessEngine engine;
+    /** 结果渲染（外壳、截断与落盘） */
+    private final TaskResults results;
 
     /**
      * 正在执行的子任务 → 父会话标识（本进程内）。
@@ -365,6 +352,7 @@ public class TaskTalent extends AbsTalent {
     public TaskTalent(HarnessEngine engine, @Nullable ExecutorService sharedExecutor, boolean crossRound,
                       TaskCompletionDelivery completionDelivery, int maxConsecutiveWakes) {
         this.engine = engine;
+        this.results = new TaskResults(engine);
         this.crossRound = crossRound;
         this.completionDelivery = completionDelivery;
         this.maxConsecutiveWakes = normalizeMaxConsecutiveWakes(maxConsecutiveWakes);
@@ -567,7 +555,7 @@ public class TaskTalent extends AbsTalent {
         // 子代理与父代理同线程，运行句柄却登记在子会话上：在父会话上挂一个联动句柄，父会话被停止（任一方式，
         // 含不推进取消代数的 cancelActive）时一并停下子代理。入口之后已被取消过，登记即失败并就地触发（不再启动）；
         // 线程已带中断标志（入口之后被 cancelActive 打断过）同样算已停止
-        final ParentStopLink link = new ParentStopLink(ctx, plan);
+        final ParentStopLink link = new ParentStopLink(plan);
         // 用联动登记（不计入活跃流）：子任务不占用父会话
         if (SessionRuns.attachLinked(__parentSession, link, stopGen) && Thread.currentThread().isInterrupted()) {
             link.dispose();
@@ -583,7 +571,7 @@ public class TaskTalent extends AbsTalent {
 
         // 子代理退出时清掉了线程的中断标志（runTask 收尾落盘前也会清）：父代理已被停止就还回去，它才会停下。
         // 必须在所有落盘之后：带着中断标志写文件会被拒（ClosedByInterruptException）
-        if (ctx.isParentStopped() || ctx.interruptCleared) {
+        if (isStopped(ctx, plan) || ctx.interruptCleared) {
             Thread.currentThread().interrupt();
         }
 
@@ -647,7 +635,7 @@ public class TaskTalent extends AbsTalent {
         final boolean running = queue.submit(task, cap, taskExecutor);
         // 不按忙闲分流，忙时由收件箱保留，渲染时再查是否已取回。
         task.result.whenComplete((v, e) -> {
-            if (queue.isTaken(task) && !task.ctx.isParentStopped()) {
+            if (queue.isTaken(task) && !isStopped(task.ctx, task.plan)) {
                 offerNotice(parentSession, queue, task);
             }
         });
@@ -811,7 +799,7 @@ public class TaskTalent extends AbsTalent {
 
         if (task.result.isDone() == false) {
             if (queue.unqueue(task)) {
-                task.plan.end(STATUS_FAILURE, FAILURE_CANCELLED, true);
+                task.plan.run.end(STATUS_FAILURE, FAILURE_CANCELLED, true);
             } else {
                 String settled = stopRunning(task, FAILURE_CANCELLED);
                 if (settled != null) {
@@ -826,8 +814,8 @@ public class TaskTalent extends AbsTalent {
         }
 
         // 跑起来过才给 task_id（没跑起来的没有子会话可接；续跑的本来就有）
-        final boolean started = task.plan.startedSession != null || task.plan.resumeSession != null;
-        return withReport(task, ToolResult.success(renderTaskResp(task.plan.op, task.plan.taskId, started, false,
+        final boolean started = task.plan.run.startedSession() != null || task.plan.resumeSession != null;
+        return withReport(task, ToolResult.success(results.render(task.plan.op, task.plan.taskId, started, false,
                 HarnessI18n.get(locale, HarnessI18nKeys.TASK_STOP_DONE), task.ctx.cwd, locale,
                 started ? FAILURE_CANCELLED : null)));
     }
@@ -885,36 +873,31 @@ public class TaskTalent extends AbsTalent {
         }
 
         // 收尾要落盘：带着中断标志写文件会被拒，先清掉、做完还回去
-        boolean interrupted = Thread.interrupted();
         final List<AsyncTask> stopped = new ArrayList<>();
-        try {
-            for (AsyncTask task : tasks) {
-                try {
-                    if (task.result.isDone() == false) {
-                        stopRunning(task, FAILURE_CANCELLED);
-                        stopped.add(task);
+        try (InterruptScope scope = InterruptScope.suspend()) {
+            try {
+                for (AsyncTask task : tasks) {
+                    try {
+                        if (task.result.isDone() == false) {
+                            stopRunning(task, FAILURE_CANCELLED);
+                            stopped.add(task);
+                        }
+                        SessionRuns.detach(task.parentSession, task.link);
+                        // 没启动过的（排队中被摘下、执行器不可用）还没有结果
+                        task.plan.run.endIfOpen(STATUS_FAILURE, FAILURE_CANCELLED);
+                        applyIndexStatus(task);
+                    } catch (Throwable e) {
+                        LOG.warn("后台子任务收尾失败: task_id={}, 原因: {}", task.taskId, e.getMessage());
                     }
-                    SessionRuns.detach(task.parentSession, task.link);
-                    // 没启动过的（排队中被摘下、执行器不可用）还没有结果
-                    task.plan.endIfOpen(STATUS_FAILURE, FAILURE_CANCELLED);
-                    applyIndexStatus(task);
-                } catch (Throwable e) {
-                    LOG.warn("后台子任务收尾失败: task_id={}, 原因: {}", task.taskId, e.getMessage());
                 }
+
+                parentSession.updateSnapshot();
+            } catch (Throwable e) {
+                LOG.warn("后台子任务收尾落盘失败: session={}, 原因: {}", parentSession.getSessionId(), e.getMessage());
             }
 
-            parentSession.updateSnapshot();
-        } catch (Throwable e) {
-            LOG.warn("后台子任务收尾落盘失败: session={}, 原因: {}", parentSession.getSessionId(), e.getMessage());
-        }
-
-        try {
             if (awaitExit && awaitExit(stopped) == false) {
-                interrupted = true;
-            }
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
+                scope.interruptedAgain();
             }
         }
 
@@ -974,29 +957,26 @@ public class TaskTalent extends AbsTalent {
     private void closeRound(AgentSession parentSession, SubTaskQueue<AsyncTask> queue) {
         final List<AsyncTask> tasks = queue.closeRound();
 
-        final boolean interrupted = Thread.interrupted();
-        try {
-            boolean touched = false;
-            for (AsyncTask task : tasks) {
-                try {
-                    if (task.result.isDone()) {
-                        applyIndexStatus(task);
-                        touched = true;
-                    } else {
-                        task.ctx.detached = true;
+        try (InterruptScope ignored = InterruptScope.suspend()) {
+            try {
+                boolean touched = false;
+                for (AsyncTask task : tasks) {
+                    try {
+                        if (task.result.isDone()) {
+                            applyIndexStatus(task);
+                            touched = true;
+                        } else {
+                            task.ctx.detached = true;
+                        }
+                    } catch (Throwable e) {
+                        LOG.warn("后台子任务收尾失败: task_id={}, 原因: {}", task.taskId, e.getMessage());
                     }
-                } catch (Throwable e) {
-                    LOG.warn("后台子任务收尾失败: task_id={}, 原因: {}", task.taskId, e.getMessage());
                 }
-            }
-            if (touched) {
-                parentSession.updateSnapshot();
-            }
-        } catch (Throwable e) {
-            LOG.warn("后台子任务收尾落盘失败: session={}, 原因: {}", parentSession.getSessionId(), e.getMessage());
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
+                if (touched) {
+                    parentSession.updateSnapshot();
+                }
+            } catch (Throwable e) {
+                LOG.warn("后台子任务收尾落盘失败: session={}, 原因: {}", parentSession.getSessionId(), e.getMessage());
             }
         }
     }
@@ -1113,7 +1093,7 @@ public class TaskTalent extends AbsTalent {
     }
 
     private static boolean canNotify(AsyncTask task) {
-        return !task.ctx.aborted && !isStopKind(task.plan.endFailureKind);
+        return !task.plan.run.isStopRequested() && !isStopKind(task.plan.run.endFailureKind());
     }
 
     private boolean canWake(SubTaskQueue<AsyncTask> queue) {
@@ -1223,27 +1203,20 @@ public class TaskTalent extends AbsTalent {
 
     /**
      * 停下一个已被 worker 取走（可能还没启动子代理）的后台任务，结果定为 {@code kind}。
-     * 与 {@link #settleEnd}、{@link ParentStopLink} 同一把锁、同一口径：子代理已正常结束、只剩收尾的，等它的真实结果。
+     * 与 {@link #settleEnd}、{@link ParentStopLink} 同一口径（判定都在 {@link TaskRunState} 里）：子代理已正常结束、只剩收尾的，等它的真实结果。
      *
      * @return 已正常结束的真实结果；null = 已按停止处理
      */
     private static @Nullable String stopRunning(AsyncTask task, String kind) {
-        final boolean settled;
-        synchronized (task.plan) {
-            settled = task.plan.endSettled;
-            if (settled == false) {
-                // 返回给模型、写进索引与子会话的都是它（worker 之后跑完也不改）
-                task.plan.end(STATUS_FAILURE, kind, true);
-            }
-        }
-
-        if (settled) {
+        // 冻结成功：返回给模型、写进索引与子会话的都是它（worker 之后跑完也不改）
+        if (task.plan.run.stop(STATUS_FAILURE, kind) == false) {
+            // 已正常结束：等它收尾
             String v = awaitSettled(task.result);
             if (v != null) {
                 return v;
             }
             // 等不到（再次被中断或超时）：兜底按停止口径
-            task.plan.end(STATUS_FAILURE, kind, true);
+            task.plan.run.end(STATUS_FAILURE, kind, true);
         }
 
         // 记下已停止（还没启动的不再启动），已启动的停下子代理
@@ -1282,8 +1255,8 @@ public class TaskTalent extends AbsTalent {
         StringBuilder buf = new StringBuilder("<background_tasks>\n");
         for (AsyncTask task : tasks) {
             String status = pendingStatusOf(queue, task);
-            buf.append("<task><task_id>").append(escapeXml(task.taskId)).append("</task_id>")
-                    .append("<description>").append(escapeXml(task.plan.op.description)).append("</description>")
+            buf.append("<task><task_id>").append(TaskResults.escapeXml(task.taskId)).append("</task_id>")
+                    .append("<description>").append(TaskResults.escapeXml(task.plan.op.description)).append("</description>")
                     .append("<status>").append(status).append("</status></task>\n");
         }
         return buf.append("</background_tasks>").toString();
@@ -1296,11 +1269,11 @@ public class TaskTalent extends AbsTalent {
 
     /** 取回的任务的报告项（{@link #META_TASK_REPORT}）：本次调用的结果，没定下时（如没启动就放弃）按成败标记 */
     private static Map<String, Object> collectedItemOf(AsyncTask task) {
-        String status = task.plan.endStatus;
-        if (status == null) {
+        TaskRunState.End end = task.plan.run.end();
+        if (end.status == null) {
             return itemOf(task.plan, task.succeeded() ? STATUS_SUCCESS : STATUS_FAILURE, null);
         }
-        return itemOf(task.plan, status, task.plan.endFailureKind);
+        return itemOf(task.plan, end.status, end.failureKind);
     }
 
     /** 把还没取回的任务按启动顺序加进报告 */
@@ -1335,9 +1308,9 @@ public class TaskTalent extends AbsTalent {
         final String roundEnd = outlives
                 ? HarnessI18n.get(locale, HarnessI18nKeys.TASK_START_ROUND_END_CONTINUE)
                 : HarnessI18n.get(locale, HarnessI18nKeys.TASK_START_ROUND_END_CANCEL);
-        return "<task_started><task_id>" + escapeXml(plan.taskId) + "</task_id>"
-                + "<description>" + escapeXml(plan.op.description) + "</description>"
-                + "<agent_name>" + escapeXml(plan.op.agent_name) + "</agent_name>"
+        return "<task_started><task_id>" + TaskResults.escapeXml(plan.taskId) + "</task_id>"
+                + "<description>" + TaskResults.escapeXml(plan.op.description) + "</description>"
+                + "<agent_name>" + TaskResults.escapeXml(plan.op.agent_name) + "</agent_name>"
                 + "<status>" + status + "</status></task_started>\n"
                 + hint + "\n" + roundEnd;
     }
@@ -1384,7 +1357,7 @@ public class TaskTalent extends AbsTalent {
             this.ctx = ctx;
             this.plan = plan;
             this.parentSession = parentSession;
-            this.link = new ParentStopLink(ctx, plan);
+            this.link = new ParentStopLink(plan);
         }
 
         /** worker 线程里跑子代理，跑完摘掉联动句柄 */
@@ -1410,7 +1383,7 @@ public class TaskTalent extends AbsTalent {
 
     /** 结果上挂子任务索引（只在任务确实跑起来时挂：被拒的续跑不挂，否则前端会按索引隐藏掉那条拒绝信息） */
     private static ToolResult withSubtasks(ToolResult result, TaskPlan plan) {
-        if (plan.startedSession != null) {
+        if (plan.run.startedSession() != null) {
             result.metas().put(META_SUBTASKS, indexOf(plan));
         }
         return result;
@@ -1425,7 +1398,8 @@ public class TaskTalent extends AbsTalent {
 
     /** 子任务索引项（{@link #META_SUBTASKS} 与 {@link #EXTRA_RUNNING_SUBTASKS} 共用；本次调用的结果在委派前登记时还没有） */
     private static Map<String, Object> indexItemOf(TaskPlan plan) {
-        return itemOf(plan, plan.endStatus, plan.endFailureKind);
+        TaskRunState.End end = plan.run.end();
+        return itemOf(plan, end.status, end.failureKind);
     }
 
     /** 任务项（索引与报告共用一种结构）：status 为 null 时不写，failureKind 只在有 status 时写 */
@@ -1499,43 +1473,8 @@ public class TaskTalent extends AbsTalent {
         final String taskId;
         /** 非空表示续跑：已取回的子会话 */
         final AgentSession resumeSession;
-        /**
-         * 子代理已在其上跑起来的子会话（null = 还没跑起来；worker 线程写、调用线程读）。
-         * 与 {@link CallContext#aborted} 的判定在同一把锁（本对象）里：停止后台任务或父代理被停止时，
-         * 要么看到已启动（去停它），要么任务看到已放弃（不再启动），不会两边都落空。
-         */
-        volatile AgentSession startedSession;
-        /** 本次调用的结果（写进 {@link #META_SUBTASKS} 索引项；null = 还没结束） */
-        volatile String endStatus;
-        volatile String endFailureKind;
-        /** 结果已按停止定下（task_stop、轮次结束），之后 worker 迟到的结论不再覆盖 */
-        private boolean endFrozen;
-        /**
-         * 子代理已正常结束且当时父代理未被停止（结束事件已转给前端）：结果按子代理的结论报，
-         * 停止时不再冻结为失败，而是等它收尾（见 {@link #settleEnd}）。本对象锁内读写
-         */
-        private boolean endSettled;
-
-        /**
-         * 记下本次调用的结果。
-         *
-         * @param freeze 停止时调用：以返回给模型的结果为准，冻结后不再改
-         */
-        synchronized void end(String status, @Nullable String failureKind, boolean freeze) {
-            if (endFrozen) {
-                return;
-            }
-            this.endStatus = status;
-            this.endFailureKind = failureKind;
-            this.endFrozen = freeze;
-        }
-
-        /** 还没有结果时定为给定结果并冻结（轮次结束时给没启动过的任务补状态；已有结果的不动） */
-        synchronized void endIfOpen(String status, @Nullable String failureKind) {
-            if (endStatus == null) {
-                end(status, failureKind, true);
-            }
-        }
+        /** 本次调用的生命周期（启动、停止、正常结束谁先发生，以及定下的结果）：唯一的状态归属 */
+        final TaskRunState run = new TaskRunState();
 
         TaskPlan(SingleTaskOp op, ReActAgent.Builder agentBuilder, String invalidReason) {
             this(op, agentBuilder, invalidReason, null, null, null);
@@ -1686,13 +1625,8 @@ public class TaskTalent extends AbsTalent {
      * ClosedByInterruptException，连接被直接关掉，宿主漏收本轮余下的事件。</p>
      */
     static void forward(FluxSink<AgentEvent> sink, AgentEvent event) {
-        final boolean interrupted = Thread.interrupted();
-        try {
+        try (InterruptScope ignored = InterruptScope.suspend()) {
             sink.next(event);
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
         }
     }
 
@@ -1705,42 +1639,33 @@ public class TaskTalent extends AbsTalent {
      * @return 结果；null = 等不到（超时或再次被中断）
      */
     private static @Nullable String awaitSettled(CompletableFuture<String> f) {
-        boolean interrupted = Thread.interrupted();
-        try {
-            String v = f.get(SETTLE_WAIT_MS, TimeUnit.MILLISECONDS);
-            return v == null ? "" : v;
-        } catch (InterruptedException e) {
-            interrupted = true;
-            return null;
-        } catch (ExecutionException | TimeoutException e) {
-            return null;
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
+        try (InterruptScope scope = InterruptScope.suspend()) {
+            try {
+                String v = f.get(SETTLE_WAIT_MS, TimeUnit.MILLISECONDS);
+                return v == null ? "" : v;
+            } catch (InterruptedException e) {
+                scope.interruptedAgain();
+                return null;
+            } catch (ExecutionException | TimeoutException e) {
+                return null;
             }
         }
     }
 
     /**
-     * 子代理正常结束（收到结束事件）时定下这次的结果口径，只定一次：父代理已被停止 → 按停止报失败、
+     * 子代理正常结束（收到结束事件）时定下这次的结果口径，只定一次：已被停止 → 按停止报失败、
      * 结束事件照常转发、子 trace 记下停止类型（宿主经 {@link #failureKindOf} 显示「被中断」）；否则按子代理的结论报，之后停止也不再改判（{@link #stopRunning} 会等它收尾）。
+     * 判定见 {@link TaskRunState#settle}。
      *
-     * <p>与 {@link #stopRunning}、{@link ParentStopLink} 在同一把锁（plan）里判定：前端看到的、模型收到的、
-     * 子会话记下的三者同一口径。</p>
-     *
-     * @return true = 父代理已被停止（本次按停止报失败）
+     * @return true = 已被停止（本次按停止报失败）
      */
     private static boolean settleEnd(CallContext ctx, TaskPlan plan) {
-        synchronized (plan) {
-            if (plan.endSettled) {
-                return false;
-            }
-            if (plan.endFrozen || ctx.isParentStopped()) {
-                return true;
-            }
-            plan.endSettled = true;
-            return false;
-        }
+        return plan.run.settle(ctx::isParentStopped);
+    }
+
+    /** 已被停止：本任务已要求停止（task_stop、轮次结束、联动句柄已触发），或父代理已被停止 */
+    private static boolean isStopped(CallContext ctx, TaskPlan plan) {
+        return plan.run.isStopRequested() || ctx.isParentStopped();
     }
 
     /**
@@ -1748,15 +1673,13 @@ public class TaskTalent extends AbsTalent {
      *
      * <p>子代理与父代理同线程，运行句柄却登记在子会话上：父会话的停止（三种方式都会停掉父会话上登记的全部句柄，
      * 其中 cancelActive 不推进取消代数）经它联动：记下「父代理已停止」，未启动的不再启动，已启动且未定结果的按取消停下
-     * （不推结束事件）。与 {@link #stopRunning} 同一把锁、同一口径。</p>
+     * （不推结束事件）。与 {@link #stopRunning} 同一口径（判定见 {@link TaskRunState#requestStop}）。</p>
      */
     private static final class ParentStopLink implements Disposable {
-        private final CallContext ctx;
         private final TaskPlan plan;
         private final AtomicBoolean disposed = new AtomicBoolean();
 
-        ParentStopLink(CallContext ctx, TaskPlan plan) {
-            this.ctx = ctx;
+        ParentStopLink(TaskPlan plan) {
             this.plan = plan;
         }
 
@@ -1766,12 +1689,7 @@ public class TaskTalent extends AbsTalent {
                 return;
             }
 
-            final AgentSession started;
-            synchronized (plan) {
-                ctx.aborted = true;
-                started = plan.endSettled ? null : plan.startedSession;
-            }
-
+            final AgentSession started = plan.run.requestStop();
             if (started != null) {
                 SessionRuns.cancelAll(started);
             }
@@ -1791,9 +1709,11 @@ public class TaskTalent extends AbsTalent {
      */
     private static final class StopGuard extends AbsReActInterceptor {
         private final CallContext ctx;
+        private final TaskPlan plan;
 
-        StopGuard(CallContext ctx) {
+        StopGuard(CallContext ctx, TaskPlan plan) {
             this.ctx = ctx;
+            this.plan = plan;
         }
 
         @Override
@@ -1807,7 +1727,7 @@ public class TaskTalent extends AbsTalent {
         }
 
         private void endIfStopped(ReActTrace trace) {
-            if (ctx.isParentStopped()) {
+            if (isStopped(ctx, plan)) {
                 trace.setRoute(Agent.ID_END);
             }
         }
@@ -1836,11 +1756,6 @@ public class TaskTalent extends AbsTalent {
          * 失败出口有多处（未启动、定义无效、找不到代理、执行异常），以后新增失败分支也不用管计数。
          */
         private final AtomicInteger succeeded = new AtomicInteger();
-        /**
-         * 后台任务被停止（task_stop、轮次结束），或联动句柄已触发（父会话被停止）：
-         * 还没启动的任务不再启动（见 {@link TaskPlan#startedSession}）
-         */
-        private volatile boolean aborted;
         /** 父会话与停止判定基准（入口处取的取消代数）；null = 不按代数判定 */
         private volatile AgentSession parentSession;
         private volatile int stopGen;
@@ -1873,9 +1788,12 @@ public class TaskTalent extends AbsTalent {
             this.parentSession = parentSession;
         }
 
-        /** 父代理已被停止：任务已被停止 / 联动句柄已触发、父流已取消、或入口之后父会话被取消过 */
+        /**
+         * 父代理已被停止：父流已取消、或入口之后父会话被取消过。
+         * 本任务自己的停止请求在 {@link TaskRunState} 里，合并判定用 {@link #isStopped(CallContext, TaskPlan)}。
+         */
         boolean isParentStopped() {
-            if (aborted || isSinkCancelled()) {
+            if (isSinkCancelled()) {
                 return true;
             }
             AgentSession parent = parentSession;
@@ -2011,10 +1929,9 @@ public class TaskTalent extends AbsTalent {
             LOG.debug("任务开始[{}]: {}", plan.op.agent_name, ONode.serialize(plan.op));
         }
 
-        final boolean resume = plan.resumeSession != null;
-        AgentSession sub = null;
         // 已把子代理的结束事件转给父流（被停止时没有就补一个，见 forwardStopEnd）
         final AtomicBoolean endForwarded = new AtomicBoolean();
+        final Launch launch = new Launch();
         String traceKey = null;
 
         try {
@@ -2023,71 +1940,16 @@ public class TaskTalent extends AbsTalent {
 
             final ReActAgent agent = plan.agentBuilder.build();
             traceKey = agent.getConfig().getTraceKey();
+            final String agentTraceKey = traceKey;
 
-            final AgentSession session;
-            final Metrics baseline;
-            final Flux<AgentEvent> events;
-
-            // 启动与停止互斥（见 TaskPlan#startedSession）。先建好流再登记已启动：之后的停止会推进子会话的取消代数，
+            // 启动与停止互斥（见 TaskRunState#start）。先建好流再登记已启动：之后的停止会推进子会话的取消代数，
             // 这条流订阅时直接放弃（见 ReActRequest#stream），不留「已登记、未订阅」时停不下来的窗口
-            synchronized (plan) {
-                if (ctx.isParentStopped()) {
-                    return notStarted(plan.op, ctx.locale);
-                }
-
-                session = resume ? plan.resumeSession : engine.getSession(taskId, ctx.sessionId, true);
-                sub = session;
-
-                final ReActTrace prior = session.getContext().getAs(traceKey);
-                final ReActRequest request;
-                final int usedTurns;
-
-                if (resume) {
-                    // 上次按停止结束留下的标记：这次重新开始，不能沿用
-                    prior.getExtras().remove(EXTRA_STOP_KIND);
-                    // 封口：上一次调用的消息还没打戳，趁 markRunning 改写 parentCallId 之前按它补上，
-                    // 否则会被算到本次调用头上（随 markRunning 的快照一起落盘）
-                    sealRun(prior, asString(subtaskMeta(session).get("parentCallId")));
-                    // 有可续的进度已在 openForResume 校验过
-                    prepareResume(prior, session, plan.op.prompt);
-                    usedTurns = prior.getTurnCount();
-                    request = agent.prompt();
-                } else {
-                    usedTurns = 0;
-                    Prompt originalPrompt = Prompt.of(plan.op.prompt);
-                    originalPrompt.attrs().computeIfAbsent(ChatSession.ATTR_SESSIONID, k -> session.getSessionId());
-                    request = agent.prompt(originalPrompt);
-                }
-
-                markRunning(session, ctx.sessionId, ctx.callId, plan.op, traceKey);
-                // 子 trace 的指标是累计的：续跑只向父 trace 汇总本次增量
-                baseline = prior == null ? null : prior.getMetrics().snapshot();
-
-                request.session(session).options(o -> {
-                    o.toolContextPut(HarnessEngine.ATTR_CWD, ctx.cwd);
-                    // 子代理与父会话共用提示词缓存键（OpenAI 官方端点缺省按会话生成）
-                    if (ctx.cacheAffinity != null) {
-                        o.toolContextPut(CacheControl.ATTR_CACHE_AFFINITY, ctx.cacheAffinity);
-                    }
-                    ctx.applyScope(o, plan.ownSkills, plan.ownMcps);
-
-                    for (HarnessExtension extension : engine.getExtensions()) {
-                        if (extension.isEnabled()) {
-                            extension.onRequestAssemble(engine, agent.name(), true, o);
-                        }
-                    }
-
-                    // 回合计数不随续跑归零：有上限时（代理缺省或扩展设的），在已用回合数上再给一份完整预算
-                    if (usedTurns > 0 && o.getMaxTurns() > 0) {
-                        o.maxTurns(usedTurns + o.getMaxTurns());
-                    }
-
-                    o.interceptorAdd(new StopGuard(ctx));
-                });
-
-                events = request.stream();
-                plan.startedSession = session;
+            if (plan.run.start(ctx::isParentStopped, () -> launch(ctx, plan, agent, agentTraceKey, launch)) == false) {
+                return notStarted(plan.op, ctx.locale);
             }
+            final AgentSession session = launch.session;
+            final Metrics baseline = launch.baseline;
+            final Flux<AgentEvent> events = launch.events;
 
             final FluxSink<AgentEvent> sink = streamSinkOf(ctx.parentTrace);
             final RunEndEvent agentEnd;
@@ -2141,7 +2003,7 @@ public class TaskTalent extends AbsTalent {
                 // 父代理已被停止：子代理是被同一次停止打断后「正常结束」的（结果不可信），与 task_stop / 轮次结束同一口径
                 stopCommandsOf(session);
                 final String kind = ctx.stopKind();
-                plan.end(STATUS_FAILURE, kind, false);
+                plan.run.end(STATUS_FAILURE, kind, false);
                 markEnded(session, plan);
                 String note = "ERROR: " + stopNote(kind, ctx.locale);
                 return startedResp(ctx, plan.op, taskId, false, note, kind);
@@ -2152,7 +2014,7 @@ public class TaskTalent extends AbsTalent {
             if (failureKind != null) {
                 LOG.warn("任务失败[{}]: task_id={}, kind={}", plan.op.agent_name,
                         taskId, failureKind);
-                plan.end(STATUS_FAILURE, failureKind, false);
+                plan.run.end(STATUS_FAILURE, failureKind, false);
                 markEnded(session, plan);
                 return startedResp(ctx, plan.op, taskId, false, "ERROR: " + agentEnd.getText(), failureKind);
             }
@@ -2165,15 +2027,16 @@ public class TaskTalent extends AbsTalent {
             // 超长结果落盘到本轮会话工作目录：模型的文件工具按 __cwd 解析相对路径
             // 先拼好结果再计数：拼结果时抛异常会走失败分支，不会误计
             String resp = startedResp(ctx, plan.op, taskId, true, agentEnd.getText(), null);
-            plan.end(STATUS_SUCCESS, null, false);
+            plan.run.end(STATUS_SUCCESS, null, false);
             markEnded(session, plan);
             ctx.succeeded.incrementAndGet();
             return resp;
         } catch (Throwable e) {
+            final AgentSession sub = launch.session;
             // 收尾要落盘（见正常出口）
             ctx.clearInterrupt();
             // 父代理已被停止：子代理被同一次停止取消（不推结束事件），这不是执行失败
-            final boolean stoppedByParent = ctx.isParentStopped();
+            final boolean stoppedByParent = isStopped(ctx, plan);
             if (stoppedByParent) {
                 LOG.debug("任务随父代理停止[{}]: {}", plan.op.agent_name, e.getMessage());
                 stopCommandsOf(sub);
@@ -2194,7 +2057,7 @@ public class TaskTalent extends AbsTalent {
                 if (stoppedByParent) {
                     reason = "ERROR: " + stopNote(kind, ctx.locale);
                 }
-                plan.end(STATUS_FAILURE, kind, false);
+                plan.run.end(STATUS_FAILURE, kind, false);
                 markEnded(sub, plan);
                 if (stoppedByParent && endForwarded.get() == false) {
                     forwardStopEnd(ctx, plan, sub, trace, reason);
@@ -2202,13 +2065,83 @@ public class TaskTalent extends AbsTalent {
                 return startedResp(ctx, plan.op, taskId, false, reason, kind);
             }
 
-            plan.end(STATUS_FAILURE, type == null ? "error" : type.value(), false);
+            plan.run.end(STATUS_FAILURE, type == null ? "error" : type.value(), false);
             return formatTaskResp(plan.op, false, reason);
         } finally {
             // 必须清理：池线程会被复用，残留标记会误伤后续任务
             TASK_DEPTH.remove();
             runningTasks.remove(taskId);
         }
+    }
+
+    /** 启动动作的产物（在 {@link TaskRunState#start} 的锁里填写） */
+    private static final class Launch {
+        AgentSession session;
+        Metrics baseline;
+        Flux<AgentEvent> events;
+    }
+
+    /**
+     * 启动动作：取（或建）子会话、准备续跑、登记子任务信息、建好子代理的流。在 {@link TaskRunState#start} 的锁里执行，
+     * 与停止互斥。
+     *
+     * @return 子会话
+     */
+    private AgentSession launch(CallContext ctx, TaskPlan plan, ReActAgent agent, String traceKey, Launch launch) {
+        final boolean resume = plan.resumeSession != null;
+        final AgentSession session = resume ? plan.resumeSession : engine.getSession(plan.taskId, ctx.sessionId, true);
+        // 一取到就记下：之后的步骤出错时，收尾要用它找子 trace、落结束状态
+        launch.session = session;
+
+        final ReActTrace prior = session.getContext().getAs(traceKey);
+        final ReActRequest request;
+        final int usedTurns;
+
+        if (resume) {
+            // 上次按停止结束留下的标记：这次重新开始，不能沿用
+            prior.getExtras().remove(EXTRA_STOP_KIND);
+            // 封口：上一次调用的消息还没打戳，趁 markRunning 改写 parentCallId 之前按它补上，
+            // 否则会被算到本次调用头上（随 markRunning 的快照一起落盘）
+            sealRun(prior, asString(subtaskMeta(session).get("parentCallId")));
+            // 有可续的进度已在 openForResume 校验过
+            prepareResume(prior, session, plan.op.prompt);
+            usedTurns = prior.getTurnCount();
+            request = agent.prompt();
+        } else {
+            usedTurns = 0;
+            Prompt originalPrompt = Prompt.of(plan.op.prompt);
+            originalPrompt.attrs().computeIfAbsent(ChatSession.ATTR_SESSIONID, k -> session.getSessionId());
+            request = agent.prompt(originalPrompt);
+        }
+
+        markRunning(session, ctx.sessionId, ctx.callId, plan.op, traceKey);
+        // 子 trace 的指标是累计的：续跑只向父 trace 汇总本次增量
+        launch.baseline = prior == null ? null : prior.getMetrics().snapshot();
+
+        request.session(session).options(o -> {
+            o.toolContextPut(HarnessEngine.ATTR_CWD, ctx.cwd);
+            // 子代理与父会话共用提示词缓存键（OpenAI 官方端点缺省按会话生成）
+            if (ctx.cacheAffinity != null) {
+                o.toolContextPut(CacheControl.ATTR_CACHE_AFFINITY, ctx.cacheAffinity);
+            }
+            ctx.applyScope(o, plan.ownSkills, plan.ownMcps);
+
+            for (HarnessExtension extension : engine.getExtensions()) {
+                if (extension.isEnabled()) {
+                    extension.onRequestAssemble(engine, agent.name(), true, o);
+                }
+            }
+
+            // 回合计数不随续跑归零：有上限时（代理缺省或扩展设的），在已用回合数上再给一份完整预算
+            if (usedTurns > 0 && o.getMaxTurns() > 0) {
+                o.maxTurns(usedTurns + o.getMaxTurns());
+            }
+
+            o.interceptorAdd(new StopGuard(ctx, plan));
+        });
+
+        launch.events = request.stream();
+        return session;
     }
 
     /**
@@ -2263,11 +2196,7 @@ public class TaskTalent extends AbsTalent {
         if (trace == null) {
             return;
         }
-        final String kind;
-        synchronized (plan) {
-            kind = (plan.endFrozen && plan.endFailureKind != null) ? plan.endFailureKind : ctx.stopKind();
-        }
-        trace.setExtra(EXTRA_STOP_KIND, kind);
+        trace.setExtra(EXTRA_STOP_KIND, plan.run.stopKindOr(ctx::stopKind));
     }
 
     /** 随父代理停止的说明：取消与中断各一句 */
@@ -2286,7 +2215,7 @@ public class TaskTalent extends AbsTalent {
      */
     private String startedResp(CallContext ctx, SingleTaskOp op, String taskId, boolean successful, String result,
                                @Nullable String failureKind) {
-        return renderTaskResp(op, taskId, true, successful, result, ctx.cwd, ctx.locale, failureKind);
+        return results.render(op, taskId, true, successful, result, ctx.cwd, ctx.locale, failureKind);
     }
 
     /**
@@ -2382,18 +2311,13 @@ public class TaskTalent extends AbsTalent {
 
     /** 记下结束状态：以 plan 定下的结果为准（停止时已冻结为返回给模型的失败，子会话与之一致） */
     private static void markEnded(AgentSession sub, TaskPlan plan) {
-        final String status;
-        final String failureKind;
-        synchronized (plan) {
-            status = plan.endStatus;
-            failureKind = plan.endFailureKind;
-        }
+        final TaskRunState.End end = plan.run.end();
 
         try {
             Map<String, Object> meta = new LinkedHashMap<>(subtaskMeta(sub));
-            meta.put("status", status);
-            if (failureKind != null) {
-                meta.put("failureKind", failureKind);
+            meta.put("status", end.status);
+            if (end.failureKind != null) {
+                meta.put("failureKind", end.failureKind);
             }
             sub.getContext().put(META_SUBTASK, meta);
             sub.updateSnapshot();
@@ -2433,149 +2357,7 @@ public class TaskTalent extends AbsTalent {
      * @param locale 截断说明的语言（null 为默认语言）
      */
     String formatTaskResp(SingleTaskOp task, String taskId, boolean successful, String result, String cwd, Locale locale) {
-        return renderTaskResp(task, taskId, false, successful, result, cwd, locale, null);
-    }
-
-    /**
-     * @param showTaskId  是否输出 {@code <task_id>}：只有子代理跑起来过才给（没跑起来的任务没有子会话可接）
-     * @param failureKind 失败类型（null = 不输出）
-     */
-    private String renderTaskResp(SingleTaskOp task, String taskId, boolean showTaskId, boolean successful, String result,
-                                  String cwd, Locale locale, @Nullable String failureKind) {
-        StringBuilder buf = new StringBuilder();
-
-        buf.append("<task_result>");
-        if (showTaskId) {
-            buf.append("<task_id>").append(escapeXml(taskId)).append("</task_id>");
-        }
-        buf.append("<description>").append(escapeXml(task.description)).append("</description>");
-        buf.append("<agent_name>").append(escapeXml(task.agent_name)).append("</agent_name>");
-        buf.append("<result_status>").append(successful ? "success" : "failure").append("</result_status>");
-        if (failureKind != null) {
-            buf.append("<failure_kind>").append(escapeXml(failureKind)).append("</failure_kind>");
-        }
-        if (showTaskId) {
-            // 子代理读到的网页 / 文件里可能夹着写给主代理的指令：标明来源
-            buf.append("<result_note>").append(escapeXml(HarnessI18n.get(locale, HarnessI18nKeys.TASK_RESULT_NOTE)))
-                    .append("</result_note>");
-        }
-        buf.append("<result_content><![CDATA[").append(toCdata(task, taskId, result, cwd, locale)).append("]]></result_content>");
-        buf.append("</task_result>");
-
-        return buf.toString();
-    }
-
-    /** description / agent_name 同样来自模型输出，不转义会让 {@code <}、{@code &} 破坏外层结构 */
-    private static String escapeXml(String text) {
-        if (text == null) {
-            return "";
-        }
-
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
-    /**
-     * 塞进 CDATA：先截断、再处理终止符。
-     *
-     * <p>顺序不能反——先转义再截断可能把 {@code ]]>} 的转义产物切成半个，反而提前闭合。</p>
-     *
-     * <p>超限内容会先尝试落盘（见 {@link #trySpill}），落盘成功后头部保留截断说明并给出
-     * 相对本轮工作目录的路径，供宿主的文件读取工具分页读回（工具无关——harness 不假设宿主
-     * 一定有 read 工具，也无专属召回工具）；落盘不可用（无 engine / 写入失败）时保持纯截断，
-     * 行为与历史版本一致。</p>
-     */
-    private String toCdata(SingleTaskOp op, String taskId, String text, String cwd, Locale locale) {
-        if (text == null) {
-            return "";
-        }
-
-        if (text.length() <= MAX_RESULT_CHARS) {
-            return text.replace("]]>", "]]]]><![CDATA[>");
-        }
-
-        int cut = MAX_RESULT_CHARS;
-        // 不要把代理对切成单个 char（会输出乱码）
-        if (Character.isHighSurrogate(text.charAt(cut - 1))) {
-            cut--;
-        }
-
-        String head = text.substring(0, cut);
-        String body;
-
-        String spillRef = trySpill(op, taskId, text, cwd);
-        if (spillRef != null) {
-            body = head + "\n" + HarnessI18n.fmt(locale, HarnessI18nKeys.TASK_RESULT_SPILLED,
-                    "length", text.length(), "kept", cut, "path", spillRef);
-            LOG.info("子任务结果超限已落盘: task_id={}, agent={}, 原始长度 {} 字符",
-                    taskId, op.agent_name, text.length());
-        } else {
-            body = head + "\n" + HarnessI18n.fmt(locale, HarnessI18nKeys.TASK_RESULT_TRUNCATED, "length", text.length());
-        }
-
-        // CDATA 里只有终止符 ]]> 需要拆开，其余字符（含 < &）无需转义
-        return body.replace("]]>", "]]]]><![CDATA[>");
-    }
-
-    /**
-     * 超长结果落盘。返回相对本轮工作目录的展示路径（如 {@code .files/task/<taskId>/result.txt}），
-     * 不可用时返回 null（降级为纯截断）。
-     *
-     * <p>结果要给模型用文件工具分页读取，而文件工具按 {@code __cwd} 解析相对路径且<b>始终读本地文件</b>，
-     * 所以必须落在本轮工作目录的本地副本上（规则见 {@link #spillSourceOf(MountSource, String, String)}）。
-     * 不写 harnessHome / 状态来源——模型不可见。
-     * {@code .files} 是与宿主共享的约定根（宿主附件在 {@code .files/uploads}）。</p>
-     */
-    private String trySpill(SingleTaskOp op, String taskId, String text, String cwd) {
-        try {
-            if (engine == null || Assert.isEmpty(taskId)) {
-                return null;
-            }
-
-            MountSource source = spillSourceOf(engine.getWorkspaceSource(), engine.getWorkspace(), cwd);
-            if (source == null) {
-                return null;
-            }
-
-            String path = SPILL_DIR + "/" + safeSegment(taskId) + "/result.txt";
-            source.writeString(path, text);
-            return path;
-        } catch (Throwable e) {
-            LOG.warn("子任务结果落盘失败，降级为纯截断: task_id={}, 原因: {}", taskId, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 落盘来源。本轮根 = cwd（缺省取工作区根）：
-     * <ul>
-     *   <li>工作区来源可本地访问且其本地根就是本轮根 → 用工作区来源；</li>
-     *   <li>否则 → 以本轮根为根的本地来源。工作区来源是远程时也一样——写到远端的话，
-     *       模型用本地文件工具按给出的路径读不到（读写分裂，见 {@code MountManager(String, MountSource)} 的说明）；</li>
-     *   <li>既没有 cwd 也没有工作区根：只有本地工作区来源可用，否则返回 null（降级为纯截断）。</li>
-     * </ul>
-     */
-    static MountSource spillSourceOf(MountSource workspaceSource, String workspace, String cwd) {
-        String root = Assert.isNotEmpty(cwd) ? cwd : workspace;
-        Path localRoot = (workspaceSource == null) ? null
-                : workspaceSource.getLocalRoot().map(p -> p.toAbsolutePath().normalize()).orElse(null);
-
-        if (Assert.isEmpty(root)) {
-            return localRoot == null ? null : workspaceSource;
-        }
-
-        Path rootPath = Paths.get(root).toAbsolutePath().normalize();
-        if (rootPath.equals(localRoot)) {
-            return workspaceSource;
-        }
-        return FileMountSource.of(rootPath);
-    }
-
-    /** taskId 可能含路径分隔符或上跳（..）：只保留文件名安全字符，避免路径穿越 */
-    private static String safeSegment(String raw) {
-        if (raw == null || raw.isEmpty()) {
-            return "unknown";
-        }
-        return raw.replaceAll("[^A-Za-z0-9_.-]", "_");
+        return results.render(task, taskId, false, successful, result, cwd, locale, null);
     }
 
     public static class SingleTaskOp {
