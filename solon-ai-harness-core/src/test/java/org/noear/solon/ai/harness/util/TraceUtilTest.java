@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * TraceUtil 三级回退链单元测试：选中代理 → 显式 traceKey → __main。
+ * TraceUtil 回退链单元测试：上一轮实际执行的代理 → 选中代理 → 显式 traceKey → __main。
  * ContinueCommand/InterruptCommand 均依赖此链，此前零覆盖。
  */
 class TraceUtilTest {
@@ -36,6 +36,29 @@ class TraceUtilTest {
         session.getContext().put("__frontend", agentTrace);
 
         assertSame(agentTrace, TraceUtil.getCurrentTrace(session));
+    }
+
+    @Test
+    void effectiveAgentTraceWinsOverSelection() {
+        // 上一轮是主代理跑的，之后面板切到 frontend：最后一轮仍是 main 的轨迹
+        AgentSession session = InMemoryAgentSession.of();
+        ReActTrace mainTrace = new ReActTrace();
+        session.getContext().put(TraceUtil.TRACE_KEY_MAIN, mainTrace);
+        session.getContext().put("__frontend", new ReActTrace());
+        SessionSelections.setEffectiveAgent(session, "main");
+        SessionSelections.setAgent(session, "frontend");
+
+        assertSame(mainTrace, TraceUtil.getCurrentTrace(session));
+
+        // @explore 发起的一轮（选择仍是 frontend）
+        ReActTrace exploreTrace = new ReActTrace();
+        session.getContext().put("__explore", exploreTrace);
+        SessionSelections.setEffectiveAgent(session, "explore");
+
+        assertSame(exploreTrace, TraceUtil.getCurrentTrace(session));
+
+        TraceUtil.removeCurrentTrace(session);
+        assertNull(session.getContext().get("__explore"));
     }
 
     @Test

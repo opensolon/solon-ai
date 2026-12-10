@@ -13,7 +13,9 @@ import org.noear.solon.core.util.Assert;
 /**
  * 会话轨迹（ReActTrace）读取工具
  *
- * <p>轨迹按「当前选中代理」→「调用方给定键」→「主代理」的顺序查找。</p>
+ * <p>轨迹按「上一轮实际执行的代理」→「当前选中代理」→「调用方给定键」→「主代理」的顺序查找。
+ * 实际执行的代理优先：选择只代表下一条新消息交给谁，与最后一轮未必是同一个代理
+ * （如 {@code @子代理} 发起的一轮，或运行后切换了选择）。</p>
  *
  * @author noear 2026/8/28 created
  *
@@ -38,10 +40,18 @@ public final class TraceUtil {
 
         Object trace = null;
 
+        //上一轮实际执行的代理
+        String effective = SessionSelections.effectiveAgentOf(session);
+        if (Assert.isNotEmpty(effective)) {
+            trace = session.getContext().get(HarnessAttrs.LEGACY_TRACE_PREFIX + effective);
+        }
+
         //当前选中的代理
-        String agentVal = SessionSelections.agentOf(session);
-        if (Assert.isNotEmpty(agentVal)) {
-            trace = session.getContext().get(HarnessAttrs.LEGACY_TRACE_PREFIX + agentVal);
+        if (trace == null) {
+            String agentVal = SessionSelections.agentOf(session);
+            if (Assert.isNotEmpty(agentVal)) {
+                trace = session.getContext().get(HarnessAttrs.LEGACY_TRACE_PREFIX + agentVal);
+            }
         }
 
         if (trace == null) {
@@ -86,6 +96,12 @@ public final class TraceUtil {
     public static void removeCurrentTrace(AgentSession session, String traceKey) {
         if (session == null) {
             return;
+        }
+
+        //上一轮实际执行的代理
+        String effective = SessionSelections.effectiveAgentOf(session);
+        if (Assert.isNotEmpty(effective)) {
+            session.getContext().remove(HarnessAttrs.LEGACY_TRACE_PREFIX + effective);
         }
 
         //当前选中的代理

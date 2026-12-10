@@ -149,9 +149,11 @@ public final class CommandDispatcher {
         if (intent != null) {
             //命令触发的任务是「这一轮」的一部分：提示词、语言、视野、显式作用域、来源、宿主域属性一并带上
             //（见 HarnessInput#derive），否则同一个 /xxx 在主路径与命令路径上行为不一致，宿主收窄的作用域还会被重新解析。
+            //代理：新任务沿用会话级子代理选择；续流（/continue）不指定，由引擎取上一轮实际执行的代理
+            //（与命令里 TraceUtil 找到的轨迹是同一个，否则续跑到另一个代理的轨迹上）
             HarnessInput nestedInput = cin.derive(intent.getPrompt())
                     .resume(intent.isResume())  //正文为空即续流，先于空输入判空生效（/continue）
-                    .selectedAgent(selectedAgentOf(cin.getSession()));  //保留会话级子代理选择
+                    .selectedAgent(intent.isResume() ? null : selectedAgentOf(cin.getSession()));
 
             //命令声明了模型就用它；未声明时沿用本轮的模型选择（再回退会话级），与普通消息一致
             if (intent.getModel() != null) {

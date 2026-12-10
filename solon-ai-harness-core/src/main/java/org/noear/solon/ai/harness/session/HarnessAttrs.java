@@ -60,8 +60,12 @@ public final class HarnessAttrs {
     /**
      * 本轮实际生效的子代理名（含 {@code @子代理} 解析结果），主代理归一为 {@code "main"}。
      *
-     * <p>由 {@code HarnessEngine#handle} 在返回 TASK 时自动写入；HITL 续流与事件侧
+     * <p>由 {@code HarnessEngine#handle} 在返回 TASK 时自动写入；HITL / 续流、查找执行轨迹与事件侧
      * 「源代理判定」均以它为准。宿主不要自建同类记忆键。</p>
+     *
+     * <p>同名键写两处：{@code attrs()}（内存，宿主事件侧读取）与会话上下文（随快照持久化，
+     * 重启后仍能续跑挂起的审批）。读写走 {@link SessionSelections#effectiveAgentOf} /
+     * {@link SessionSelections#setEffectiveAgent}。</p>
      */
     public static final String AGENT_EFFECTIVE = "session.agent.effective";
 

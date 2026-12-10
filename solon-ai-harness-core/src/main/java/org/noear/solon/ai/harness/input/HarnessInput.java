@@ -574,6 +574,8 @@ public final class HarnessInput {
      * 与 {@link #explicitAgent} 的区别：本方法传入已是「生效名」（含 {@code @} 解析结果），
      * 引擎会再次尝试从正文剥离同名前缀；{@code explicitAgent} 表示宿主已自行剥离正文，
      * 引擎不再改动正文。
+     * <p>
+     * 不传（{@code null}）且正文没有 {@code @} 提及时，回退到会话级子代理选择；传空串表示本次明确用主代理。
      */
     public HarnessInput selectedAgent(@Nullable String selectedAgent) {
         this.selectedAgent = selectedAgent;

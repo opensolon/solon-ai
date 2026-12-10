@@ -46,7 +46,7 @@
 * 添加 solon-ai-core 跨模型切换时的历史兼容：`MessageOrigin`、`ProtocolStateReplay`、`ToolCallIdNormalizer`
 * 添加 solon-ai-agent 压缩增强：任务锚点（摘要时附上本轮任务，最多 1000 Token，`taskAnchor(false)` 关闭）、整段对话模式（`conversationMode`，缺省关闭）、压缩指标（`ContextSizeEvent.getTrigger()` 等）
 * 添加 solon-ai-agent `StopLoopInterceptor.excludeTools(..)`
-* 添加 其它公开方法：`ReActOptions.getSystemPrompt()`、`ReActOptionsAmend.getMaxTurns()`、`ReasonTask.buildRequestMessages(..)` / `applyRequestOptions(..)`、`CompressionUtil.truncateHeadTail(..)` 等；扩展在 `onAttach` 中可调用 `addMount` / `removeMount`
+* 添加 其它公开方法：`SessionSelections.effectiveAgentOf(..)`（上一轮实际执行的代理）、`ReActOptions.getSystemPrompt()`、`ReActOptionsAmend.getMaxTurns()`、`ReasonTask.buildRequestMessages(..)` / `applyRequestOptions(..)`、`CompressionUtil.truncateHeadTail(..)` 等；扩展在 `onAttach` 中可调用 `addMount` / `removeMount`
 
 优化：
 
@@ -60,6 +60,9 @@
 * 修复 solon-ai-agent 上下文压缩丢消息、保留区断档、最新一组被整组删除、旧摘要被重复总结等问题
 * 修复 思考模式下 DeepSeek、Kimi、Gemini 3（含 OpenAI 兼容端点）带工具的第二次请求返回 400（老会话首次请求会有一次提示词缓存不命中）
 * 修复 solon-ai-harness `/clear` 后子会话被写回、上一轮执行轨迹未清
+* 修复 solon-ai-harness-steer 子代理运行时的插话没来得及注入、转入排队后，续发改由主代理执行（现交回原来那个子代理）
+* 修复 solon-ai-harness 审批续跑、`/continue` 与 `TraceUtil` 按会话级子代理选择取代理和执行轨迹：等审批时切换了子代理、或这一轮由 `@子代理` 发起时，批准后续跑空转。现在优先用上一轮实际执行的代理，并随会话快照保存，重启后仍能续跑挂起的审批
+* 修复 solon-ai-harness 会话级子代理选择（`setSessionAgent`）对新一轮不生效：没带代理的输入（IM、后台任务完成后唤醒的一轮、goal、loop、续发时没带代理的排队项）一律交给主代理。现在与模型、技能、MCP 一样回退到会话级选择；`selectedAgent("")` / `explicitAgent("")` 表示本次明确用主代理（有行为变化）
 * 修复 solon-ai-harness 运行期修改 `setMaxTurns` / `setModelRetries` 等对已建好的主代理不生效；`compressionDefaultContextLength` 构建期不生效（未配置 contextLength 的模型原来一直按 128k 计算）
 * 修复 solon-ai-harness `xmllint` 的写文件写法被当作只读命令自动放行
 * 修复 solon-ai-agent `StopLoopInterceptor` 用户停止后仍注入循环提醒

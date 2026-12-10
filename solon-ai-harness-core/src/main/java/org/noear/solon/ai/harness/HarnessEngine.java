@@ -123,7 +123,8 @@ public class HarnessEngine {
      * <p>由 {@code handle} 在返回 {@link InputOutcome.Kind#TASK TASK} 时自动写入，
      * 主代理归一为 {@code "main"}。HITL 续流（审批请求通常不带 selectedAgent）
      * 与事件侧「源代理判定」均以它为准：trace 按代理名分 key，取错代理会取不到挂起的
-     * tool_calls，表现为续跑空转。无状态宿主（如 Web 的跨请求审批）不必再自建记忆。</p>
+     * tool_calls，表现为续跑空转。无状态宿主（如 Web 的跨请求审批）不必再自建记忆。
+     * 同时写入会话上下文（随快照持久化），重启后用 {@code SessionSelections.effectiveAgentOf} 读取。</p>
      *
      * @since 4.2.0
      */

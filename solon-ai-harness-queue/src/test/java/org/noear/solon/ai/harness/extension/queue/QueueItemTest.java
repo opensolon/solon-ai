@@ -143,6 +143,16 @@ class QueueItemTest {
     }
 
     @Test
+    void explicitMainAgentSurvivesPersistence() {
+        // 空串 = 入队时明确用主代理：落盘再读回仍是空串，续发时不回退到会话级子代理选择
+        QueueItem main = new QueueItem("i", "text", InputOrigin.NONE, 1L, "PENDING", null, "", null);
+        assertEquals("", QueueItem.fromMap(main.toPersistMap()).getSelectedAgent());
+        // 没带代理的条目仍是 null（续发时回退到会话级选择）
+        QueueItem none = new QueueItem("j", "text", InputOrigin.NONE, 1L, "PENDING");
+        assertNull(QueueItem.fromMap(none.toPersistMap()).getSelectedAgent());
+    }
+
+    @Test
     void toMapIsTheDisplayContract() {
         QueueItem item = new QueueItem("i", "hello world", InputOrigin.channel("WEB"), 1, "PENDING");
 

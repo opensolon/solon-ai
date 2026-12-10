@@ -68,6 +68,9 @@ class EffectiveAgentMemoryTest {
         assertSame(InputOutcome.Kind.TASK, outcome.getKind());
         assertEquals("main", session.attrs().get(HarnessEngine.ATTR_AGENT_EFFECTIVE),
                 "TASK 时必须自动写入生效代理（主代理归一 main）");
+        assertEquals("main", session.getContext().get(HarnessEngine.ATTR_AGENT_EFFECTIVE),
+                "还要写一份到会话上下文（随快照持久化，重启后续跑用）");
+        outcome.discard();
     }
 
     @Test

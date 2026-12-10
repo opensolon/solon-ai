@@ -263,9 +263,9 @@ final class InputPipeline {
 
         // ========== 1. HITL 决策（优先于空输入判空：审批请求通常不带文本）==========
         if (input.isHitlDecision()) {
-            //审批请求通常不带 selectedAgent：回退到会话级选择，避免宿主续流时误回主代理
+            //审批请求通常不带 selectedAgent：取挂起那一轮实际执行的代理
             //（trace 按代理名分 key，取错代理会取不到挂起的 tool_calls）。
-            String agentName = resolveHitlAgent(session, input.getSelectedAgent());
+            String agentName = resolveResumeAgent(session, input);
             boolean hitlApplied = applyHitlDecision(session, input.getHitlAction(), input.getHitlCallId(), input.getHitlOutput());
             int pendingHitl = HitlCard.pendingCount(session);
 
@@ -287,10 +287,8 @@ final class InputPipeline {
 
         // ========== 2. 续流（无新输入，按挂起的 tool_calls 继续执行）==========
         if (input.isResume()) {
-            //生效代理的会话级记忆：续流未显式指定时回填上一轮生效值（无状态宿主跨请求续流的关键）
-            String agentName = Assert.isNotEmpty(input.getSelectedAgent())
-                    ? input.getSelectedAgent() : Assert.isNotEmpty(input.getExplicitAgent())
-                    ? input.getExplicitAgent() : effectiveAgentOf(session);
+            //续流未显式指定代理时取上一轮实际执行的代理（无状态宿主跨请求续流的关键）
+            String agentName = resolveResumeAgent(session, input);
             rememberEffectiveAgent(session, agentName);
             return InputOutcome.task(null, agentName, resolveSessionModelName(session, input.getSelectedModel()),
                     assembleRequest(session, null, input, resolveTarget(session, agentName, input), scope));
@@ -315,6 +313,9 @@ final class InputPipeline {
 
         AgentMentions.Mention mention = input.parseMention(engine);
         String agentName = mention.getAgentName();
+        if (agentName == null) {
+            agentName = sessionAgentOf(session, input);
+        }
         text = attachments.withFilePrefix(mention.getText(), engine.localeOf(input));
 
         if (Assert.isEmpty(text) && !attachments.hasMedia()) {
@@ -346,6 +347,25 @@ final class InputPipeline {
         }
         return InputOutcome.task(prompt, agentName, modelName,
                 assembleRequest(session, prompt, input, targetDef, scope));
+    }
+
+    /**
+     * 新一轮没带代理时回退到会话级子代理选择（与模型、技能、MCP 同一口径）：IM、后台任务唤醒、goal、loop
+     * 等不带代理的输入都交给用户在会话上选的子代理。
+     *
+     * <p>宿主传了 {@code explicitAgent} / {@code selectedAgent} 就不回退：空串表示本次明确用主代理。
+     * 续跑不走这里（按上一轮实际执行的代理，见 {@link #resolveResumeAgent}）。选择已失效时按主代理。</p>
+     */
+    @Nullable
+    private String sessionAgentOf(@Nullable AgentSession session, HarnessInput input) {
+        if (input.getExplicitAgent() != null || input.getSelectedAgent() != null) {
+            return null;
+        }
+        String name = SessionSelections.agentOf(session);
+        if (name == null || AgentDefinition.AGENT_MAIN.equals(name)) {
+            return null;
+        }
+        return engine.resolveAgent(session, name) != null ? name : null;
     }
 
     /**
@@ -585,23 +605,8 @@ final class InputPipeline {
      * 「StreamBuilder 每轮写入」等价。HITL 挂起期间不覆盖（决策分支仅在真正续流时写入）。</p>
      */
     private static void rememberEffectiveAgent(@Nullable AgentSession session, @Nullable String agentName) {
-        if (session == null) {
-            return;
-        }
-        session.attrs().put(HarnessEngine.ATTR_AGENT_EFFECTIVE,
+        SessionSelections.setEffectiveAgent(session,
                 Assert.isNotEmpty(agentName) ? agentName : AgentDefinition.AGENT_MAIN);
-    }
-
-    /**
-     * 读取生效代理的会话级记忆（未记忆过时为 null）。
-     */
-    @Nullable
-    private static String effectiveAgentOf(@Nullable AgentSession session) {
-        if (session == null) {
-            return null;
-        }
-        return session.attrs().get(HarnessEngine.ATTR_AGENT_EFFECTIVE) instanceof String
-                ? (String) session.attrs().get(HarnessEngine.ATTR_AGENT_EFFECTIVE) : null;
     }
 
     /**
@@ -747,17 +752,21 @@ final class InputPipeline {
     }
 
     /**
-     * 解析 HITL 请求的生效子代理名：审批入参优先，其次会话级选择
+     * 解析审批 / 续流的代理：入参显式指定优先，其次上一轮实际执行的代理，最后才是会话级选择。
      * <p>
-     * Web 端审批请求通常不携带 selectedAgent，而首轮生效代理（含 {@code @子代理} 解析结果）
-     * 已由宿主写入会话级子代理选择（{@link HarnessEngine#setSessionAgent}）。HITL 续流必须沿用它：trace 按代理名分 key，
-     * 取错代理会取不到挂起的 tool_calls，表现为续跑空转。
+     * 不能先用会话级选择：它只代表下一条新消息交给谁，挂起期间用户可能已换了选择，
+     * 或这一轮本就是 {@code @子代理} 发起的。trace 按代理名分 key，取错代理会取不到挂起的 tool_calls，
+     * 表现为续跑空转。会话级选择只在没有任何执行记录时兜底（升级前的存档）。
      */
-    private String resolveHitlAgent(@Nullable AgentSession session, @Nullable String selectedAgent) {
-        if (Assert.isNotEmpty(selectedAgent)) {
-            return selectedAgent;
+    private static @Nullable String resolveResumeAgent(@Nullable AgentSession session, HarnessInput input) {
+        if (Assert.isNotEmpty(input.getSelectedAgent())) {
+            return input.getSelectedAgent();
+        }
+        if (Assert.isNotEmpty(input.getExplicitAgent())) {
+            return input.getExplicitAgent();
         }
 
-        return SessionSelections.agentOf(session);
+        String effective = SessionSelections.effectiveAgentOf(session);
+        return effective != null ? effective : SessionSelections.agentOf(session);
     }
 }

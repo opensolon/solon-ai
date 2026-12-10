@@ -16,6 +16,7 @@
 package org.noear.solon.ai.harness.session;
 
 import org.noear.solon.ai.agent.AgentSession;
+import org.noear.solon.lang.Internal;
 import org.noear.solon.lang.Nullable;
 
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 会话级选择项（模型 / 子代理 / 技能视野 / MCP 视野）的静态读开口。
+ * 会话级选择项（模型 / 子代理 / 技能视野 / MCP 视野）与上一轮实际执行代理的静态读开口。
  *
  * <p>{@link org.noear.solon.ai.harness.HarnessEngine} 的实例方法
  * {@code getSessionModel/setSessionModel/getSessionAgent/setSessionAgent} 与
@@ -60,6 +61,37 @@ public final class SessionSelections {
         if (session == null) return null;
         Object value = session.getContext().get(KEY_AGENT);
         return (value == null || value.toString().trim().isEmpty()) ? null : value.toString();
+    }
+
+    /**
+     * 上一轮实际执行的代理（主代理为 {@code "main"}；从未运行过返回 {@code null}）。
+     *
+     * <p>与「会话级子代理选择」不同：选择只决定下一条新消息交给谁，续跑（审批、{@code /continue}）与
+     * 查找执行轨迹要用实际执行的代理（轨迹按代理名分键存放）。先读内存属性，
+     * 重启后内存属性为空，再读会话上下文里随快照持久化的副本。</p>
+     *
+     * @since 4.3.0
+     */
+    @Nullable
+    public static String effectiveAgentOf(@Nullable AgentSession session) {
+        if (session == null) return null;
+        Object value = session.attrs().get(HarnessAttrs.AGENT_EFFECTIVE);
+        if (value == null) {
+            value = session.getContext().get(HarnessAttrs.AGENT_EFFECTIVE);
+        }
+        return (value == null || value.toString().trim().isEmpty()) ? null : value.toString();
+    }
+
+    /**
+     * 引擎内部使用：记录本轮实际执行的代理（内存属性与会话上下文各写一份，后者随快照持久化）。
+     *
+     * @since 4.3.0
+     */
+    @Internal
+    public static void setEffectiveAgent(@Nullable AgentSession session, String name) {
+        if (session == null) return;
+        session.attrs().put(HarnessAttrs.AGENT_EFFECTIVE, name);
+        session.getContext().put(HarnessAttrs.AGENT_EFFECTIVE, name);
     }
 
     /** 设置会话级模型选择；{@code null}/空 表示清除（回退默认模型）。 */

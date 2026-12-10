@@ -418,13 +418,19 @@ InputOutcome outcome = engine.handle(input);
 | 技能视野 | `selectedSkill` | `engine.setSessionSkills` | 定义里的 `skills` | 不限制（全量目录） |
 | MCP 视野 | `selectedMcp` | `engine.setSessionMcps` | 定义里的 `mcpServers` | 不限制（全部已注册服务） |
 
-会话级的三个选择随快照持久化，之后该会话每条新消息自动回退到它（历史模式没有会话级选择，见 §1.7）：
+会话级选择随快照持久化，之后该会话每一个新轮次自动回退到它——用户消息、IM、后台任务完成后唤醒的一轮、goal、loop、队列续发都一样（历史模式没有会话级选择，见 §1.7）：
 
 ```java
 engine.setSessionModel(session, "gpt-4o");
 engine.setSessionAgent(session, null);                                  // null = 清掉选择
 engine.setSessionSkills(session, Arrays.asList("@user-skills/office"));  // 失效名会被剔除，全失效按「不限制」
 ```
+
+子代理选择的几点补充：
+
+- 宿主本次传了 `explicitAgent` / `selectedAgent` 就不回退；**空串表示本次明确用主代理**（「每条消息显式」的宿主对主代理传 `""`，排队续发时同样生效）；选择已失效时按主代理；
+- 续跑不看会话级选择：审批续跑、`/continue`、`TraceUtil` 找执行轨迹用的是「上一轮实际执行的代理」（`SessionSelections.effectiveAgentOf`，引擎自动记录并随快照持久化）——轨迹按代理名分键，挂起期间用户可能已换了选择；
+- 队列续发的消息带的是入队时的代理，只管它自己那一轮；程序轮也不是用户的选择。宿主不要用它们改写会话级选择。
 
 **技能 / MCP 视野是「收窄 + 预加载」，不是权限边界**：
 

@@ -206,6 +206,27 @@ class BuiltinCommandsSystemTest {
         assertNull(outcome.getPrompt());
     }
 
+    @Test
+    void continueResumesLastRunAgentNotSessionSelection() {
+        HarnessEngine engine = engineWithBuiltins();
+        AgentSession session = InMemoryAgentSession.of();
+
+        // 上一轮是主代理跑的，之后面板切到了 explore
+        org.noear.solon.ai.agent.react.ReActTrace trace = ContinueCommandTest.newTrace(session);
+        ContinueCommandTest.setOriginalPrompt(trace, org.noear.solon.ai.chat.prompt.Prompt.of("跑完的任务"));
+        trace.setRoute(org.noear.solon.ai.agent.react.ReActAgent.ID_END);
+        session.getContext().put(TraceUtil.TRACE_KEY_MAIN, trace);
+        SessionSelections.setEffectiveAgent(session, "main");
+        SessionSelections.setAgent(session, "explore");
+
+        InputOutcome outcome = handle(engine, session, "/continue");
+
+        // 续跑的是命令找到的那条 main 轨迹，不能换成面板上的 explore
+        assertEquals(InputOutcome.Kind.TASK, outcome.getKind());
+        assertEquals("main", outcome.getAgentName());
+        outcome.discard();
+    }
+
     // ---------- /rerun：意图声明 → 二段装配 ----------
 
     @Test

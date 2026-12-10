@@ -215,7 +215,8 @@ public final class QueueItem {
         map.put("createdAt", createdAt);
         if (claimedAt != null) map.put("claimedAt", claimedAt);
         if (model != null && !model.isEmpty()) map.put("model", model);
-        if (selectedAgent != null && !selectedAgent.isEmpty()) map.put("selectedAgent", selectedAgent);
+        // 空串也存：表示入队时明确用主代理，续发时不再回退到会话级子代理选择
+        if (selectedAgent != null) map.put("selectedAgent", selectedAgent);
         if (!attrs.isEmpty()) map.put("attrs", new LinkedHashMap<>(attrs));
         if (!snapshot.isEmpty()) map.put("input", new LinkedHashMap<>(snapshot));
         return map;
