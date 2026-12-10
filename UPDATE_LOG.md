@@ -40,6 +40,7 @@
 * 添加 solon-ai-harness-memory 文件型长期记忆插件：`Builder.extensionAdd(MemoryExtension.builder()...build())` 装配，全家桶 `solon-ai-harness` 已包含；含 `/memory` 命令与索引同步（`syncIndex`）；每轮后台提取可选（`extractEnabled`，缺省关闭，开启后每轮多一次模型调用）
 * 添加 solon-ai-harness 用户级项目规范（`Builder.projectRulesSourceAdd(ProjectRulesSource.ofUser(..))`，如 `~/.xxx/AGENTS.md`）
 * 添加 solon-ai-harness 代理定义可选 `maxTurns`；技能自动发现开关 `skillDiscoveryEnabled`（缺省 true，关闭后没有技能选择时不提供技能）
+* 添加 solon-ai-harness 后台子代理任务开关 `taskAsyncEnabled`（缺省 true；关闭后只提供同步的 `task`，委派策略换成逐个委派）
 * 添加 solon-ai-harness 宿主接口：`TaskNoticeEvent`、`TaskTalent.META_TASK_REPORT`（工具结果上的任务报告）、`ProgramDispatcher#held` / `HostSink#taskHeld`（缺省方法）、`GoalExtension.SOURCE_GOAL` / `LoopExtension.SOURCE_LOOP`
 * 添加 solon-ai-talent-cli `rm` 工具（非空目录需 `recursive=true`，单次最多 500 项，工作区根与挂载根不可删）
 * 添加 solon-ai-mount `VirtualMountSource`：把任意来源包成纯虚拟视图（隐藏本地路径，不可用 shell）
@@ -87,7 +88,7 @@
 | `getMemoryTalent()` / `isMemoryEnabled()` / `setMemoryEnabled(..)` | `engine.getExtension(MemoryExtension.class)` |
 | `HarnessEngine.Builder.apiServerAdd(name, ApiSource)` | `apiServerAdd(ApiSource)`；旧重载仍可用，但键改为 `getDocUrl()`（**行为变化**：`removeApiServer(docUrl)` 才能删掉） |
 
-以下只是改名或不再生效，旧方法标为弃用、仍可调用：`getModelOrNil` 系列改为 `getModelOrNull` / `getModelOrDefault` / `getChatModelOrNull` / `getChatModelOrDefault`；`AgentManager.getAgentOrNil` 改为 `getAgentOrNull`；`getHarnessSessions()` 等目录方法改为 `getHarness*Dir()`；`getMcpServer` / `getApiServer` 改为 `getMcpClient` / `getApiClient`；`getUserDir()`（要工作区用 `getWorkspace()`，要会话目录用 `getSessionCwd(session)`）；`ContextCompressionInterceptor` 带 `maxMessages` 的构造器与 `copyWith(int)`（改用 `(CompressionStrategy)` 构造器与 `copyWith()`）、`setMaxMessages`、`setMessageTriggerFactor`；`autoRethink` 相关方法；`setCompressionThreshold(maxMessages, ratio)`、`getCompressionMaxMessages()`；`ToolName.TOOL_MEMORY` / `TOOL_CODE`（不再装配任何东西）。
+以下只是改名或不再生效，旧方法标为弃用、仍可调用：`getModelOrNil` 系列改为 `getModelOrNull` / `getModelOrDefault` / `getChatModelOrNull` / `getChatModelOrDefault`；`AgentManager.getAgentOrNil` 改为 `getAgentOrNull`；`getHarnessSessions()` 等目录方法改为 `getHarness*Dir()`；`getMcpServer` / `getApiServer` 改为 `getMcpClient` / `getApiClient`；`getUserDir()`（要工作区用 `getWorkspace()`，要会话目录用 `getSessionCwd(session)`）；`ContextCompressionInterceptor` 带 `maxMessages` 的构造器与 `copyWith(int)`（改用 `(CompressionStrategy)` 构造器与 `copyWith()`）、`setMaxMessages`、`setMessageTriggerFactor`；`autoRethink` 相关方法；`setCompressionThreshold(maxMessages, ratio)`、`getCompressionMaxMessages()`；`ToolName.TOOL_MEMORY` / `TOOL_CODE`（不再装配任何东西）；`subagentEnabled` / `setSubagentEnabled` / `isSubagentEnabled`（子代理按必选能力对待：要完全去掉子代理请禁用工具 `task`，只关后台并行用 `taskAsyncEnabled`）。
 
 
 ### v4.2.0

@@ -146,6 +146,14 @@ class HarnessEngineAccessorTest {
         assertTrue(e.isHitlEnabled());
         e.setSubagentEnabled(false);
         assertFalse(e.isSubagentEnabled());
+        assertTrue(e.isTaskAsyncEnabled());
+        e.setTaskAsyncEnabled(false);
+        assertFalse(e.isTaskAsyncEnabled());
+        assertFalse(e.getTaskTalent().isAsyncEnabled(), "运行期切换要下发到 TaskTalent");
+        e.setTaskAsyncEnabled(null);
+        assertFalse(e.isTaskAsyncEnabled(), "传 null 不变");
+        e.setTaskAsyncEnabled(true);
+        assertTrue(e.getTaskTalent().isAsyncEnabled());
         assertTrue(e.isSkillDiscoveryEnabled());
         e.setSkillDiscoveryEnabled(false);
         assertFalse(e.isSkillDiscoveryEnabled());
@@ -210,6 +218,7 @@ class HarnessEngineAccessorTest {
         assertTrue(e.isSandboxEnabled());
         assertFalse(e.isHitlEnabled());
         assertTrue(e.isSubagentEnabled());
+        assertTrue(e.isTaskAsyncEnabled());
         assertFalse(e.isBashAsyncEnabled());
         assertEquals("/", e.getCommandPrefix());
         assertEquals("@", e.getAgentPrefix());
@@ -676,7 +685,7 @@ class HarnessEngineAccessorTest {
             "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setSubagentDefaultConcurrency",
             "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
-            "setHitlEnabled", "setSubagentEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
+            "setHitlEnabled", "setSubagentEnabled", "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",
             "setCompressionThreshold", "setCompressionDefaultContextLength", "setSystemPrompt",
             "setCacheControl", "setHttpProxy", "setHttpCustomize", "addHttpCustomize",

@@ -81,6 +81,7 @@ class HarnessEngineBuilderTest {
                 .sandboxSystemRestrict(true)
                 .hitlEnabled(true)
                 .subagentEnabled(false)
+                .taskAsyncEnabled(false)
                 .bashAsyncEnabled(true)
                 .apiRetries(1)
                 .mcpRetries(2)
@@ -101,6 +102,9 @@ class HarnessEngineBuilderTest {
         assertTrue(e.isSandboxSystemRestrict());
         assertTrue(e.isHitlEnabled());
         assertFalse(e.isSubagentEnabled());
+        assertFalse(e.isTaskAsyncEnabled());
+        // Builder 只写 options，构造函数必须把它推送到执行者
+        assertFalse(e.getTaskTalent().isAsyncEnabled());
         assertTrue(e.isBashAsyncEnabled());
         assertEquals(1, e.getApiRetries());
         assertEquals(2, e.getMcpRetries());

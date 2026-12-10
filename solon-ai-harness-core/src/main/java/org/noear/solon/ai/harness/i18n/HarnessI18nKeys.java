@@ -29,12 +29,16 @@ public final class HarnessI18nKeys {
     }
 
     public static final String TASK_DESCRIPTION = "task.description";
+    /** 关闭后台任务时的简介（不提后台并行） */
+    public static final String TASK_DESCRIPTION_SYNC = "task.description_sync";
     public static final String TASK_INSTRUCTION_AGENTS_TITLE = "task.instruction.agents_title";
     /** 子代理清单里每项的可用工具；变量 tools */
     public static final String TASK_INSTRUCTION_AGENT_TOOLS = "task.instruction.agent_tools";
     /** 子代理没有可用工具 */
     public static final String TASK_INSTRUCTION_AGENT_TOOLS_NONE = "task.instruction.agent_tools_none";
     public static final String TASK_INSTRUCTION_STRATEGY = "task.instruction.strategy";
+    /** 关闭后台任务时的委派策略（只用 task 逐个委派，不提 task_start / task_wait / task_stop） */
+    public static final String TASK_INSTRUCTION_STRATEGY_SYNC = "task.instruction.strategy_sync";
     public static final String TASK_ERROR_NESTED_TASK = "task.error.nested_task";
     /**
      * 变量：error, name

@@ -123,6 +123,16 @@ public class HarnessRenderGoldenTest {
         out.put("task_instruction" + suffix, talent.getInstruction(prompt(locale)));
         out.put("task_tools", GoldenFiles.dumpTools(talent.getTools(prompt(locale))));
 
+        //关闭后台任务（另起引擎）：只留同步 task，简介与委派策略换成不提后台工具的版本
+        HarnessEngine syncEngine = HarnessFixtures.engine(ws.resolve("task-sync"));
+        syncEngine.setTaskAsyncEnabled(false);
+        TaskTalent syncTalent = syncEngine.getTaskTalent();
+        if (locale == null) {
+            out.put("task_description_sync" + suffix, syncTalent.description(null));
+        }
+        out.put("task_instruction_sync" + suffix, syncTalent.getInstruction(prompt(locale)));
+        out.put("task_tools_sync", GoldenFiles.dumpTools(syncTalent.getTools(prompt(locale))));
+
         //没有可用工具的子代理（另起引擎，不影响上面的清单金样）
         HarnessEngine bareEngine = HarnessFixtures.engine(ws.resolve("task-bare"));
         AgentDefinition bare = AgentDefinition.builder().name("bare").description("bare desc").build();

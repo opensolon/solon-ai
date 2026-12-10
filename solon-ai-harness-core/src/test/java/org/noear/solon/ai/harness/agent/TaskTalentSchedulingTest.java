@@ -308,6 +308,45 @@ public class TaskTalentSchedulingTest {
         assertTrue(talent.getInstruction(null).contains("task_start"));
     }
 
+    /**
+     * 关闭后台任务：只留同步的 task，简介与委派策略都不能再提后台工具（否则模型会去调用不存在的工具）
+     */
+    @Test
+    public void asyncDisabledKeepsOnlySyncTask(@org.junit.jupiter.api.io.TempDir Path workspace) {
+        HarnessEngine engine = engine(workspace);
+        engine.setTaskAsyncEnabled(false);
+        TaskTalent talent = engine.getTaskTalent();
+
+        assertEquals("[task]", names(talent));
+        for (java.util.Locale locale : new java.util.Locale[]{null, java.util.Locale.ENGLISH}) {
+            org.noear.solon.ai.chat.prompt.Prompt prompt = locale == null ? null
+                    : org.noear.solon.ai.chat.prompt.Prompt.of("x").locale(locale);
+            String text = talent.description(prompt) + "\n" + talent.getInstruction(prompt);
+            for (String tool : new String[]{TaskTalent.TOOL_TASK_START, TaskTalent.TOOL_TASK_WAIT, TaskTalent.TOOL_TASK_STOP}) {
+                assertFalse(text.contains(tool), locale + " 关闭后台任务后不应提到 " + tool + ": " + text);
+            }
+        }
+        assertFalse(talent.description(null).contains("后台"));
+        assertFalse(talent.getInstruction(null).contains("后台"));
+        assertTrue(talent.getInstruction(null).contains("\n1. **逐个委派**"), "同步版策略第 1 条应独占一行");
+
+        // 重新开启：四个工具与原策略都回来
+        engine.setTaskAsyncEnabled(true);
+        assertEquals("[task, task_start, task_stop, task_wait]", names(talent));
+        assertTrue(talent.getInstruction(null).contains("task_start"));
+    }
+
+    /** 关闭后台任务与子代理总开关互不干扰：总开关关闭时 TaskTalent 整体不可用 */
+    @Test
+    @SuppressWarnings("deprecation")
+    public void asyncSwitchIndependentOfSubagentSwitch(@org.junit.jupiter.api.io.TempDir Path workspace) {
+        HarnessEngine engine = engine(workspace);
+        engine.setTaskAsyncEnabled(false);
+        assertTrue(engine.getTaskTalent().isEnabled(), "只关后台任务时子代理仍可用");
+        engine.setSubagentEnabled(false);
+        assertFalse(engine.getTaskTalent().isEnabled());
+    }
+
     private static String names(TaskTalent talent) {
         List<String> names = new ArrayList<>();
         talent.getTools(null).forEach(t -> names.add(t.name()));

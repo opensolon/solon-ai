@@ -156,6 +156,10 @@ class HarnessOptionsAccessorTest {
         o.setSubagentEnabled(false);
         o.setSubagentEnabled(null);
         assertFalse(o.isSubagentEnabled());
+        assertTrue(o.isTaskAsyncEnabled(), "后台子代理任务缺省开启");
+        o.setTaskAsyncEnabled(false);
+        o.setTaskAsyncEnabled(null);
+        assertFalse(o.isTaskAsyncEnabled());
 
         assertTrue(o.isSkillDiscoveryEnabled(), "技能自动发现缺省开启");
         o.setSkillDiscoveryEnabled(false);
@@ -457,7 +461,7 @@ class HarnessOptionsAccessorTest {
                 "setCompressionDefaultContextLength",
                 "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
-                "setSubagentEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled", "setProjectRulesMaxBytes",
+                "setSubagentEnabled", "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled", "setProjectRulesMaxBytes",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
                 "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",
                 "setCommandPrefix", "setAgentPrefix", "setDefaultModel", "setLocale",

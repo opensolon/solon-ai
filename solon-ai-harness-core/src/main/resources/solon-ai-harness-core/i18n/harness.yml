@@ -5,6 +5,8 @@
 # ---- Subagents (task / task_start / task_wait / task_stop) ----
 task.description: |-
   Subagent dispatcher: breaks complex tasks down and delegates them to specialized subagents (such as explore, plan, bash); independent tasks can run in parallel in the background.
+task.description_sync: |-
+  Subagent dispatcher: breaks complex tasks down and delegates them to specialized subagents (such as explore, plan, bash) one at a time, returning each result.
 task.instruction.agents_title: |-
   ## Available Subagents
 task.instruction.agent_tools: |-
@@ -19,6 +21,13 @@ task.instruction.strategy: |-
   4. **Continue a task**: The `task_id` in a result lets you continue that task (the subagent keeps its earlier context): after a failure, pass it to retry from where it stopped; after success, pass it to ask follow-up questions or add requirements. A `failure_kind` of `rate_limit` or `upstream_unavailable` means the subagent has already retried internally, so start fewer tasks at once or try later, and if it keeps failing, end this turn and tell the user.
   5. **Background tasks**: After starting them, you may do work that does not conflict with them (do not modify the same files they work on); when a task finishes, its result arrives as an automated system notification, so do not poll; when only waiting remains, call `task_wait`. If you need a result to answer, collect it before answering; stop the ones you no longer need with `task_stop` (their `task_id` can still be continued later).
   6. **Delegate by role**: Prefer a listed subagent whose role matches the task; when there is no dedicated one, delegate to a general-purpose subagent (such as general) and state the role, constraints and output format in the prompt.
+task.instruction.strategy_sync: |-
+  ## Task Assignment Strategy:
+  1. **One at a time**: Delegate with `task`, one task per call; decide the next step after you get its result.
+  2. **Atomicity**: Each task should have clear boundaries.
+  3. **Context awareness**: The prompt must contain all the background the task needs; subagents cannot see the full history of the main session.
+  4. **Continue a task**: The `task_id` in a result lets you continue that task (the subagent keeps its earlier context): after a failure, pass it to retry from where it stopped; after success, pass it to ask follow-up questions or add requirements. A `failure_kind` of `rate_limit` or `upstream_unavailable` means the subagent has already retried internally, so try again later, and if it keeps failing, end this turn and tell the user.
+  5. **Delegate by role**: Prefer a listed subagent whose role matches the task; when there is no dedicated one, delegate to a general-purpose subagent (such as general) and state the role, constraints and output format in the prompt.
 task.error.nested_task: |-
   Subagents are not allowed to delegate further tasks (one level at most). Complete the current task directly, or put what you need into the prompt and do it yourself.
 task.error.load_failed: |-

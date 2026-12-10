@@ -1007,8 +1007,22 @@ public class HarnessEngine {
         return options.isHitlEnabled();
     }
 
+    /**
+     * @deprecated 4.3.0 子代理按必选能力对待：要完全去掉子代理请禁用工具 {@code task}（{@link Builder#disallowedToolsAdd(Collection)}），
+     * 只关后台并行用 {@link #isTaskAsyncEnabled()}
+     */
+    @Deprecated
     public boolean isSubagentEnabled() {
         return options.isSubagentEnabled();
+    }
+
+    /**
+     * 后台子代理任务是否开启（见 {@link Builder#taskAsyncEnabled(Boolean)}）
+     *
+     * @since 4.3.0
+     */
+    public boolean isTaskAsyncEnabled() {
+        return options.isTaskAsyncEnabled();
     }
 
     /**
@@ -1343,11 +1357,30 @@ public class HarnessEngine {
         }
     }
 
+    /**
+     * @deprecated 4.3.0 子代理按必选能力对待：要完全去掉子代理请禁用工具 {@code task}（{@link #disallowTool(String)}），
+     * 只关后台并行用 {@link #setTaskAsyncEnabled(Boolean)}
+     */
+    @Deprecated
     public void setSubagentEnabled(Boolean subagentEnabled) {
         assertMutable("setSubagentEnabled");
         options.setSubagentEnabled(subagentEnabled);
 
         taskTalent.setEnabled(options.isSubagentEnabled());
+    }
+
+    /**
+     * 运行期切换后台子代理任务（下一轮生效；传 null 不变）。引擎级全局配置，受 {@code runtimeMutable} 约束。
+     *
+     * <p>关闭后只提供同步的 {@code task}，委派策略也换成逐个委派；已经在后台运行的任务不受影响，照常收尾并送达结果。</p>
+     *
+     * @since 4.3.0
+     */
+    public void setTaskAsyncEnabled(Boolean taskAsyncEnabled) {
+        assertMutable("setTaskAsyncEnabled");
+        options.setTaskAsyncEnabled(taskAsyncEnabled);
+
+        taskTalent.setAsyncEnabled(options.isTaskAsyncEnabled());
     }
 
     /**
@@ -2078,6 +2111,7 @@ public class HarnessEngine {
                 builder.taskCompletionDelivery, builder.taskMaxConsecutiveWakes);
         // 将配置面的默认并发推送到执行者（yaml / Builder / setter 三种入口都只写 options）
         this.taskTalent.setDefaultConcurrency(options.getSubagentDefaultConcurrency());
+        this.taskTalent.setAsyncEnabled(options.isTaskAsyncEnabled());
 
         this.clockTalent = new ClockTalent();
 
@@ -2954,9 +2988,27 @@ public class HarnessEngine {
             return this;
         }
 
+        /**
+         * @deprecated 4.3.0 子代理按必选能力对待：要完全去掉子代理请用 {@code disallowedToolsAdd(ToolName.TOOL_TASK)}，
+         * 只关后台并行用 {@link #taskAsyncEnabled(Boolean)}
+         */
+        @Deprecated
         public Builder subagentEnabled(Boolean subagentEnabled) {
             options.setSubagentEnabled(subagentEnabled);
             return this;
+        }
+
+        /**
+         * 后台子代理任务（缺省 true；传 null 不变）。
+         *
+         * <p>开启时提供 {@code task}（同步）与 {@code task_start} / {@code task_wait} / {@code task_stop}（后台并行）；
+         * 关闭后只提供 {@code task}，委派策略换成逐个委派，{@link #subagentDefaultConcurrency(Integer)} 也随之不起作用。</p>
+         *
+         * @since 4.3.0
+         */
+        public Builder taskAsyncEnabled(Boolean taskAsyncEnabled) {
+            options.setTaskAsyncEnabled(taskAsyncEnabled);
+            return explicit("taskAsyncEnabled", taskAsyncEnabled);
         }
 
         /**

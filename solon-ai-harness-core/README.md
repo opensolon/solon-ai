@@ -109,8 +109,9 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 权限 | `permissionRuleAdd(PermissionRule)` | 空 | 权限规则 |
 | 权限 | `hitlEnabled(Boolean)` | `false` | HITL 拦截总开关（三条件之一，§9.2） |
 | 权限 | `hitlInterceptor(HITLInterceptor)` | 引擎自建 | 不配时构造期自建，默认只绑 `BashToolStrategy` 到 `bash` 与 `bash_start` |
-| 子代理 | `subagentEnabled(Boolean)` | `true` | 子代理委派功能（`task` / `task_start` / `task_wait` / `task_stop`） |
-| 子代理 | `subagentDefaultConcurrency(Integer)` | `5` | 子代理默认并发上限（`1~10`，`0`=未设置取默认 5；会话模型配了 `AiConfig#concurrency` 以模型为准，§6.3） |
+| 子代理 | `taskAsyncEnabled(Boolean)` | `true` | 后台子代理任务（`task_start` / `task_wait` / `task_stop`）；关闭后只留同步的 `task`，委派策略换成逐个委派（§6.3） |
+| 子代理 | `subagentEnabled(Boolean)` | `true` | **已弃用**（4.3.0）：子代理按必选能力对待。要完全去掉子代理用 `disallowedToolsAdd(ToolName.TOOL_TASK)`，只关后台并行用 `taskAsyncEnabled(false)` |
+| 子代理 | `subagentDefaultConcurrency(Integer)` | `5` | 子代理默认并发上限（`1~10`，`0`=未设置取默认 5；会话模型配了 `AiConfig#concurrency` 以模型为准；只对后台任务生效，§6.3） |
 | 子代理 | `taskCrossRound(boolean)` | `true` | 后台任务（`task_start`）能否活过父代理本轮；`false` = 本轮结束即取消（§6.3「后台任务的生命周期」） |
 | 子代理 | `taskCompletionDelivery(TaskCompletionDelivery)` | `WAKEUP` | 后台任务完成后：`WAKEUP` 会话空闲时开一轮通知；`QUIET` 不开轮，留到下一次推理前送达 |
 | 子代理 | `taskMaxConsecutiveWakes(int)` | `0`（不限） | 连续由任务通知开轮的上限，用户输入后清零；运行期用 `engine.setTaskMaxConsecutiveWakes(n)` 调整（§6.3） |
@@ -1315,7 +1316,7 @@ explicitAgent（请求体显式）  >  输入开头的 @提及  >  selectedAgent
 主代理通过工具自动委派，宿主无需写代码：
 
 ```java
-engine.setSubagentEnabled(true);              // 默认 true
+engine.setTaskAsyncEnabled(true);             // 后台任务（task_start / task_wait / task_stop），默认 true
 engine.setSubagentDefaultConcurrency(5);      // 默认并发上限（会话模型没配 concurrency 时生效）
 config.setConcurrency(2);                     // 模型级并发上限（配了就完全覆盖默认值，不再取 min）
 ```
@@ -1329,7 +1330,7 @@ config.setConcurrency(2);                     // 模型级并发上限（配了�
 | `task_wait` | 等后台任务完成并取回结果：给 `task_id` 等这一个（并附上其余未取回任务的状态）；不给就等本轮全部未取回的都结束，按启动顺序一次返回全部结果（合计超过 24K 字符 时放不下的留到下次、提示再调一次，至少返回一个）；`timeout_ms` 到了只是先返回：已结束的照常取回，其余列出状态、继续跑 |
 | `task_stop` | 停一个后台任务：排队中的不再启动，运行中的停下（可凭 `task_id` 接着做），已结束的返回它的结果 |
 
-四个工具跟着子代理开关走（`subagentEnabled`），与 `bashAsyncEnabled` 无关。并行一律用 `task_start`。形态对齐 Claude Code：`task` 是前台（阻塞），`task_start` 是后台（结果自动送达，也可 `task_wait`）。
+后三个工具跟着 `taskAsyncEnabled` 走（默认开启，与 `bashAsyncEnabled` 无关）：关闭后模型只拿到 `task`，简介与委派策略也换成不提后台工具的版本（逐个委派），并发上限随之不起作用；运行期关闭时已在后台的任务照常收尾、送达结果。要完全去掉子代理，禁用工具 `task`（四个一起去掉）。并行一律用 `task_start`。形态对齐 Claude Code：`task` 是前台（阻塞），`task_start` 是后台（结果自动送达，也可 `task_wait`）。
 
 宿主按工具名分流时用 `TaskTalent.isTaskTool(name)`（四个委派工具）与 `TaskTalent.isTaskStartTool(name)`（发起任务的 `task` / `task_start`），不要自己维护工具名清单。
 

@@ -92,6 +92,28 @@ public class HarnessI18nScenarioTest {
     }
 
     /**
+     * 关闭后台任务：简介跟随默认语言，且不再提后台并行
+     */
+    @Test
+    public void testTaskDescriptionSyncFollowsDefaultLocale() {
+        HarnessEngine engine = HarnessFixtures.engine(workspace);
+        engine.setTaskAsyncEnabled(false);
+        TaskTalent talent = engine.getTaskTalent();
+        String zh = talent.description(null);
+        assertEquals("子代理调度专家：将复杂任务拆解并委派给专项子代理（如 explore, plan, bash 等），逐个执行并返回结果。", zh);
+
+        Locale saved = AiI18n.getDefaultLocale();
+        AiI18n.setDefaultLocale(Locale.ENGLISH);
+        try {
+            String text = talent.description(null);
+            assertEquals(en(HarnessI18nKeys.TASK_DESCRIPTION_SYNC), text);
+            assertNotEquals(zh, text);
+        } finally {
+            AiI18n.setDefaultLocale(saved);
+        }
+    }
+
+    /**
      * 子代理装配时抛错：任务失败文案；同时验证子代理继承了父代理的语言
      */
     @Test

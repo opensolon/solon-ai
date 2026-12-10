@@ -106,6 +106,8 @@ class HarnessOptions implements NonSerializable {
     private volatile PermissionContext permissionContext = PermissionContext.create();
     private final Object permissionLock = new Object();
     private volatile boolean subagentEnabled = true;
+    // 后台子代理任务（task_start / task_wait / task_stop；关闭后只留同步的 task）
+    private volatile boolean taskAsyncEnabled = true;
     // 技能自动发现（关闭后未选择技能时不提供技能，见 SkillTalent#discoveryEnabled）
     private volatile boolean skillDiscoveryEnabled = true;
     // 项目规范（AGENTS.md 项目说明，与权限规则无关）
@@ -472,6 +474,16 @@ class HarnessOptions implements NonSerializable {
     void setSubagentEnabled(Boolean subagentEnabled) {
         if (subagentEnabled != null) {
             this.subagentEnabled = subagentEnabled;
+        }
+    }
+
+    boolean isTaskAsyncEnabled() {
+        return taskAsyncEnabled;
+    }
+
+    void setTaskAsyncEnabled(Boolean taskAsyncEnabled) {
+        if (taskAsyncEnabled != null) {
+            this.taskAsyncEnabled = taskAsyncEnabled;
         }
     }
 

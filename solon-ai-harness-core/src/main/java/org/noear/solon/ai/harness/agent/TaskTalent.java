@@ -45,6 +45,7 @@ import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.message.ToolMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.talent.AbsTalent;
+import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
@@ -69,6 +70,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -291,6 +293,8 @@ public class TaskTalent extends AbsTalent {
     private final TaskCompletionDelivery completionDelivery;
     /** 连续自动开通知轮的上限，0 = 不限；运行期可改，计数在用户输入时清零。 */
     private volatile int maxConsecutiveWakes;
+    /** 是否提供后台任务工具（task_start / task_wait / task_stop）；关闭后只留同步的 task，运行期可改（下一轮生效） */
+    private volatile boolean asyncEnabled = true;
 
     private final HarnessEngine engine;
     /** 结果渲染（外壳、截断与落盘） */
@@ -391,6 +395,44 @@ public class TaskTalent extends AbsTalent {
         return maxConsecutiveWakes;
     }
 
+    /**
+     * 设置是否提供后台任务工具（下一轮生效）。
+     *
+     * <p>关闭后模型只拿到同步的 {@code task}，简介与委派策略也换成不提后台工具的版本（否则模型会去调用不存在的工具）。
+     * 已经在后台运行的任务不受影响：收尾拦截器始终挂着，结果照常送达。</p>
+     *
+     * @since 4.3.0
+     */
+    public void setAsyncEnabled(boolean asyncEnabled) {
+        this.asyncEnabled = asyncEnabled;
+    }
+
+    /**
+     * 是否提供后台任务工具（task_start / task_wait / task_stop）
+     *
+     * @since 4.3.0
+     */
+    public boolean isAsyncEnabled() {
+        return asyncEnabled;
+    }
+
+    /** 关闭后台任务时只保留同步的 task */
+    @Override
+    public Collection<FunctionTool> getTools(Prompt prompt) {
+        Collection<FunctionTool> tools = super.getTools(prompt);
+        if (asyncEnabled) {
+            return tools;
+        }
+
+        List<FunctionTool> syncTools = new ArrayList<>(1);
+        for (FunctionTool tool : tools) {
+            if (TOOL_TASK.equals(tool.name())) {
+                syncTools.add(tool);
+            }
+        }
+        return syncTools;
+    }
+
     private static int normalizeMaxConsecutiveWakes(int value) {
         if (value < 0) {
             throw new IllegalArgumentException("maxConsecutiveWakes must be >= 0");
@@ -483,7 +525,11 @@ public class TaskTalent extends AbsTalent {
 
     @Override
     public String description(Prompt prompt) {
-        return HarnessI18n.get(AiI18n.localeOf(prompt), HarnessI18nKeys.TASK_DESCRIPTION);
+        if (asyncEnabled) {
+            return HarnessI18n.get(AiI18n.localeOf(prompt), HarnessI18nKeys.TASK_DESCRIPTION);
+        } else {
+            return HarnessI18n.get(AiI18n.localeOf(prompt), HarnessI18nKeys.TASK_DESCRIPTION_SYNC);
+        }
     }
 
     @Override
@@ -498,7 +544,12 @@ public class TaskTalent extends AbsTalent {
         }
         sb.append("</available_agents>\n\n");
 
-        sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_STRATEGY)).append("\n");
+        // 关闭后台任务时换成逐个委派的策略：原策略的「优先并行」「后台任务」两条都依赖 task_start / task_wait / task_stop
+        if (asyncEnabled) {
+            sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_STRATEGY)).append("\n");
+        } else {
+            sb.append(HarnessI18n.get(locale, HarnessI18nKeys.TASK_INSTRUCTION_STRATEGY_SYNC)).append("\n");
+        }
 
         return sb.toString();
     }

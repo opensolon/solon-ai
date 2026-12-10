@@ -1,0 +1,14 @@
+## Available Subagents
+<available_agents>
+  - "bash": Bash command expert for command-line and terminal tasks such as git operations, builds, and tests [available tools: ls, read, bash]
+  - "explore": Exploration expert: capable of deep local file system analysis and web research [available tools: ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
+  - "general": General-purpose all-round expert for researching complex questions and executing multi-step tasks; also suited to handling several independent units of work in parallel [available tools: read, write, edit, rm, glob, grep, ls, bash, skill, todo, codesearch, websearch, webfetch, lsp, mcp]
+  - "plan": Planning expert for designing the logical path, execution steps, and resource plan of complex tasks [available tools: todo, ls, read, grep, glob, lsp, bash, skill, webfetch, websearch, codesearch]
+</available_agents>
+
+## Task Assignment Strategy:
+1. **One at a time**: Delegate with `task`, one task per call; decide the next step after you get its result.
+2. **Atomicity**: Each task should have clear boundaries.
+3. **Context awareness**: The prompt must contain all the background the task needs; subagents cannot see the full history of the main session.
+4. **Continue a task**: The `task_id` in a result lets you continue that task (the subagent keeps its earlier context): after a failure, pass it to retry from where it stopped; after success, pass it to ask follow-up questions or add requirements. A `failure_kind` of `rate_limit` or `upstream_unavailable` means the subagent has already retried internally, so try again later, and if it keeps failing, end this turn and tell the user.
+5. **Delegate by role**: Prefer a listed subagent whose role matches the task; when there is no dedicated one, delegate to a general-purpose subagent (such as general) and state the role, constraints and output format in the prompt.
