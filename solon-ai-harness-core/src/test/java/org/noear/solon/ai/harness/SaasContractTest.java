@@ -338,7 +338,9 @@ class SaasContractTest {
         assertThrows(IllegalStateException.class, () -> engine.addMount(Mount.builder().alias("@late")
                 .type(MountType.FILES).source(new InMemoryMountSource()).build()));
         assertFalse(engine.hasMount("@late"), "被锁拒绝时不得挂上");
-        assertThrows(IllegalStateException.class, () -> engine.setSubagentDefaultConcurrency(2));
+        assertThrows(IllegalStateException.class, () -> engine.setTaskDefaultConcurrency(2));
+        assertThrows(IllegalStateException.class, () -> engine.setTaskEnabled(false));
+        assertTrue(engine.isTaskEnabled(), "被锁拒绝时不得改动");
         assertThrows(IllegalStateException.class, () -> engine.setSkillDiscoveryEnabled(false));
         assertTrue(engine.getSkillTalent().isDiscoveryEnabled(), "被锁拒绝时不得改动");
 

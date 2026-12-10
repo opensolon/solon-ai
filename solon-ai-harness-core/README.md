@@ -109,9 +109,10 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | 权限 | `permissionRuleAdd(PermissionRule)` | 空 | 权限规则 |
 | 权限 | `hitlEnabled(Boolean)` | `false` | HITL 拦截总开关（三条件之一，§9.2） |
 | 权限 | `hitlInterceptor(HITLInterceptor)` | 引擎自建 | 不配时构造期自建，默认只绑 `BashToolStrategy` 到 `bash` 与 `bash_start` |
+| 子代理 | `taskEnabled(Boolean)` | `true` | 子代理任务总开关；关闭后不提供 `task` / `task_start` / `task_wait` / `task_stop`。框架层是合法开关，是否允许关掉由宿主决定（§6.3） |
 | 子代理 | `taskAsyncEnabled(Boolean)` | `true` | 后台子代理任务（`task_start` / `task_wait` / `task_stop`）；关闭后只留同步的 `task`，委派策略换成逐个委派（§6.3） |
-| 子代理 | `subagentEnabled(Boolean)` | `true` | **已弃用**（4.3.0）：子代理按必选能力对待。要完全去掉子代理用 `disallowedToolsAdd(ToolName.TOOL_TASK)`，只关后台并行用 `taskAsyncEnabled(false)` |
-| 子代理 | `subagentDefaultConcurrency(Integer)` | `5` | 子代理默认并发上限（`1~10`，`0`=未设置取默认 5；会话模型配了 `AiConfig#concurrency` 以模型为准；只对后台任务生效，§6.3） |
+| 子代理 | `taskDefaultConcurrency(Integer)` | `5` | 子代理默认并发上限（`1~10`，`0`=未设置取默认 5；会话模型配了 `AiConfig#concurrency` 以模型为准；只对后台任务生效，§6.3） |
+| 子代理 | `subagentEnabled` / `subagentDefaultConcurrency` | — | **已弃用**（4.3.0）：改用 `taskEnabled` / `taskDefaultConcurrency` |
 | 子代理 | `taskCrossRound(boolean)` | `true` | 后台任务（`task_start`）能否活过父代理本轮；`false` = 本轮结束即取消（§6.3「后台任务的生命周期」） |
 | 子代理 | `taskCompletionDelivery(TaskCompletionDelivery)` | `WAKEUP` | 后台任务完成后：`WAKEUP` 会话空闲时开一轮通知；`QUIET` 不开轮，留到下一次推理前送达 |
 | 子代理 | `taskMaxConsecutiveWakes(int)` | `0`（不限） | 连续由任务通知开轮的上限，用户输入后清零；运行期用 `engine.setTaskMaxConsecutiveWakes(n)` 调整（§6.3） |
@@ -1316,8 +1317,9 @@ explicitAgent（请求体显式）  >  输入开头的 @提及  >  selectedAgent
 主代理通过工具自动委派，宿主无需写代码：
 
 ```java
+engine.setTaskEnabled(true);                  // 子代理任务总开关，默认 true（宿主可决定是否开放关闭）
 engine.setTaskAsyncEnabled(true);             // 后台任务（task_start / task_wait / task_stop），默认 true
-engine.setSubagentDefaultConcurrency(5);      // 默认并发上限（会话模型没配 concurrency 时生效）
+engine.setTaskDefaultConcurrency(5);          // 默认并发上限（会话模型没配 concurrency 时生效）
 config.setConcurrency(2);                     // 模型级并发上限（配了就完全覆盖默认值，不再取 min）
 ```
 
@@ -1341,7 +1343,7 @@ config.setConcurrency(2);                     // 模型级并发上限（配了�
 - **跨轮默认开启**：`HarnessEngine.Builder.taskCrossRound` 缺省为 `true`，后台子任务可在父代理本轮结束后继续运行；显式设为 `false` 才恢复本轮结束即取消。完成交付由 `TaskCompletionDelivery` 控制：`WAKEUP`（缺省）尝试提交程序轮，`QUIET` 不主动开轮，结果留到后续推理前通知。
 - **统一程序轮次 API**：生产方调用 `engine.submitProgram(session, round)`，返回 `CompletableFuture<RoundResult>`；`ProgramRound.of(channel, renderer)` 延迟到派发时渲染为 `Rendered`（可带有效性检查、退回回调等），可用 `coalesce(key)` 合并同会话/同通道/同键的待派发项。缺省忙时重新排队（`WhenBusy.REQUEUE`），缺省无人认领时由引擎无头执行（`WhenUnclaimed.RUN_HEADLESS`）；需要宿主呈现时用 `engine.addProgramDispatcher(channel, claim, dispatcher)` 注册。任务通知专门设为 `WhenUnclaimed.SKIP`：未被宿主认领时跳过唤醒，但结果保留给之后推理。派发与超时巡检各有线程池：巡检只把确有事可做的会话（派发超时、已取消、有排队待 pump）交给工作池；工作池用 `SynchronousQueue`，有空闲线程就复用、全忙才新建，并发收尾回调上限每引擎 64 线程，再满则拒绝本次扫描并在下个巡检周期重试，空闲 worker 30 秒后回收。饱和的会话扫描不阻塞已运行的其他会话，并由后续巡检周期重试。
 - **用户输入优先**：用户新输入受理时，未开始的任务通知不会抢先开轮；已结束结果保留在任务队列，供用户轮次下一次推理前收取。程序轮次不抢占正在执行的用户轮次；忙时按轮次配置重排或丢弃。
-- **合并与预算**：同一待派发任务通知按 coalesce key 合并；推理前送达的任务结果通过统一 `TaskNoticeEvent#getReport()` 暴露结构化报告，正文按单次 24K 字符上限分批，未放入的留待之后送达。连续通知轮默认不限，可用 `taskMaxConsecutiveWakes(n)` 设上限（运行期用 `engine.setTaskMaxConsecutiveWakes(n)` 调整），`0` 表示不限；用户输入时计数清零。达到上限后不再自动开轮，结果留到下次用户输入推理前送达，并通过认领该会话的派发器 `ProgramDispatcher#held(session, channel, report)`（缺省忽略）告诉宿主「有结果待送达」，只用于展示，不开轮；`TaskCompletionDelivery.QUIET` 不提示。任务并发仍由模型 concurrency / `subagentDefaultConcurrency` 控制（§6.3）。
+- **合并与预算**：同一待派发任务通知按 coalesce key 合并；推理前送达的任务结果通过统一 `TaskNoticeEvent#getReport()` 暴露结构化报告，正文按单次 24K 字符上限分批，未放入的留待之后送达。连续通知轮默认不限，可用 `taskMaxConsecutiveWakes(n)` 设上限（运行期用 `engine.setTaskMaxConsecutiveWakes(n)` 调整），`0` 表示不限；用户输入时计数清零。达到上限后不再自动开轮，结果留到下次用户输入推理前送达，并通过认领该会话的派发器 `ProgramDispatcher#held(session, channel, report)`（缺省忽略）告诉宿主「有结果待送达」，只用于展示，不开轮；`TaskCompletionDelivery.QUIET` 不提示。任务并发仍由模型 concurrency / `taskDefaultConcurrency` 控制（§6.3）。
 - 用户停止与 `/clear` 会取消任务或待派发程序轮；程序轮本身不在进程重启后恢复。
 
 #### 后台任务的生命周期
@@ -1357,7 +1359,7 @@ config.setConcurrency(2);                     // 模型级并发上限（配了�
 
 #### 并发
 
-- 后台任务按**父会话**排队（队列放在父会话的 `attrs()` 里，只在内存、不进快照），多次 `task_start` 共用一个上限：取当前会话所选模型的 `AiConfig#concurrency`（0 = 未设置），未设置取 `subagentDefaultConcurrency`（默认 5，取值 1~10）；**不存在「不限制」**（不限会退化为只受任务数约束，最容易打爆上游与 OOM）；
+- 后台任务按**父会话**排队（队列放在父会话的 `attrs()` 里，只在内存、不进快照），多次 `task_start` 共用一个上限：取当前会话所选模型的 `AiConfig#concurrency`（0 = 未设置），未设置取 `taskDefaultConcurrency`（默认 5，取值 1~10）；**不存在「不限制」**（不限会退化为只受任务数约束，最容易打爆上游与 OOM）；
 - 超出上限的排队，跑完一个补一个，超限不报错（`task_start` 返回 `queued` 并提示「已排队」）。`task` 在调用线程上跑，不占队列；
 - 不同会话之间不共享额度。引擎级的兜底只有执行器线程上限（私有执行器 64 线程，超出时少起 worker，由已起的 worker 消化；一个都起不来时排队的任务按「未启动」结束），引擎池可用 `Builder.taskExecutor(...)` 共用一个有界池；
 - 不设超时：子任务可能跑很久，只会因父代理这一轮结束、被停止或线程中断提前结束。

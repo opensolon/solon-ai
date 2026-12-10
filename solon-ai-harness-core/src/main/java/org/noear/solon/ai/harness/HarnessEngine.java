@@ -1008,12 +1008,25 @@ public class HarnessEngine {
     }
 
     /**
-     * @deprecated 4.3.0 子代理按必选能力对待：要完全去掉子代理请禁用工具 {@code task}（{@link Builder#disallowedToolsAdd(Collection)}），
-     * 只关后台并行用 {@link #isTaskAsyncEnabled()}
+     * 是否启用子代理任务（见 {@link Builder#taskEnabled(Boolean)}）
+     *
+     * @deprecated 4.3.0 {@link #isTaskEnabled()}
      */
     @Deprecated
     public boolean isSubagentEnabled() {
-        return options.isSubagentEnabled();
+        return options.isTaskEnabled();
+    }
+
+    /**
+     * 是否启用子代理任务（见 {@link Builder#taskEnabled(Boolean)}）
+     *
+     * <p>关闭后主代理不再有 {@code task} / {@code task_start} / {@code task_wait} / {@code task_stop}。
+     * 框架层这是合法开关；是否允许关掉子代理由宿主决定（有的产品把子代理当必选能力，就不开这个开关）。</p>
+     *
+     * @since 4.3.0
+     */
+    public boolean isTaskEnabled() {
+        return options.isTaskEnabled();
     }
 
     /**
@@ -1358,15 +1371,28 @@ public class HarnessEngine {
     }
 
     /**
-     * @deprecated 4.3.0 子代理按必选能力对待：要完全去掉子代理请禁用工具 {@code task}（{@link #disallowTool(String)}），
-     * 只关后台并行用 {@link #setTaskAsyncEnabled(Boolean)}
+     * @deprecated 4.3.0 {@link #setTaskEnabled(Boolean)}
      */
     @Deprecated
     public void setSubagentEnabled(Boolean subagentEnabled) {
         assertMutable("setSubagentEnabled");
-        options.setSubagentEnabled(subagentEnabled);
+        options.setTaskEnabled(subagentEnabled);
+        taskTalent.setEnabled(options.isTaskEnabled());
+    }
 
-        taskTalent.setEnabled(options.isSubagentEnabled());
+    /**
+     * 运行期切换子代理任务总开关（下一轮生效；传 null 不变）。引擎级全局配置，受 {@code runtimeMutable} 约束。
+     *
+     * <p>关闭后主代理不再有 {@code task} / {@code task_start} / {@code task_wait} / {@code task_stop}；
+     * 已经在后台运行的任务不受影响，照常收尾并送达结果。框架层这是合法开关，
+     * 是否允许关掉子代理由宿主决定（有的产品把子代理当必选能力，就不开这个开关）。</p>
+     *
+     * @since 4.3.0
+     */
+    public void setTaskEnabled(Boolean taskEnabled) {
+        assertMutable("setTaskEnabled");
+        options.setTaskEnabled(taskEnabled);
+        taskTalent.setEnabled(options.isTaskEnabled());
     }
 
     /**
@@ -1396,15 +1422,31 @@ public class HarnessEngine {
     }
 
     /**
+     * @deprecated 4.3.0 {@link #getTaskDefaultConcurrency()}
+     */
+    @Deprecated
+    public int getSubagentDefaultConcurrency() {
+        return getTaskDefaultConcurrency();
+    }
+
+    /**
      * 子代理任务默认并发上限（模型未配置 {@code AiConfig#getConcurrency()} 时生效）
      *
      * <p>恒为有限正整数，不存在「不限制」；归一规则见
      * {@link TaskTalent#normalizeDefaultConcurrency(int)}。</p>
      *
-     * @since 4.2.0
+     * @since 4.3.0
      */
-    public int getSubagentDefaultConcurrency() {
-        return options.getSubagentDefaultConcurrency();
+    public int getTaskDefaultConcurrency() {
+        return options.getTaskDefaultConcurrency();
+    }
+
+    /**
+     * @deprecated 4.3.0 {@link #setTaskDefaultConcurrency(Integer)}
+     */
+    @Deprecated
+    public void setSubagentDefaultConcurrency(Integer subagentDefaultConcurrency) {
+        setTaskDefaultConcurrency(subagentDefaultConcurrency);
     }
 
     /**
@@ -1416,15 +1458,15 @@ public class HarnessEngine {
      * 且信号量缺席会让模型级 {@code concurrency} 形同虚设；需要更高并发请显式配置模型级
      * {@code AiConfig#concurrency}。</p>
      *
-     * @param subagentDefaultConcurrency 默认并发上限（0 = 未设置；负数报错）
-     * @since 4.2.0
+     * @param taskDefaultConcurrency 默认并发上限（0 = 未设置；负数报错）
+     * @since 4.3.0
      */
-    public void setSubagentDefaultConcurrency(Integer subagentDefaultConcurrency) {
-        assertMutable("setSubagentDefaultConcurrency");
-        if (subagentDefaultConcurrency != null) {
-            options.setSubagentDefaultConcurrency(subagentDefaultConcurrency);
+    public void setTaskDefaultConcurrency(Integer taskDefaultConcurrency) {
+        assertMutable("setTaskDefaultConcurrency");
+        if (taskDefaultConcurrency != null) {
+            options.setTaskDefaultConcurrency(taskDefaultConcurrency);
             // 推送已归一的生效值：归一（0→默认、超上界→上界）只在 options 那一层做一次，避免重复告警
-            taskTalent.setDefaultConcurrency(options.getSubagentDefaultConcurrency());
+            taskTalent.setDefaultConcurrency(options.getTaskDefaultConcurrency());
         }
     }
 
@@ -2110,8 +2152,9 @@ public class HarnessEngine {
         this.taskTalent = new TaskTalent(this, options.getTaskExecutor(), builder.taskCrossRound,
                 builder.taskCompletionDelivery, builder.taskMaxConsecutiveWakes);
         // 将配置面的默认并发推送到执行者（yaml / Builder / setter 三种入口都只写 options）
-        this.taskTalent.setDefaultConcurrency(options.getSubagentDefaultConcurrency());
+        this.taskTalent.setDefaultConcurrency(options.getTaskDefaultConcurrency());
         this.taskTalent.setAsyncEnabled(options.isTaskAsyncEnabled());
+        this.taskTalent.setEnabled(options.isTaskEnabled());
 
         this.clockTalent = new ClockTalent();
 
@@ -2989,12 +3032,25 @@ public class HarnessEngine {
         }
 
         /**
-         * @deprecated 4.3.0 子代理按必选能力对待：要完全去掉子代理请用 {@code disallowedToolsAdd(ToolName.TOOL_TASK)}，
-         * 只关后台并行用 {@link #taskAsyncEnabled(Boolean)}
+         * 子代理任务总开关（缺省 true；传 null 不变）。
+         *
+         * <p>关闭后不再装配 {@code task} / {@code task_start} / {@code task_wait} / {@code task_stop}，
+         * 主代理只能自己完成工作。框架层这是合法开关；是否允许关掉子代理由宿主决定——
+         * 有的产品（如 SolonCode）把子代理当必选能力，就始终不开这个开关。</p>
+         *
+         * @since 4.3.0
+         */
+        public Builder taskEnabled(Boolean taskEnabled) {
+            options.setTaskEnabled(taskEnabled);
+            return this;
+        }
+
+        /**
+         * @deprecated 4.3.0 {@link #taskEnabled(Boolean)}
          */
         @Deprecated
         public Builder subagentEnabled(Boolean subagentEnabled) {
-            options.setSubagentEnabled(subagentEnabled);
+            options.setTaskEnabled(subagentEnabled);
             return this;
         }
 
@@ -3002,7 +3058,7 @@ public class HarnessEngine {
          * 后台子代理任务（缺省 true；传 null 不变）。
          *
          * <p>开启时提供 {@code task}（同步）与 {@code task_start} / {@code task_wait} / {@code task_stop}（后台并行）；
-         * 关闭后只提供 {@code task}，委派策略换成逐个委派，{@link #subagentDefaultConcurrency(Integer)} 也随之不起作用。</p>
+         * 关闭后只提供 {@code task}，委派策略换成逐个委派，{@link #taskDefaultConcurrency(Integer)} 也随之不起作用。</p>
          *
          * @since 4.3.0
          */
@@ -3077,9 +3133,20 @@ public class HarnessEngine {
          * 0 = 未设置即取默认，超出上界按上界处理，<b>不存在「不限制」</b>）
          *
          * <p>仅在模型未配置 {@code AiConfig#concurrency} 时生效；模型配了就以模型为准。</p>
+         *
+         * @since 4.3.0
          */
+        public Builder taskDefaultConcurrency(Integer taskDefaultConcurrency) {
+            options.setTaskDefaultConcurrency(taskDefaultConcurrency);
+            return this;
+        }
+
+        /**
+         * @deprecated 4.3.0 {@link #taskDefaultConcurrency(Integer)}
+         */
+        @Deprecated
         public Builder subagentDefaultConcurrency(Integer subagentDefaultConcurrency) {
-            options.setSubagentDefaultConcurrency(subagentDefaultConcurrency);
+            options.setTaskDefaultConcurrency(subagentDefaultConcurrency);
             return this;
         }
 

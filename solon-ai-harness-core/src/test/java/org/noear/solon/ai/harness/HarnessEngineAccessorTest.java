@@ -9,6 +9,7 @@ import org.noear.solon.ai.agent.session.InMemoryAgentSession;
 import org.noear.solon.ai.chat.ChatConfig;
 import org.noear.solon.ai.harness.agent.AgentDefinition;
 import org.noear.solon.ai.harness.agent.AgentManager;
+import org.noear.solon.ai.harness.agent.TaskTalent;
 import org.noear.solon.ai.harness.permission.PermissionBehavior;
 import org.noear.solon.ai.harness.session.SessionSelections;
 import org.noear.solon.ai.harness.permission.PermissionContext;
@@ -114,8 +115,8 @@ class HarnessEngineAccessorTest {
         assertEquals(5, e.getMcpRetries());
         e.setApiRetries(6);
         assertEquals(6, e.getApiRetries());
-        e.setSubagentDefaultConcurrency(2);
-        assertEquals(2, e.getSubagentDefaultConcurrency());
+        e.setTaskDefaultConcurrency(2);
+        assertEquals(2, e.getTaskDefaultConcurrency());
 
         // 后台任务连续自动唤醒上限：缺省 0（不限），运行期可改
         assertEquals(0, e.getTaskMaxConsecutiveWakes());
@@ -129,6 +130,7 @@ class HarnessEngineAccessorTest {
         // 旧名 @Deprecated 桥接：必须与新名同效
         e.setSubagentDefaultConcurrency(3);
         assertEquals(3, e.getSubagentDefaultConcurrency());
+        assertEquals(3, e.getTaskDefaultConcurrency(), "旧名桥接必须与新名同效");
 
         // 桥梁必须同步推送到执行者，否则只写 options 不生效
         assertEquals(3, e.getTaskTalent().getDefaultConcurrency());
@@ -145,7 +147,9 @@ class HarnessEngineAccessorTest {
         e.setHitlEnabled(true);
         assertTrue(e.isHitlEnabled());
         e.setSubagentEnabled(false);
-        assertFalse(e.isSubagentEnabled());
+        assertFalse(e.isTaskEnabled());
+        assertFalse(e.isSubagentEnabled(), "旧名桥接必须与新名同效");
+        assertFalse(e.getTaskTalent().isEnabled(), "总开关要下发到 TaskTalent");
         assertTrue(e.isTaskAsyncEnabled());
         e.setTaskAsyncEnabled(false);
         assertFalse(e.isTaskAsyncEnabled());
@@ -217,7 +221,7 @@ class HarnessEngineAccessorTest {
         assertEquals(128_000L, e.getCompressionDefaultContextLength());
         assertTrue(e.isSandboxEnabled());
         assertFalse(e.isHitlEnabled());
-        assertTrue(e.isSubagentEnabled());
+        assertTrue(e.isTaskEnabled());
         assertTrue(e.isTaskAsyncEnabled());
         assertFalse(e.isBashAsyncEnabled());
         assertEquals("/", e.getCommandPrefix());
@@ -225,7 +229,7 @@ class HarnessEngineAccessorTest {
         assertEquals(3, e.getApiRetries());
         assertEquals(3, e.getMcpRetries());
         assertEquals(3, e.getModelRetries());
-        assertEquals(5, e.getSubagentDefaultConcurrency());
+        assertEquals(TaskTalent.DEFAULT_CONCURRENCY, e.getTaskDefaultConcurrency());
         assertNull(e.getSystemPrompt());
         assertNull(e.getUserAgent());
         assertNull(e.getDefaultModel());
@@ -682,10 +686,11 @@ class HarnessEngineAccessorTest {
 
     /** 本类用例已覆盖的公开配置方法（用于上面的巡检比对） */
     private static final List<String> SWEEP_COVERED = Arrays.asList(
-            "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setSubagentDefaultConcurrency",
+            "setMaxTurns", "setModelRetries", "setMcpRetries", "setApiRetries", "setTaskDefaultConcurrency",
+            "setSubagentDefaultConcurrency" /* 旧名桥接 */,
             "setTaskMaxConsecutiveWakes" /* 连续自动唤醒上限 */,
             "setSandboxEnabled", "setSandboxAllowUserHome", "setSandboxSystemRestrict", "setIgnoreRules",
-            "setHitlEnabled", "setSubagentEnabled", "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
+            "setHitlEnabled", "setTaskEnabled", "setSubagentEnabled" /* 旧名桥接 */, "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setBashAsyncEnabled", "setSessionWindowSize",
             "setHistoryPolicy",
             "setCompressionThreshold", "setCompressionDefaultContextLength", "setSystemPrompt",
             "setCacheControl", "setHttpProxy", "setHttpCustomize", "addHttpCustomize",

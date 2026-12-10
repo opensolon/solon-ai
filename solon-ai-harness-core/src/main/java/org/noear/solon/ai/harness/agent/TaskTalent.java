@@ -453,7 +453,7 @@ public class TaskTalent extends AbsTalent {
      */
     public static int normalizeDefaultConcurrency(int value) {
         if (value < 0) {
-            throw new IllegalArgumentException("subagentDefaultConcurrency must be >= 0: " + value);
+            throw new IllegalArgumentException("taskDefaultConcurrency must be >= 0: " + value);
         }
 
         if (value == 0) {

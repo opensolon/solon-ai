@@ -1,7 +1,6 @@
 package org.noear.solon.ai.harness;
 
 import org.noear.solon.ai.harness.agent.ProjectRulesTalent;
-import org.noear.solon.ai.mount.source.InMemoryMountSource;
 import org.noear.solon.ai.agent.history.HistoryMode;
 import org.noear.solon.ai.agent.history.HistoryPolicies;
 import org.junit.jupiter.api.Test;
@@ -83,12 +82,12 @@ class HarnessOptionsAccessorTest {
         assertTrue(o.isSandboxAllowUserHome());
         assertFalse(o.isSandboxSystemRestrict());
         assertFalse(o.isHitlEnabled());
-        assertTrue(o.isSubagentEnabled());
+        assertTrue(o.isTaskEnabled());
         assertFalse(o.isBashAsyncEnabled());
         assertEquals(3, o.getApiRetries());
         assertEquals(3, o.getMcpRetries());
         assertEquals(3, o.getModelRetries());
-        assertEquals(5, o.getSubagentDefaultConcurrency());
+        assertEquals(TaskTalent.DEFAULT_CONCURRENCY, o.getTaskDefaultConcurrency());
         assertEquals("/", o.getCommandPrefix());
         assertEquals("@", o.getAgentPrefix());
         assertNotNull(o.getPermissionContext());
@@ -153,9 +152,9 @@ class HarnessOptionsAccessorTest {
         o.setHitlEnabled(null);
         assertTrue(o.isHitlEnabled());
 
-        o.setSubagentEnabled(false);
-        o.setSubagentEnabled(null);
-        assertFalse(o.isSubagentEnabled());
+        o.setTaskEnabled(false);
+        o.setTaskEnabled(null);
+        assertFalse(o.isTaskEnabled());
         assertTrue(o.isTaskAsyncEnabled(), "后台子代理任务缺省开启");
         o.setTaskAsyncEnabled(false);
         o.setTaskAsyncEnabled(null);
@@ -194,22 +193,22 @@ class HarnessOptionsAccessorTest {
         assertEquals(9, o.getModelRetries());
 
         // 0 = 未设置：归一为缺省 5，不再表示「不限制」（否则线程数/上游 QPS 会退化为只受任务数约束）
-        o.setSubagentDefaultConcurrency(0);
-        assertEquals(TaskTalent.DEFAULT_CONCURRENCY, o.getSubagentDefaultConcurrency(),
+        o.setTaskDefaultConcurrency(0);
+        assertEquals(TaskTalent.DEFAULT_CONCURRENCY, o.getTaskDefaultConcurrency(),
                 "0 = 未设置，必须归一为缺省值");
-        o.setSubagentDefaultConcurrency(null);
-        assertEquals(TaskTalent.DEFAULT_CONCURRENCY, o.getSubagentDefaultConcurrency(), "null 不应覆盖已有值");
+        o.setTaskDefaultConcurrency(null);
+        assertEquals(TaskTalent.DEFAULT_CONCURRENCY, o.getTaskDefaultConcurrency(), "null 不应覆盖已有值");
     }
 
     /** 默认并发上限恒为有限正整数：0 当未设置、超上界靠上界、负数报错，不存在「不限制」。 */
     @Test
-    void subagentDefaultConcurrencyIsAlwaysBounded() {
+    void taskDefaultConcurrencyIsAlwaysBounded() {
         HarnessOptions o = fresh();
 
-        o.setSubagentDefaultConcurrency(TaskTalent.MAX_CONCURRENCY + 5);
-        assertEquals(TaskTalent.MAX_CONCURRENCY, o.getSubagentDefaultConcurrency(), "超上界按上界处理");
+        o.setTaskDefaultConcurrency(TaskTalent.MAX_CONCURRENCY + 5);
+        assertEquals(TaskTalent.MAX_CONCURRENCY, o.getTaskDefaultConcurrency(), "超上界按上界处理");
 
-        assertThrows(IllegalArgumentException.class, () -> o.setSubagentDefaultConcurrency(-1));
+        assertThrows(IllegalArgumentException.class, () -> o.setTaskDefaultConcurrency(-1));
     }
 
     @Test
@@ -461,9 +460,9 @@ class HarnessOptionsAccessorTest {
                 "setCompressionDefaultContextLength",
                 "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
-                "setSubagentEnabled", "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled", "setProjectRulesMaxBytes",
+                "setTaskEnabled", "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled", "setProjectRulesMaxBytes",
                 "setBashAsyncEnabled", "setApiRetries", "setMcpRetries",
-                "setModelRetries", "setSubagentDefaultConcurrency", "setCacheControl",
+                "setModelRetries", "setTaskDefaultConcurrency", "setCacheControl",
                 "setCommandPrefix", "setAgentPrefix", "setDefaultModel", "setLocale",
                 "setSessionProvider", "setCompressionInterceptor", "setStopLoopInterceptor",
                 "setHitlInterceptor", "setStateSource",

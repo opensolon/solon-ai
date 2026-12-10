@@ -235,7 +235,7 @@ public class AgentFactory {
             }
             case "subagent":
             case "task": {
-                engine.getTaskTalent().setEnabled(engine.isSubagentEnabled());
+                engine.getTaskTalent().setEnabled(engine.isTaskEnabled());
 
                 builder.defaultTalentAdd(engine.getTaskTalent());
                 // 后台子任务（task_start）跟着这一轮走：每次运行开始与结束时收尾

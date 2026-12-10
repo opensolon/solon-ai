@@ -338,13 +338,28 @@ public class TaskTalentSchedulingTest {
 
     /** 关闭后台任务与子代理总开关互不干扰：总开关关闭时 TaskTalent 整体不可用 */
     @Test
-    @SuppressWarnings("deprecation")
-    public void asyncSwitchIndependentOfSubagentSwitch(@org.junit.jupiter.api.io.TempDir Path workspace) {
+    public void asyncSwitchIndependentOfTaskSwitch(@org.junit.jupiter.api.io.TempDir Path workspace) {
         HarnessEngine engine = engine(workspace);
         engine.setTaskAsyncEnabled(false);
         assertTrue(engine.getTaskTalent().isEnabled(), "只关后台任务时子代理仍可用");
-        engine.setSubagentEnabled(false);
+        engine.setTaskEnabled(false);
         assertFalse(engine.getTaskTalent().isEnabled());
+        assertFalse(engine.isTaskEnabled());
+    }
+
+    /** 旧名（4.2.0 已发布）标弃用但仍须同效 */
+    @Test
+    @SuppressWarnings("deprecation")
+    public void deprecatedSubagentSwitchBehavesLikeTaskSwitch(@org.junit.jupiter.api.io.TempDir Path workspace) {
+        HarnessEngine engine = engine(workspace);
+        engine.setSubagentEnabled(false);
+        assertFalse(engine.isTaskEnabled(), "旧名桥接与新名同效");
+        assertFalse(engine.isSubagentEnabled());
+        assertFalse(engine.getTaskTalent().isEnabled());
+
+        engine.setSubagentEnabled(true);
+        assertTrue(engine.isTaskEnabled());
+        assertTrue(engine.getTaskTalent().isEnabled());
     }
 
     private static String names(TaskTalent talent) {
@@ -384,6 +399,6 @@ public class TaskTalentSchedulingTest {
         HarnessEngine engine = engine(workspace);
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> engine.setSubagentDefaultConcurrency(-1));
+                () -> engine.setTaskDefaultConcurrency(-1));
     }
 }

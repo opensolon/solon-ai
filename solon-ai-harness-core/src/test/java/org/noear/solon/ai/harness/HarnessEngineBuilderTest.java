@@ -80,13 +80,13 @@ class HarnessEngineBuilderTest {
                 .sandboxAllowUserHome(false)
                 .sandboxSystemRestrict(true)
                 .hitlEnabled(true)
-                .subagentEnabled(false)
+                .taskEnabled(false)
                 .taskAsyncEnabled(false)
                 .bashAsyncEnabled(true)
                 .apiRetries(1)
                 .mcpRetries(2)
                 .modelRetries(3)
-                .subagentDefaultConcurrency(4)
+                .taskDefaultConcurrency(4)
                 .commandPrefix("::")
                 .agentPrefix("#")
                 .build();
@@ -101,19 +101,38 @@ class HarnessEngineBuilderTest {
         assertFalse(e.isSandboxEnabled());
         assertTrue(e.isSandboxSystemRestrict());
         assertTrue(e.isHitlEnabled());
-        assertFalse(e.isSubagentEnabled());
+        assertFalse(e.isTaskEnabled());
         assertFalse(e.isTaskAsyncEnabled());
         // Builder 只写 options，构造函数必须把它推送到执行者
         assertFalse(e.getTaskTalent().isAsyncEnabled());
+        // 总开关同样不能只写 options
+        assertFalse(e.getTaskTalent().isEnabled());
         assertTrue(e.isBashAsyncEnabled());
         assertEquals(1, e.getApiRetries());
         assertEquals(2, e.getMcpRetries());
         assertEquals(3, e.getModelRetries());
-        assertEquals(4, e.getSubagentDefaultConcurrency());
+        assertEquals(4, e.getTaskDefaultConcurrency());
         // Builder 只写 options，构造函数必须把它推送到执行者
         assertEquals(4, e.getTaskTalent().getDefaultConcurrency());
         assertEquals("::", e.getCommandPrefix());
         assertEquals("#", e.getAgentPrefix());
+    }
+
+    /** 旧 Builder 名（4.2.0 已发布）标弃用但仍须同效，否则下游只升版本不改代码就失效 */
+    @Test
+    @SuppressWarnings("deprecation")
+    void deprecatedBuilderNamesBehaveLikeTaskNames() {
+        HarnessEngine e = builder()
+                .subagentEnabled(false)
+                .subagentDefaultConcurrency(7)
+                .build();
+
+        assertFalse(e.isTaskEnabled());
+        assertFalse(e.isSubagentEnabled(), "旧名 getter 与新名同效");
+        assertFalse(e.getTaskTalent().isEnabled());
+        assertEquals(7, e.getTaskDefaultConcurrency());
+        assertEquals(7, e.getSubagentDefaultConcurrency(), "旧名 getter 与新名同效");
+        assertEquals(7, e.getTaskTalent().getDefaultConcurrency());
     }
 
     @Test

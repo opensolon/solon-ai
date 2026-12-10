@@ -105,9 +105,16 @@ class HarnessOptions implements NonSerializable {
     private volatile boolean hitlEnabled = false;
     private volatile PermissionContext permissionContext = PermissionContext.create();
     private final Object permissionLock = new Object();
-    private volatile boolean subagentEnabled = true;
-    // 后台子代理任务（task_start / task_wait / task_stop；关闭后只留同步的 task）
+
+    // ========== 子代理任务（task / task_start / task_wait / task_stop） ==========
+    // 总开关（关闭后不装配任何 task 系工具；框架层是合法开关，是否允许关由宿主决定）
+    private volatile boolean taskEnabled = true;
+    // 异步开关（task_start / task_wait / task_stop；关闭后只留同步的 task）
     private volatile boolean taskAsyncEnabled = true;
+    // 默认并发上限（0 = 未设置取默认 5，上界 TaskTalent.MAX_CONCURRENCY，不存在「不限制」）
+    private volatile int taskDefaultConcurrency = TaskTalent.DEFAULT_CONCURRENCY;
+
+    // ========== 技能与项目规范 ==========
     // 技能自动发现（关闭后未选择技能时不提供技能，见 SkillTalent#discoveryEnabled）
     private volatile boolean skillDiscoveryEnabled = true;
     // 项目规范（AGENTS.md 项目说明，与权限规则无关）
@@ -115,6 +122,8 @@ class HarnessOptions implements NonSerializable {
     // 项目规范的附加来源（宿主注册：用户级、工具专属目录）与一次注入的总预算
     private final List<ProjectRulesSource> projectRulesSources = new CopyOnWriteArrayList<>();
     private volatile int projectRulesMaxBytes = ProjectRulesTalent.DEFAULT_MAX_BYTES;
+
+    // ========== 终端 ==========
     private volatile boolean bashAsyncEnabled = false;
 
     // ========== 多租户 / 服务端 ==========
@@ -145,13 +154,6 @@ class HarnessOptions implements NonSerializable {
     private volatile int apiRetries = 3;
     private volatile int mcpRetries = 3;
     private volatile int modelRetries = 3;
-
-    // ========== 并行任务控制 ==========
-
-    /**
-     * 子代理任务默认并发上限。
-     */
-    private volatile int subagentDefaultConcurrency = 5;
 
     // ========== 缓存控制 ==========
     private volatile CacheControl cacheControl;
@@ -443,8 +445,8 @@ class HarnessOptions implements NonSerializable {
         }
     }
 
-    boolean isSubagentEnabled() {
-        return subagentEnabled;
+    boolean isTaskEnabled() {
+        return taskEnabled;
     }
 
     boolean isProjectRulesEnabled() {
@@ -471,9 +473,9 @@ class HarnessOptions implements NonSerializable {
         }
     }
 
-    void setSubagentEnabled(Boolean subagentEnabled) {
-        if (subagentEnabled != null) {
-            this.subagentEnabled = subagentEnabled;
+    void setTaskEnabled(Boolean taskEnabled) {
+        if (taskEnabled != null) {
+            this.taskEnabled = taskEnabled;
         }
     }
 
@@ -503,18 +505,18 @@ class HarnessOptions implements NonSerializable {
      * <p>恒为有限正整数：0 被解释为「未设置」（与 {@code contextLength} 同理），
      * 本项不提供「不限制」。</p>
      */
-    int getSubagentDefaultConcurrency() {
-        return subagentDefaultConcurrency;
+    int getTaskDefaultConcurrency() {
+        return taskDefaultConcurrency;
     }
 
     /**
-     * @param subagentDefaultConcurrency 子代理任务默认并发上限；{@code 0} = 未设（取默认 5），
+     * @param taskDefaultConcurrency 子代理任务默认并发上限；{@code 0} = 未设（取默认 5），
      *                                   上界 {@link TaskTalent#MAX_CONCURRENCY}，<b>不存在「0 = 不限制」</b>
      * @throws IllegalArgumentException 传入负数
      */
-    void setSubagentDefaultConcurrency(Integer subagentDefaultConcurrency) {
-        if (subagentDefaultConcurrency != null) {
-            this.subagentDefaultConcurrency = TaskTalent.normalizeDefaultConcurrency(subagentDefaultConcurrency);
+    void setTaskDefaultConcurrency(Integer taskDefaultConcurrency) {
+        if (taskDefaultConcurrency != null) {
+            this.taskDefaultConcurrency = TaskTalent.normalizeDefaultConcurrency(taskDefaultConcurrency);
         }
     }
 

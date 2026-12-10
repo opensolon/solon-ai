@@ -243,7 +243,14 @@ class HarnessStructureGuardTest {
             // 4.2.0 已发布：4.3.0 记忆改为扩展（solon-ai-harness-memory），此名保留但不装配任何东西
             "ToolName.java#TOOL_MEMORY(",
             // 4.2.0 已发布：4.3.0 去掉 CODE.md 机制（不再依赖 solon-ai-talent-code），此名保留但不装配任何东西
-            "ToolName.java#TOOL_CODE(");
+            "ToolName.java#TOOL_CODE(",
+            // 4.2.0 已发布：4.3.0 子代理开关与并发上限改名到 task 系，旧名保留为桥接
+            "HarnessEngine.java#public boolean isSubagentEnabled(",
+            "HarnessEngine.java#public void setSubagentEnabled(Boolean ",
+            "HarnessEngine.java#public int getSubagentDefaultConcurrency(",
+            "HarnessEngine.java#public void setSubagentDefaultConcurrency(Integer ",
+            "HarnessEngine.java#public Builder subagentEnabled(Boolean ",
+            "HarnessEngine.java#public Builder subagentDefaultConcurrency(Integer ");
 
     @Test
     void noDeprecatedInMainCode() throws IOException {

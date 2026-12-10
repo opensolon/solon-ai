@@ -1129,7 +1129,7 @@ public class TaskTalentBackgroundTest {
         InputOutcome hold = null;
         try {
             HarnessEngine engine = build(engineBuilder(new ConcurrentHashMap<>())
-                    .subagentDefaultConcurrency(1).taskExecutor(children).taskMaxConsecutiveWakes(1)
+                    .taskDefaultConcurrency(1).taskExecutor(children).taskMaxConsecutiveWakes(1)
                     .extensionAdd(new HarnessExtension() {
                         @Override
                         public void onRequestAssemble(HarnessEngine engine, String agentName, boolean isDelegated, ReActOptionsAmend options) {

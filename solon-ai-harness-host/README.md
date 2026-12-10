@@ -909,7 +909,7 @@ final class TaskAwareSink implements HostSink {
 
 要点：
 - 跨轮存活的任务在用户停止时照常停下；`/clear` 会先停掉并等子代理退出再清空；还有任务在跑时 `closeSession` 返回 false（§7.2）。进程重启不恢复运行中的任务（进度在子会话里，模型可凭 `task_id` 接着做）。
-- 同一会话同键通知在待派发阶段合并；连续通知轮默认不设上限，可在引擎配置 `taskMaxConsecutiveWakes(n)` 限制（`0` 表示不限，运行期用 `engine.setTaskMaxConsecutiveWakes(n)`）。达到上限时不开轮，`HarnessHost` 在自己的执行器上（套 `wrap`）回调 `HostSink#taskHeld(tenant, sessionId, report)`：宿主据此把任务卡标为完成并提示「结果将在用户下次发消息时交给模型」。只对本宿主认领的会话回调；同一批结果可能随新完成的任务多次回调；缺省实现只记 info 日志。任务并发上限仍由模型 `concurrency` 或 `subagentDefaultConcurrency` 控制。
+- 同一会话同键通知在待派发阶段合并；连续通知轮默认不设上限，可在引擎配置 `taskMaxConsecutiveWakes(n)` 限制（`0` 表示不限，运行期用 `engine.setTaskMaxConsecutiveWakes(n)`）。达到上限时不开轮，`HarnessHost` 在自己的执行器上（套 `wrap`）回调 `HostSink#taskHeld(tenant, sessionId, report)`：宿主据此把任务卡标为完成并提示「结果将在用户下次发消息时交给模型」。只对本宿主认领的会话回调；同一批结果可能随新完成的任务多次回调；缺省实现只记 info 日志。任务并发上限仍由模型 `concurrency` 或 `taskDefaultConcurrency` 控制。
 - 引擎侧的完整规则（通知内容、`META_TASK_REPORT`、生命周期）见 harness-core README §6.3。
 
 ---
