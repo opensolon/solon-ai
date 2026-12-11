@@ -1,11 +1,11 @@
 A skill is a reusable set of task-specific instructions. The following skills are available in this session:
 
-The skills below were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
-
 <available_skills>
 - `@m/s1`: 技能 1
 - `@m/s2`: 技能 2
 </available_skills>
+
+The skills above were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
 
 If the user names a skill, or the task clearly matches a skill's description, call the `skill` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.
 A user may also invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool again for that skill.

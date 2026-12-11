@@ -1,0 +1,1 @@
+In this message the user named these skills with `$`: `@m/s2`. Before starting, load them with `skill` (skip any whose <skill_content> is already present), then follow their instructions.

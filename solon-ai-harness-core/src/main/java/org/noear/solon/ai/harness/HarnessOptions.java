@@ -114,7 +114,7 @@ class HarnessOptions implements NonSerializable {
     private volatile int taskDefaultConcurrency = TaskTalent.DEFAULT_CONCURRENCY;
 
     // ========== 技能与项目规范 ==========
-    // 技能自动发现（关闭后未选择技能时不提供技能，见 SkillTalent#discoveryEnabled）
+    // 技能自动发现（关闭后未选择技能时不列技能清单；技能工具与用户 $ 点名仍有效，见 SkillTalent#discoveryEnabled）
     private volatile boolean skillDiscoveryEnabled = true;
     // 项目规范（AGENTS.md 项目说明，与权限规则无关）
     private volatile boolean projectRulesEnabled = true;

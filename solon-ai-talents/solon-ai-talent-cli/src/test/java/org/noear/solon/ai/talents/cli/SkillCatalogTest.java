@@ -8,6 +8,7 @@ import org.noear.solon.ai.mount.catalog.SkillCatalog;
 import org.noear.solon.ai.mount.catalog.SkillContent;
 import org.noear.solon.ai.mount.source.FileMountSource;
 
+import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.ToolResult;
 
 import java.nio.charset.StandardCharsets;
@@ -54,6 +55,41 @@ class SkillCatalogTest {
         assertTrue(talent.skill("@first/demo", null, null).isError(), "禁用的技能加载不了");
         catalog.allowSkill("@first/demo");
         assertNotNull(catalog.readContent("@first/demo"));
+    }
+
+    @Test
+    void ambiguousShortNameSelectionIsPreloadedLikeTheList() throws Exception {
+        Files.createDirectories(root.resolve("first/demo"));
+        Files.createDirectories(root.resolve("second/demo"));
+        Files.write(root.resolve("first/demo/SKILL.md"), "# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("second/demo/SKILL.md"), "# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
+        MountManager manager = new MountManager(root.toString());
+        manager.register(Mount.builder().alias("@first").type(MountType.SKILLS)
+                .source(FileMountSource.of(root.resolve("first"))).build());
+        manager.register(Mount.builder().alias("@second").type(MountType.SKILLS)
+                .source(FileMountSource.of(root.resolve("second"))).build());
+        SkillTalent talent = new SkillTalent(new DefaultSkillCatalog(manager)).preloadCharLimit(12000);
+
+        // 智能体声明里写短名 demo：清单列出两个，预加载也要是这两个（原来按名字读取，重名时静默跳过）
+        Prompt prompt = Prompt.of("hi");
+        SkillTalent.putSelected(prompt, Collections.singletonList("demo"));
+        String instruction = talent.getInstruction(prompt);
+        assertTrue(instruction.contains("- `@first/demo`:") && instruction.contains("- `@second/demo`:"), instruction);
+        assertTrue(instruction.contains("First body") && instruction.contains("Second body"), instruction);
+    }
+
+    @Test
+    void ampersandInNameIsNotEscapedSoItCanBeCopied() throws Exception {
+        Files.createDirectories(root.resolve("pool/r&d"));
+        Files.write(root.resolve("pool/r&d/SKILL.md"), "---\ndescription: a & b\n---\n\nRD body".getBytes(StandardCharsets.UTF_8));
+        MountManager manager = new MountManager(root.toString());
+        manager.register(Mount.builder().alias("@pool").type(MountType.SKILLS)
+                .source(FileMountSource.of(root.resolve("pool"))).build());
+        SkillTalent talent = new SkillTalent(new DefaultSkillCatalog(manager));
+
+        String instruction = talent.getInstruction(null);
+        assertTrue(instruction.contains("- `r&d`: a &amp; b"), "名字不转义 &，描述照常转义：" + instruction);
+        assertTrue(talent.skill("r&d", null, null).getContent().contains("RD body"), "照抄清单里的名字能加载");
     }
 
     @Test

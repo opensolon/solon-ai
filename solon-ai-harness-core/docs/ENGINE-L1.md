@@ -139,7 +139,7 @@ HarnessInput.of(session, "用那个技能查一下订单表")
 
 生效方式不是「过滤掉工具」，而是两层：
 
-1. **收窄视野**：`SkillTalent` 的清单（`<available_skills>`）跟着变，并在清单前提示「这些技能是为本次对话选定的，动手前先加载」；`McpGatewayTalent` 的模式按**收窄后**的工具数重新分档——只勾一个服务时工具数通常 ≤ `fullThreshold`，于是自动落入 FULL 模式，模型拿到完整 schema 直接调用，省掉 `search_tools → get_tool_detail → call_tool` 三跳。
+1. **收窄视野**：`SkillTalent` 的清单（`<available_skills>`）跟着变，并在清单后提示「以上技能是为本次对话选定的，动手前先加载」；`disable-model-invocation` 的技能被选中时也进清单（选定即点名）；`McpGatewayTalent` 的模式按**收窄后**的工具数重新分档——只勾一个服务时工具数通常 ≤ `fullThreshold`，于是自动落入 FULL 模式，模型拿到完整 schema 直接调用，省掉 `search_tools → get_tool_detail → call_tool` 三跳。
 2. **预加载正文（可选，4.3.0 起缺省关闭）**：`preloadCharLimit` 大于 0 时，选中的技能正文会拼进指令，省掉一次 `skill` 往返；超预算的技能跳过（仍在清单里，模型可自行加载）。缺省 0：预加载每一轮都占上下文，选中只收窄清单并提示模型动手前先加载，由模型按需加载一次。
 
 > **`skill` 工具故意不受视野限制**：被选技能的 `SKILL.md` 里引用另一个技能时，限制读取会直接断链。视野是「模型无需搜索就能看到什么」，不是权限边界。

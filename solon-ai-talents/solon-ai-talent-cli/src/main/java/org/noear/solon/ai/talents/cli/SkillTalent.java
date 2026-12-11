@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 import java.util.stream.Collectors;
 
 /**
@@ -46,7 +47,10 @@ import java.util.stream.Collectors;
  *       技能目录下的其它文件用文件工具按逻辑路径读取。</li>
  *   <li>技能清单只有一种形态（同 deepseek-harness）：{@code <available_skills>} 里每行 {@code - `名称`: 描述}，不分档、不搜索、不设总预算；
  *       名称能唯一定位时写短名，否则写完整标识；描述压成单行后按 {@link #catalogDescriptionMaxLength(int)} 截断。</li>
- *   <li>{@code disable-model-invocation: true} 的技能不进清单（模型不会自己想到用它），但用户点名时 {@code skill} 照常加载（同 opencode 的 {@code autoinvoke=false}）。</li>
+ *   <li>{@code disable-model-invocation: true} 的技能不进清单（模型不会自己想到用它），但用户点名时 {@code skill} 照常加载（同 opencode 的 {@code autoinvoke=false}）；
+ *       被选定时照常进清单（选定即点名）。</li>
+ *   <li>用户在消息里用 {@code $技能名} 点名的技能（同 Claude Code 消息里的 {@code /name}、pi 的 {@code /skill:name}）总是有效：
+ *       不受视野、自动发现开关、{@code disable-model-invocation} 影响，指令里明确列出并要求先加载；只有可用名单与禁用列表能挡住它。</li>
  * </ul>
  *
  * <p>宿主侧控制不进入模型协议：视野（{@link #CTX_SKILLS_SELECTED}，只收窄清单）、可用名单（{@link #CTX_SKILLS_ALLOWED}，
@@ -283,11 +287,12 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * 自动发现（缺省 true）：未指定技能选择时，是否把全部可用技能提供给模型。
+     * 自动发现（缺省 true）：未指定技能选择时，是否在指令里列出全部可用技能。
      *
-     * <p>关闭后，只有本轮有选择（输入 / 会话级选择、智能体声明的 {@code skills}、子代理继承的选择）时才提供技能；
-     * 没有选择时技能清单与技能工具都不出现。有选择时行为不变（仍是「视野」而不是权限，
-     * {@code skill} 可加载被选技能引用的其它技能）。运行中可热切换，下一轮生效。</p>
+     * <p>关闭后只影响清单：本轮有选择（输入 / 会话级选择、智能体声明的 {@code skills}、子代理继承的选择）时只列选中的，
+     * 没有选择时不列清单（模型不会自己想到用技能）。显式指定的技能始终有效：选中的照常列出，
+     * 用户用 {@code $技能名} 点名的照常提示加载，{@code skill} 工具照常提供（同 pi 的 {@code --no-skills}：
+     * 关闭的是发现，不是显式指定）。运行中可热切换，下一轮生效。</p>
      *
      * @since 4.3.0
      */
@@ -313,41 +318,52 @@ public class SkillTalent extends AbsTalent {
     @Override
     public String getInstruction(Prompt prompt) {
         List<String> selected = getSelected(prompt);
-        List<SkillDescriptor> listed = listed(availableSkills(selected, allowedOf(prompt)));
+        List<String> allowed = allowedOf(prompt);
+        List<SkillDescriptor> listed = listed(availableSkills(selected, allowed), selected);
+        List<SkillDescriptor> mentioned = mentionedSkills(prompt, allowed);
         Locale locale = AiI18n.localeOf(prompt);
         String preloaded = renderPreloaded(prompt);
 
-        if (listed.isEmpty() && preloaded.isEmpty()) {
+        if (listed.isEmpty() && mentioned.isEmpty() && preloaded.isEmpty()) {
             return null;
         }
 
-        // 结构同 deepseek-harness 的清单模板：引导语、清单、用法说明
-        StringBuilder sb = new StringBuilder();
+        // 结构同 deepseek-harness 的清单模板：引导语、清单、用法说明；之后是点名提示与预加载正文。各段之间空一行
+        List<String> parts = new ArrayList<>();
 
         if (listed.isEmpty() == false) {
-            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_HEAD)).append("\n\n");
+            parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_HEAD));
+            parts.add(renderList(listed));
             if (selected.isEmpty() == false) {
-                // 选定只收窄清单、不预加载时，告诉模型这是为本次对话选的，免得它判断「用不上」
-                sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_SELECTED)).append("\n\n");
+                // 选定只收窄清单、不预加载时，告诉模型这是为本次对话选的，免得它判断「用不上」（放在清单后，不打断「如下：」与清单）
+                parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_SELECTED));
             }
-            sb.append(renderList(listed)).append("\n\n");
         }
 
-        sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_GUIDE));
+        if (listed.isEmpty() == false || preloaded.isEmpty() == false) {
+            // 用法说明讲的是清单（只点名、没有清单时不需要）
+            parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_GUIDE));
+        }
+
+        if (mentioned.isEmpty() == false) {
+            // 用户在消息里点名的技能：不论是否在清单里（自动发现关闭、隐藏技能、视野外）都明确要求先加载
+            String names = mentioned.stream().map(s -> "`" + escapeName(catalogName(s)) + "`").collect(Collectors.joining(", "));
+            parts.add(CliI18n.fmt(locale, CliI18nKeys.SKILL_INSTRUCTION_MENTIONED, "names", names));
+        }
 
         if (preloaded.isEmpty() == false) {
-            sb.append("\n\n");
-            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_PRELOADED_TITLE)).append("\n\n");
-            sb.append(preloaded);
+            parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_PRELOADED_TITLE));
+            parts.add(preloaded);
         }
 
-        return sb.toString().trim();
+        return String.join("\n\n", parts).trim();
     }
 
     @Override
     public Collection<FunctionTool> getTools(Prompt prompt) {
-        // 有可加载的技能就提供工具：不进清单的技能（disable-model-invocation）用户点名时也要能加载
-        if (availableSkills(getSelected(prompt), allowedOf(prompt)).isEmpty()) {
+        // 有可加载的技能就提供工具（不看视野与自动发现开关）：用户点名的技能（隐藏的、清单外的）任何时候都要能加载
+        List<String> allowed = allowedOf(prompt);
+        if (skillCatalog.getDescriptors().stream().noneMatch(s -> skillCatalog.isAllowed(s) && isAllowedBy(s, allowed))) {
             return null;
         }
 
@@ -422,6 +438,48 @@ public class SkillTalent extends AbsTalent {
                 .collect(Collectors.toList());
     }
 
+    /** 用户消息里的技能点名：{@code $名字}，{@code $} 前是开头、空白或标点（{@code a$b}、{@code \\$x} 不算） */
+    private static final Pattern MENTION = Pattern.compile("(?<![\\p{L}\\p{N}_$\\\\])\\$([^\\s,，。；;:：、!?！？()\\[\\]{}'\"“”‘’<>`$]+)");
+
+    /**
+     * 本轮用户消息里用 {@code $名字} 点名、且可加载的技能（按出现顺序去重）。名字解析同 {@code skill} 工具：
+     * 完整标识、唯一短名；短名重名时可加载的都算。解析不到技能的 {@code $xxx}（如 {@code $HOME}、{@code $1}）忽略。
+     */
+    private List<SkillDescriptor> mentionedSkills(@Nullable Prompt prompt, @Nullable List<String> allowed) {
+        String text = prompt == null ? null : prompt.getUserContent();
+        if (text == null || text.indexOf('$') < 0) {
+            return Collections.emptyList();
+        }
+
+        Map<String, SkillDescriptor> found = new LinkedHashMap<>();
+        Matcher m = MENTION.matcher(text);
+        while (m.find()) {
+            String name = TRAILING_PUNCT.matcher(m.group(1)).replaceAll("");
+            if (name.isEmpty()) {
+                continue;
+            }
+
+            SkillDescriptor one = skillCatalog.getDescriptor(name);
+            if (one != null) {
+                if (skillCatalog.isAllowed(one) && isAllowedBy(one, allowed)) {
+                    found.putIfAbsent(one.getId(), one);
+                }
+                continue;
+            }
+
+            for (SkillDescriptor s : skillCatalog.getDescriptors()) {
+                if (name.equals(s.getName()) && skillCatalog.isAllowed(s) && isAllowedBy(s, allowed)) {
+                    found.putIfAbsent(s.getId(), s);
+                }
+            }
+        }
+
+        return new ArrayList<>(found.values());
+    }
+
+    /** 点名后紧跟的句末标点（{@code $demo.}、{@code $demo...}）不算名字 */
+    private static final Pattern TRAILING_PUNCT = Pattern.compile("[.。…]+$");
+
     /**
      * 未命中时重扫目录（同一个名字 {@link #MISS_REFRESH_INTERVAL_MS} 内最多一次）：返回是否真的重扫了
      */
@@ -462,8 +520,15 @@ public class SkillTalent extends AbsTalent {
                 .collect(Collectors.toList());
     }
 
-    /** 进清单的：允许模型主动调用的 */
-    private static List<SkillDescriptor> listed(List<SkillDescriptor> available) {
+    /**
+     * 进清单的技能。没有选定时只列允许模型主动调用的；有选定时可用技能就是选定的那些，全部列出：
+     * 选定（输入框技能选择器、会话级选择、智能体声明）是人的明确意图，相当于点名，
+     * {@code disable-model-invocation} 的技能也要让模型知道（否则选了等于没选）
+     */
+    private static List<SkillDescriptor> listed(List<SkillDescriptor> available, List<String> selected) {
+        if (selected.isEmpty() == false) {
+            return available;
+        }
         return available.stream().filter(SkillDescriptor::isModelInvocable).collect(Collectors.toList());
     }
 
@@ -529,21 +594,29 @@ public class SkillTalent extends AbsTalent {
         int maxLength = catalogDescriptionMaxLength;
         StringBuilder sb = new StringBuilder("<available_skills>\n");
         for (SkillDescriptor s : skills) {
-            sb.append("- `").append(escapeXml(catalogName(s))).append("`: ")
+            sb.append("- `").append(escapeName(catalogName(s))).append("`: ")
                     .append(escapeXml(catalogDescription(s.getDescription(), maxLength)))
                     .append('\n');
         }
         return sb.append("</available_skills>").toString();
     }
 
-    /**
-     * 清单里写的名字：短名能唯一定位到这个技能时写短名（省 token），否则写完整标识（短名重名时目录不按短名解析）。
-     * 与 {@code skill} 工具同一口径（都经目录按名称或标识查找），模型照抄就能加载。
-     */
     private String catalogName(SkillDescriptor s) {
+        return referenceName(skillCatalog, s);
+    }
+
+    /**
+     * 引用一个技能时该写的名字：短名经目录能唯一定位到这个技能时写短名（省 token），否则写完整标识
+     * （短名重名时目录不按短名解析；嵌套技能的名称可能被别的挂载标识截走）。
+     *
+     * <p>技能清单、宿主的 {@code $技能名} 补全都按它写，照抄给 {@code skill} 工具就能加载到同一个技能。</p>
+     *
+     * @since 4.3.0
+     */
+    public static String referenceName(SkillCatalog catalog, SkillDescriptor s) {
         String name = s.getName();
         if (name != null && name.isEmpty() == false && name.equals(s.getId()) == false) {
-            SkillDescriptor byName = skillCatalog.getDescriptor(name);
+            SkillDescriptor byName = catalog.getDescriptor(name);
             if (byName != null && s.getId().equals(byName.getId())) {
                 return name;
             }
@@ -561,31 +634,46 @@ public class SkillTalent extends AbsTalent {
         if (selected.isEmpty() || preloadCharLimit <= 0) {
             return "";
         }
-        List<String> allowed = allowedOf(prompt);
+        List<SkillDescriptor> available = availableSkills(selected, allowedOf(prompt));
 
         int remaining = preloadCharLimit;
         StringBuilder block = new StringBuilder();
         Set<String> done = new HashSet<>();
 
+        // 按选择的顺序（预算先给排在前面的），每个选择名与清单同口径匹配（短名重名时匹配到的都算，与清单一致）
         for (String name : selected) {
-            SkillContent content = skillCatalog.readContent(name);
-            if (content == null || isAllowedBy(content.getDescriptor(), allowed) == false
-                    || done.add(content.getDescriptor().getId()) == false) {
-                // 不存在（或越界、重复）的选择名忽略，不报错：一个过期技能名不应打死整轮对话
-                continue;
-            }
+            for (SkillDescriptor s : available) {
+                if (matchesSelected(s, Collections.singletonList(name)) == false || done.add(s.getId()) == false) {
+                    continue;
+                }
 
-            String text = content.getRenderedText().trim();
-            if (text.length() > remaining) {
-                // 超预算的跳过：它仍在清单里，模型可自行加载
-                continue;
-            }
+                SkillContent content = skillCatalog.readContent(s.getId());
+                if (content == null) {
+                    // 读取失败的忽略，不报错：一个坏技能不应打死整轮对话
+                    continue;
+                }
 
-            remaining -= text.length();
-            block.append(text).append("\n\n");
+                String text = content.getRenderedText().trim();
+                if (text.length() > remaining) {
+                    // 超预算的跳过：它仍在清单里，模型可自行加载
+                    continue;
+                }
+
+                remaining -= text.length();
+                block.append(text).append("\n\n");
+            }
         }
 
         return block.toString().trim();
+    }
+
+
+    /**
+     * 清单里的技能名只转义 {@code < >}（防止打开或关闭外层标签）；不转义 {@code &}：名字要被模型照抄去加载，
+     * 写成 {@code &amp;} 就对不上了（目录名里出现 {@code &} 并不罕见）
+     */
+    static String escapeName(String str) {
+        return str == null ? "" : str.replace("<", "&lt;").replace(">", "&gt;");
     }
 
     /** 转义元素文本里的 {@code & < >}（引号在元素文本里无需转义，转了只会多占 token） */

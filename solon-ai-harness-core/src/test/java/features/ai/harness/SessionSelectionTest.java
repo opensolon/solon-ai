@@ -160,6 +160,45 @@ class SessionSelectionTest {
         assertNull(engine.getSessionMcps(cleared));
     }
 
+    /**
+     * 端到端：同 Web 输入框技能选择器（回传完整标识，写成会话级选择），系统指令里的清单只剩选中的技能，
+     * 写出的名字照抄即可加载；{@code disable-model-invocation} 的技能被选中时也要进清单（选了不能等于没选）
+     */
+    @Test
+    void webSelectorFullIdsNarrowRenderedListIncludingHiddenSkill() throws Exception {
+        HarnessEngine engine = engine();
+        Path hidden = Files.createDirectories(workspace.resolve("skills/manual"));
+        Files.write(hidden.resolve("SKILL.md"), ("---\nname: manual\ndescription: manual skill\n"
+                + "disable-model-invocation: true\n---\n\n# manual\n\nbody of manual").getBytes(StandardCharsets.UTF_8));
+        engine.getSkillCatalog().refresh();
+        SkillTalent talent = engine.getSkillTalent();
+
+        // 没有选择：隐藏技能不进清单
+        AgentSession plain = engine.getSession("plain");
+        InputOutcome none = engine.handle(HarnessInput.of(plain, "hi"));
+        try {
+            String instruction = talent.getInstruction(none.getPrompt());
+            assertTrue(instruction.contains("- `alpha`: alpha skill"), instruction);
+            assertFalse(instruction.contains("manual"), instruction);
+        } finally {
+            none.discard();
+        }
+
+        AgentSession session = engine.getSession("web");
+        engine.setSessionSkills(session, Arrays.asList("@skills/alpha", "@skills/manual"));
+        InputOutcome outcome = engine.handle(HarnessInput.of(session, "hi"));
+        try {
+            assertEquals(Arrays.asList("@skills/alpha", "@skills/manual"), outcome.getSelectedSkills());
+            String instruction = talent.getInstruction(outcome.getPrompt());
+            assertTrue(instruction.contains("- `alpha`: alpha skill"), instruction);
+            assertTrue(instruction.contains("- `manual`: manual skill"), "选中的隐藏技能要进清单：" + instruction);
+            assertFalse(instruction.contains("`beta`"), "未选中的不进清单：" + instruction);
+            assertTrue(talent.skill("manual", null, null).getContent().contains("body of manual"));
+        } finally {
+            outcome.discard();
+        }
+    }
+
     // ---------------- fixtures ----------------
 
     private HarnessEngine engine() throws Exception {

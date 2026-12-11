@@ -86,13 +86,14 @@ class SkillTalentSelectionTest {
     }
 
     @Test
-    void unknownSelectionYieldsNoTalentAtAllInsteadOfFallingBackToAll() {
+    void unknownSelectionListsNothingInsteadOfFallingBackToAll() {
         SkillTalent talent = talent(0);
         Prompt prompt = selecting("@m/missing");
 
         // 空视图不得回退全量：否则"只勾了一个不存在的技能"会静默变成"全部可用"
         assertNull(talent.getInstruction(prompt));
-        assertNull(talent.getTools(prompt));
+        // 视野只收窄清单：工具仍在，用户点名的技能照样能加载
+        assertNotNull(talent.getTools(prompt));
     }
 
     @Test
@@ -155,11 +156,16 @@ class SkillTalentSelectionTest {
         FakeCatalog catalog = new FakeCatalog();
         catalog.add(new SkillDescriptor("@m/h", "h", "技能 H", "1.0", false), "H 的正文");
 
-        // 不预加载：没有清单也没有正文，指令不出现，但工具要在（用户写 $h 时模型能加载）
+        // 不预加载（缺省）：选定即点名，隐藏技能照常进清单并提示先加载，否则输入框技能选择器选了等于没选
         SkillTalent plain = new SkillTalent(catalog);
-        assertNull(plain.getInstruction(selecting("@m/h")));
+        String selectedOnly = plain.getInstruction(selecting("@m/h"));
+        assertNotNull(selectedOnly);
+        assertTrue(selectedOnly.contains("- `@m/h`: 技能 H"), selectedOnly);
+        assertTrue(selectedOnly.contains("以上技能是为本次对话选定的"), selectedOnly);
         assertNotNull(plain.getTools(selecting("@m/h")));
         assertFalse(plain.skill("h", null, null).isError());
+        // 没有选定时仍不进清单
+        assertFalse(plain.getInstruction(Prompt.of("hi")).contains("@m/h"));
 
         // 预加载：指令提到 skill 工具，工具也必须在
         SkillTalent preload = new SkillTalent(catalog).preloadCharLimit(12000);
@@ -174,8 +180,8 @@ class SkillTalentSelectionTest {
 
     @Test
     void selectionAddsLoadFirstHintOnlyWhenSelected() {
-        assertTrue(talent(0).getInstruction(selecting("@m/a")).contains("下列技能是为本次对话选定的"));
-        assertFalse(talent(0).getInstruction(Prompt.of("hi")).contains("下列技能是为本次对话选定的"));
+        assertTrue(talent(0).getInstruction(selecting("@m/a")).contains("以上技能是为本次对话选定的"));
+        assertFalse(talent(0).getInstruction(Prompt.of("hi")).contains("以上技能是为本次对话选定的"));
     }
 
     // ---------- 清单描述（同 deepseek-harness catalogDescription） ----------
@@ -297,13 +303,52 @@ class SkillTalentSelectionTest {
     }
 
     @Test
-    void discoveryEnabledOffWithoutSelectionProvidesNoSkills() {
+    void discoveryEnabledOffWithoutSelectionListsNothingButKeepsTool() {
         SkillTalent talent = talent(0).discoveryEnabled(false);
         Prompt prompt = Prompt.of("hi");
 
-        // 清单与技能工具一起消失
+        // 关闭的是发现：不列清单；技能工具仍在，用户点名的技能照样能加载（同 pi 的 --no-skills）
         assertNull(talent.getInstruction(prompt));
-        assertNull(talent.getTools(prompt));
+        assertNotNull(talent.getTools(prompt));
+        assertFalse(talent.skill("a", null, null).isError());
+    }
+
+    // ---------- 用户用 $名字 点名 ----------
+
+    @Test
+    void mentionIsAlwaysEffectiveEvenWithDiscoveryOff() {
+        SkillTalent talent = talent(0).discoveryEnabled(false);
+        Prompt prompt = Prompt.of("请用 $a 处理，顺便 echo $HOME 与 a$b、\\$b");
+
+        String instruction = talent.getInstruction(prompt);
+        assertNotNull(instruction, "点名的技能必须有效");
+        assertTrue(instruction.contains("用 `$` 点名了这些技能：`@m/a`。"), instruction);
+        assertFalse(instruction.contains("<available_skills>"), "自动发现关闭：不列清单：" + instruction);
+        assertFalse(instruction.contains("@m/b"), "$HOME、a$b、转义的 \\$b 都不算点名：" + instruction);
+        assertNotNull(talent.getTools(prompt));
+    }
+
+    @Test
+    void mentionCoversHiddenAndOutOfViewSkillsButNotOutOfAllowedList() {
+        FakeCatalog catalog = new FakeCatalog();
+        catalog.add(new SkillDescriptor("@m/h", "h", "技能 H", "1.0", false), "H 的正文");
+        SkillTalent talent = new SkillTalent(catalog);
+
+        // 隐藏技能、视野外（只选了 a）的技能被点名：都要求加载；全名、句末标点都能识别
+        Prompt prompt = selecting("@m/a");
+        prompt.addMessage("先 $h，再 $@m/b。");
+        String instruction = talent.getInstruction(prompt);
+        assertTrue(instruction.contains("点名了这些技能：`@m/h`, `@m/b`。"), instruction);
+
+        // 可用名单外的不算（不泄露名单外技能）；可用名单为空时也就没有工具
+        Prompt scoped = Prompt.of("先 $h，再 $b");
+        scoped.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList("@m/b"));
+        String scopedInstruction = talent.getInstruction(scoped);
+        assertTrue(scopedInstruction.contains("点名了这些技能：`@m/b`。"), scopedInstruction);
+        Prompt none = Prompt.of("$h");
+        none.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Collections.<String>emptyList());
+        assertNull(talent.getInstruction(none));
+        assertNull(talent.getTools(none));
     }
 
     @Test
