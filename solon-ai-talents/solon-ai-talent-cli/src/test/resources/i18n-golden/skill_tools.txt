@@ -1,0 +1,5 @@
+name: skill
+--- description ---
+当任务与某个技能的描述相符时，把该技能的专门指令与资源加载到当前对话。技能必须是技能清单里的，或是用户明确点名的。
+--- inputSchema ---
+{"type":"object","properties":{"name":{"type":"string","description":"技能清单里的技能标识（id），或用户明确点名的技能"}},"required":["name"]}

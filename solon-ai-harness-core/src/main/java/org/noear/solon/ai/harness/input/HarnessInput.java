@@ -594,7 +594,7 @@ public final class HarnessInput {
      * （定义里的 {@code skills}），都没有才不限制；调用但传空与不调用等价。
      * 选择只管本轮：下一条新消息不沿用（改会话级选择才能长期生效）；续流沿用被中断那一轮的选择。</p>
      *
-     * <p>选择是「视野」不是权限：模型仍可经 {@code skillread} 点名读取范围外的技能；强制边界用 {@link #scope}。</p>
+     * <p>选择是「视野」不是权限：模型仍可经 {@code skill} 点名加载范围外的技能；强制边界用 {@link #scope}。</p>
      *
      */
     public HarnessInput selectedSkill(@Nullable String... names) {

@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.harness.permission;
 
+import org.noear.solon.ai.talents.cli.SkillTalent;
 import org.noear.solon.ai.talents.cli.TerminalTalent;
 
 import java.util.ArrayList;
@@ -217,7 +218,8 @@ public class PermissionEngine {
         if ("*".equals(ruleToolName)) {
             return true;
         }
-        return ruleToolName.equalsIgnoreCase(toolName);
+        // 4.3.0 之前的技能工具名（skillread 等）写在规则里时按 skill 匹配
+        return SkillTalent.canonicalToolName(ruleToolName).equalsIgnoreCase(toolName);
     }
 
     /**

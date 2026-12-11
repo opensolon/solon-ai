@@ -23,6 +23,18 @@ public class PermissionEngineTest {
     // ========== 规则优先级 ==========
 
     @Test
+    public void testLegacySkillToolNameRuleMatchesSkill() {
+        // 4.3.0 之前的技能工具名写在规则里，按 skill 匹配（升级后规则不会静默失效）
+        PermissionContext ctx = PermissionContext.create()
+            .addRule(PermissionRule.deny("skillread"));
+
+        Assertions.assertEquals(PermissionBehavior.DENY,
+            engine.evaluate("skill", new HashMap<>(), ctx));
+        Assertions.assertNotEquals(PermissionBehavior.DENY,
+            engine.evaluate("read", new HashMap<>(), ctx));
+    }
+
+    @Test
     public void testDenyOverridesAllow() {
         PermissionContext ctx = PermissionContext.create()
             .addRule(PermissionRule.allow("bash"))

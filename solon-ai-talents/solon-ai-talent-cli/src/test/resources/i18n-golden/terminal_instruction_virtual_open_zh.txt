@@ -15,7 +15,7 @@
   - Node.js 命令: `node` (系统已预置变量 `$NODE`)
 - **路径规则**: 
   - **工作区（默认作用域）**: 目录「proj」（相对路径与 "." 的解析根）: 你的主目录，支持读写。所有文件查找（ls/glob/grep/read）与路径解析默认都以工作区为根，使用相对路径访问（如 `src/app.java`）。
-  - **挂载点（仅按需访问）**: 以 `@` 开头的逻辑路径（如 `@pool1/bin/tool/`）访问来源。见下方挂载点清单。**仅当用户的提示词中明确提及了具体的挂载点名时**（如 `@global-skills`、`@workspace-agents`），才去对应挂载点下查找。
+  - **挂载点（仅按需访问）**: 以 `@` 开头的逻辑路径（如 `@pool1/bin/tool/`）访问来源。见下方挂载点清单。**仅当用户的提示词中明确提及了具体的挂载点名时**（如 `@global-skills`、`@workspace-agents`），才去对应挂载点下查找。例外：已加载技能给出的路径（技能根目录下的文件）可直接访问。
 
 <mount_list>
   <mount alias="@vm" type="FILES" writeable="false" shell="false" scheme="mem" />

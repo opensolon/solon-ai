@@ -6,32 +6,15 @@
 skill.description: |-
   技能管理器。支持从本地或挂载点发现并加载技能 (SKILL.md)。
 skill.instruction.head: |-
-  优先使用合适的技能解决问题。**注意：在执行任务中，请务必通过 `skillread` 读取或回顾规约。**
+  技能为特定任务提供专门的指令与工作流。
+  当任务与某个技能的描述相符时，用 `skill` 工具加载它。
+  用户也可能直接选定技能，这时它的指令会以 <skill_content> 块出现，与 `skill` 工具返回的格式相同。<skill_content> 已经出现的技能（你加载过的或用户提供的）不需要再加载。
+skill.instruction.selected: |-
+  下列技能是为本次对话选定的（由用户或当前智能体指定）。动手前先用 `skill` 加载与任务相关的那些。
 skill.instruction.preloaded_title: |-
-  ### 已选技能（正文已预加载，无需再次 skillread）
-skill.instruction.title: |-
-  ## 技能库执行规约 (当前可用技能: {total})
-skill.instruction.summary: |-
-  ### 运行模式: 摘要发现
-  请审阅下方技能清单。若某个技能匹配当前需求，请调用 `skillread` 获取具体执行规约与工具参数：
-skill.instruction.list: |-
-  ### 运行模式: 路径导航
-  当前技能较多，仅展示路径索引（没有描述）。请推断功能并调用 `skillread`。如果不确定，请调用 `skilllist` 查看各技能的描述：
-skill.instruction.search: |-
-  ### 运行模式: 动态发现
-  由于技能库规模较大。**禁止猜测路径**。你必须先通过 `skillsearch` 检索关键字，确认 name 后再调用 `skillread` 读取。
-skill.list.empty: |-
-  当前没有可用的技能。
-skill.list.too_many: |-
-  Error: 当前技能库规模较大 ({count})，禁止全量列出。请使用 `skillsearch` 配合关键字定位。
-skill.list.title: |-
-  可用技能列表：
-skill.search.none: |-
-  未找到匹配技能。
-skill.read.invalid: |-
-  Error: {name} 不是有效的技能目录 (缺少 SKILL.md)
-skill.refresh.ok: |-
-  技能库已刷新，当前可用技能数：{count}
+  用户选定的技能（已加载）：
+skill.load.failed: |-
+  无法加载技能 {name}
 
 # ======== TerminalTalent：描述与指令 ========
 terminal.description: |-
@@ -86,7 +69,7 @@ terminal.instruction.workspace: |-
 terminal.instruction.workspace_name: |-
   : 目录「{name}」（相对路径与 "." 的解析根）
 terminal.instruction.mounts: |-
-  - **挂载点（仅按需访问）**: 以 `@` 开头的逻辑路径（如 `@pool1/bin/tool/`）访问来源。见下方挂载点清单。**仅当用户的提示词中明确提及了具体的挂载点名时**（如 `@global-skills`、`@workspace-agents`），才去对应挂载点下查找。
+  - **挂载点（仅按需访问）**: 以 `@` 开头的逻辑路径（如 `@pool1/bin/tool/`）访问来源。见下方挂载点清单。**仅当用户的提示词中明确提及了具体的挂载点名时**（如 `@global-skills`、`@workspace-agents`），才去对应挂载点下查找。例外：已加载技能给出的路径（技能根目录下的文件）可直接访问。
 terminal.instruction.security_sandbox_mounts: |-
   - **安全级别**: 沙盒模式已开启。严禁使用绝对路径。仅限相对路径 (如 `src/app.java`) 或逻辑路径 (`@pool1/src/app.java`)。
 terminal.instruction.security_sandbox: |-

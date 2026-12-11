@@ -37,7 +37,7 @@ public class CliI18nScenarioTest {
             //__locale 为 null 时按默认语言
             GoldenFiles.verify("terminal_validate_empty_en", terminal.validateCommand(""));
             GoldenFiles.verify("terminal_read_missing_en", terminal.read("nope.txt", null, null, null, null).getContent());
-            GoldenFiles.verify("skill_search_none_en", skill.skillsearch("none", null, null, null));
+            GoldenFiles.verify("skill_load_missing_en", skill.skill("nope", null, null).getContent());
 
             //向上抛出的权限异常：未绑定语言时用默认语言
             SecurityException e = Assertions.assertThrows(SecurityException.class,

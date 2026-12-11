@@ -19,6 +19,7 @@ import org.noear.solon.ai.annotation.ToolMapping;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.talent.AbsTalent;
 import org.noear.solon.ai.chat.tool.FunctionTool;
+import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.i18n.AiI18n;
 import org.noear.solon.ai.mount.catalog.SkillCatalog;
 import org.noear.solon.ai.mount.catalog.SkillContent;
@@ -30,20 +31,53 @@ import org.noear.solon.lang.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 技能管理器
+ * 技能管理器（模型侧协议对齐 opencode）
  *
- * 支持三阶段模式自动切换（每个模式的阈值以模式命名，不超过它就用这个模式）：
- * 1. SUMMARY: 数量 <= summaryThreshold。展示带描述的技能清单。
- * 2. LIST: 数量 <= listThreshold。仅展示技能路径索引。
- * 3. SEARCH: 其余（最后一档，没有阈值）。强制搜索模式。
+ * <ul>
+ *   <li>只提供一个工具 {@code skill(name)}：加载技能正文（{@code <skill_content>}，见 {@code DefaultSkillCatalog}）；
+ *       技能目录下的其它文件用文件工具按逻辑路径读取。</li>
+ *   <li>技能清单只有一种形态：指令里的 {@code <available_skills>}（标识 + 名称 + 描述），不分档、不搜索。</li>
+ *   <li>{@code disable-model-invocation: true} 的技能不进清单（模型不会自己想到用它），但用户点名时 {@code skill} 照常加载（同 opencode 的 {@code autoinvoke=false}）。</li>
+ * </ul>
+ *
+ * <p>宿主侧控制不进入模型协议：视野（{@link #CTX_SKILLS_SELECTED}，只收窄清单）、可用名单（{@link #CTX_SKILLS_ALLOWED}，
+ * 强制边界）、自动发现开关（{@link #discoveryEnabled(boolean)}）、选定技能预加载（{@link #preloadCharLimit(int)}，缺省关闭）。</p>
  */
 public class SkillTalent extends AbsTalent {
     private static final Logger LOG = LoggerFactory.getLogger(SkillTalent.class);
+
+    /**
+     * 技能工具名
+     *
+     * @since 4.3.0
+     */
+    public static final String TOOL_SKILL = "skill";
+
+    /**
+     * 4.3.0 之前的技能工具名（已合并为 {@link #TOOL_SKILL}）：代理定义、作用域与权限规则里写了旧名时按 {@code skill} 处理
+     *
+     * @since 4.3.0
+     */
+    public static final List<String> LEGACY_TOOLS = Collections.unmodifiableList(
+            Arrays.asList("skillread", "skilllist", "skillsearch", "skillrefresh"));
+
+    /**
+     * 工具名归一：旧的技能工具名归为 {@link #TOOL_SKILL}，其它原样返回
+     *
+     * @since 4.3.0
+     */
+    public static String canonicalToolName(String toolName) {
+        return toolName != null && LEGACY_TOOLS.contains(toolName.toLowerCase(Locale.ROOT)) ? TOOL_SKILL : toolName;
+    }
 
     public final static String CTX_SKILLS_SELECTED = "_skills_selected";
     public static List<String> getSelected(Prompt prompt) {
@@ -104,7 +138,7 @@ public class SkillTalent extends AbsTalent {
 
     /**
      * 技能工具的可用名单（值为 {@code List<String>}，与「视野」不同）：键存在时，
-     * skilllist / skillsearch / skillread 及系统提示里的清单与预加载只认名单内的技能；
+     * {@code skill} 工具及系统提示里的清单与预加载只认名单内的技能；
      * 空名单表示全部禁止，越界按「不存在」处理。由宿主的请求级作用域写入。
      *
      * <p>只约束技能工具：技能挂载点仍可经文件工具或 bash 访问。需要文件级隔离时，
@@ -126,25 +160,44 @@ public class SkillTalent extends AbsTalent {
     }
 
 
+    /**
+     * 未命中重扫目录的最短间隔（毫秒，按名字计）：模型反复写错名字时不反复全量扫描（远程挂载还要走网络）
+     */
+    static final long MISS_REFRESH_INTERVAL_MS = 30_000L;
+    /** 清单里单条描述的上限（字符，与 deepseek-harness 一致）：先把连续空白压成空格再截断 */
+    static final int DESCRIPTION_MAX_CHARS = 500;
+    /**
+     * 缺省的清单预算（字符，与 ZCode 一致）。按本机真实技能描述实测（cl100k）：约 50 个技能时达到预算（约 7.5k token）；
+     * 超出后压成首句，每个技能约 190 字符 / 62 token（100 个约 6k token、300 个约 19k token）
+     */
+    public static final int DEFAULT_LIST_CHAR_BUDGET = 20_000;
+    /** 清单超预算时每条描述压到的长度（字符） */
+    static final int SHORT_DESCRIPTION_CHARS = 100;
+
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern SENTENCE_END = Pattern.compile("[。！？；]|[.!?;](?=\\s|$)");
+
     private volatile SkillCatalog skillCatalog;
 
-    // 模式阈值（技能数）：xxxThreshold 是 xxx 模式的阈值，不超过它（含）就用这个模式，超过往下一档；SEARCH 是最后一档
-    private int summaryThreshold = 30;
-    private int listThreshold = 100;
-    // 是否已检查过阈值顺序（改阈值后重新检查）
-    private volatile boolean thresholdsChecked;
     /**
-     * 选中技能的预加载字符预算（默认 12000，0 表示不预加载）
+     * 选定技能的预加载字符预算（缺省 0 = 不预加载）
      * <p>
-     * 显式选中的技能通常意味着「本次就要用它」，预加载可以省掉模型的一个 skillread 来回；
-     * 但技能正文可能很大，因此按字符做预算：超预算的技能降级为「仅列名」，
-     * 由模型自行 skillread。
+     * 大于 0 时，把选定技能的正文（{@code <skill_content>}）放进本轮指令，超预算的技能跳过（仍在清单里，模型可自行加载）。
+     * 预加载每一轮都会占上下文，所以缺省关闭：选定只收窄清单，并提示模型动手前先加载。
      */
-    private int preloadCharLimit = 12000;
+    private int preloadCharLimit = 0;
+    /** 清单预算（字符，&lt;=0 不限）：超出时每条描述压成首句 */
+    private int listCharBudget = DEFAULT_LIST_CHAR_BUDGET;
     /**
      * 自动发现（默认开启）：未指定技能选择时，是否把全部可用技能提供给模型
      */
     private volatile boolean discoveryEnabled = true;
+    /** 按名字记录的上次未命中重扫时间（超过 256 个名字时清空重记） */
+    private final Map<String, Long> missRefreshByName = new ConcurrentHashMap<>();
+    /** 时钟（测试可替换） */
+    LongSupplier clock = System::currentTimeMillis;
+    /** 已作废的分档参数只提示一次 */
+    private final AtomicBoolean thresholdWarned = new AtomicBoolean();
 
     public SkillTalent(SkillCatalog skillCatalog) {
         this.skillCatalog = Objects.requireNonNull(skillCatalog, "skillCatalog");
@@ -159,60 +212,60 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * SUMMARY（摘要）模式的阈值（技能数，缺省 30）：不超过它时展示带描述的技能清单
-     *
-     * @since 4.2.0
+     * @deprecated 4.3.0 技能清单不再按数量分档（只有一种形态，对齐 opencode），此方法不再起作用；
+     * 控制清单大小用 {@link #listCharBudget(int)}
      */
+    @Deprecated
     public SkillTalent summaryThreshold(int val) {
-        this.summaryThreshold = val;
-        this.thresholdsChecked = false;
+        warnThresholdIgnored("summaryThreshold");
         return this;
     }
 
     /**
-     * LIST（只列名字）模式的阈值（技能数，缺省 100）：不超过它时只列技能标识，超过则进入 SEARCH（搜索）模式。
-     * 必须大于 summaryThreshold（相等也算配错，后一档取不到），否则打 WARN。
-     *
-     * @since 4.2.0
+     * @deprecated 4.3.0 技能清单不再按数量分档（只有一种形态，对齐 opencode），此方法不再起作用；
+     * 控制清单大小用 {@link #listCharBudget(int)}
      */
+    @Deprecated
     public SkillTalent listThreshold(int val) {
-        this.listThreshold = val;
-        this.thresholdsChecked = false;
+        warnThresholdIgnored("listThreshold");
         return this;
     }
 
     /**
-     * @deprecated 4.2.0 改名为 {@link #listThreshold(int)}（含义相同：LIST 模式的技能数阈值）。
-     * 注意 4.1.x 的 {@code listThreshold(n)} 指的是 SUMMARY 模式，现在叫 {@link #summaryThreshold(int)}，
-     * 名字被 LIST 模式占用，无法保留旧方法
+     * @deprecated 4.2.0 改名为 listThreshold；4.3.0 起技能清单不再分档，此方法不再起作用
      */
     @Deprecated
     public SkillTalent searchThreshold(int val) {
-        return listThreshold(val);
+        warnThresholdIgnored("searchThreshold");
+        return this;
     }
 
-    /**
-     * 阈值必须按档位递增：配反或配成相等时，LIST 模式永远取不到。首次渲染时检查一次（改阈值后重新检查）。
-     * <p>
-     * 相等也算配错，因为「不超过」含本数；0 是「关掉这一档」的显式写法，不提示。
-     */
-    private void checkThresholds() {
-        if (thresholdsChecked) {
-            return;
-        }
-
-        thresholdsChecked = true;
-        if (listThreshold > 0 && summaryThreshold >= listThreshold) {
-            LOG.warn("SkillTalent: summaryThreshold ({}) >= listThreshold ({}), LIST mode is unreachable; if this is 4.1.x code, change listThreshold({}) to summaryThreshold({})",
-                    summaryThreshold, listThreshold, listThreshold, listThreshold);
+    private void warnThresholdIgnored(String method) {
+        if (thresholdWarned.compareAndSet(false, true)) {
+            LOG.warn("SkillTalent.{} is ignored since 4.3.0: the skill list has a single form (no SUMMARY/LIST/SEARCH modes), "
+                    + "use listCharBudget to limit its size", method);
         }
     }
 
     /**
-     * 选中技能的预加载字符预算（默认 12000，0 表示只收窄清单、不预加载）
+     * 选定技能的预加载字符预算（缺省 0 = 不预加载，只收窄清单）
      */
     public SkillTalent preloadCharLimit(int val) {
         this.preloadCharLimit = Math.max(0, val);
+        return this;
+    }
+
+    /**
+     * 清单预算（字符，缺省 {@value #DEFAULT_LIST_CHAR_BUDGET}，&lt;=0 不限）：整份清单超出时，
+     * 每条描述压成首句（最多 {@value #SHORT_DESCRIPTION_CHARS} 字），结构不变。单条描述另按 {@value #DESCRIPTION_MAX_CHARS} 字截断。
+     *
+     * <p>这是软预算：压缩后清单仍随技能数线性增长（每个约 62 token），不会截掉技能。技能上百时，
+     * 宿主应收窄可见范围（可用名单、智能体声明的 {@code skills}、关闭自动发现），而不是指望预算兜底。</p>
+     *
+     * @since 4.3.0
+     */
+    public SkillTalent listCharBudget(int val) {
+        this.listCharBudget = val;
         return this;
     }
 
@@ -221,7 +274,7 @@ public class SkillTalent extends AbsTalent {
      *
      * <p>关闭后，只有本轮有选择（输入 / 会话级选择、智能体声明的 {@code skills}、子代理继承的选择）时才提供技能；
      * 没有选择时技能清单与技能工具都不出现。有选择时行为不变（仍是「视野」而不是权限，
-     * {@code skillread} 可读被选技能引用的其它技能）。运行中可热切换，下一轮生效。</p>
+     * {@code skill} 可加载被选技能引用的其它技能）。运行中可热切换，下一轮生效。</p>
      *
      * @since 4.3.0
      */
@@ -246,159 +299,143 @@ public class SkillTalent extends AbsTalent {
 
     @Override
     public String getInstruction(Prompt prompt) {
-        checkThresholds();
-        Collection<SkillDescriptor> skillList = availableSkills(prompt);
-        if (skillList.isEmpty()) return null;
-
+        List<String> selected = getSelected(prompt);
+        List<SkillDescriptor> listed = listed(availableSkills(selected, allowedOf(prompt)));
         Locale locale = AiI18n.localeOf(prompt);
-        int total = skillList.size();
-        StringBuilder sb = new StringBuilder();
+        String preloaded = renderPreloaded(prompt);
 
-        sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_HEAD)).append("\n\n");
-
-        // 显式选中的技能：先给正文，再给清单（让模型不必为一个已选技能多跑一次 skillread）
-        appendPreloadedSkills(prompt, sb, locale);
-
-        sb.append(CliI18n.fmt(locale, CliI18nKeys.SKILL_INSTRUCTION_TITLE, "total", total)).append("\n");
-
-        if (total <= summaryThreshold) {
-            // --- 档位 1: SUMMARY  ---
-            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_SUMMARY)).append("\n");
-
-            sb.append("<skill_list>\n");
-            for (SkillDescriptor s : skillList) {
-                sb.append("  <skill name=\"").append(s.getId()).append("\">").append(s.getDescription()).append("</skill>\n");
-            }
-            sb.append("</skill_list>");
-        } else if (total <= listThreshold) {
-            // --- 模式 2: LIST ---
-            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_LIST)).append("\n");
-
-            sb.append("<skill_list>\n");
-            for (SkillDescriptor s : skillList) {
-                sb.append("  <skill name=\"").append(s.getId()).append("\" />\n");
-            }
-            sb.append("</skill_list>");
-        } else {
-            // --- 模式 3: SEARCH ---
-            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_SEARCH)).append("\n");
+        if (listed.isEmpty() && preloaded.isEmpty()) {
+            return null;
         }
 
-        return sb.toString();
+        StringBuilder sb = new StringBuilder();
+        sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_HEAD)).append("\n\n");
+
+        if (listed.isEmpty() == false) {
+            if (selected.isEmpty() == false) {
+                // 选定只收窄清单、不预加载时，告诉模型这是为本次对话选的，免得它判断「用不上」
+                sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_SELECTED)).append("\n\n");
+            }
+            sb.append(renderList(listed));
+        }
+
+        if (preloaded.isEmpty() == false) {
+            if (listed.isEmpty() == false) {
+                sb.append("\n\n");
+            }
+            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_PRELOADED_TITLE)).append("\n\n");
+            sb.append(preloaded);
+        }
+
+        return sb.toString().trim();
     }
 
     @Override
     public Collection<FunctionTool> getTools(Prompt prompt) {
-        checkThresholds();
-
-        Collection<SkillDescriptor> skillList = availableSkills(prompt);
-        if (skillList.isEmpty()) return null;
-
-        int total = skillList.size();
-        // 按请求语言本地化的工具描述
-        Collection<FunctionTool> tools = super.getTools(prompt);
-
-        if (total <= summaryThreshold) {
-            // 少量时，直接 read 即可，不需要 search 和 list 干扰
-            return tools.stream().filter(t -> t.name().equals("skillread")
-                    || t.name().equals("skillrefresh")).collect(Collectors.toList());
+        // 有可加载的技能就提供工具：不进清单的技能（disable-model-invocation）用户点名时也要能加载
+        if (availableSkills(getSelected(prompt), allowedOf(prompt)).isEmpty()) {
+            return null;
         }
 
-        if (total <= listThreshold) {
-            // 中等规模，保留所有（read, list, refresh），但不强制 search
-            return tools.stream().filter(t -> !t.name().equals("skillsearch")).collect(Collectors.toList());
-        }
-
-        // 大规模，强制搜索（全量工具开放）
-        return tools;
+        return super.getTools(prompt);
     }
 
-    @ToolMapping(name = "skilllist", description = "列出本地所有挂载点中的可用技能清单。")
-    public String skilllist(List<String> _skills_selected, List<String> _skills_allowed, String __locale) {
-        // _skills_selected / _skills_allowed 由 toolContext 隐式注入（未设置时为 null），模型不可见；
-        // 与指令清单同口径：只列视野内的技能
-        Locale locale = AiI18n.toLocale(__locale);
-        Collection<SkillDescriptor> skillList = availableSkills(_skills_selected, _skills_allowed);
-        if (skillList.isEmpty()) {
-            return CliI18n.get(locale, CliI18nKeys.SKILL_LIST_EMPTY);
-        }
-
-        if (skillList.size() > listThreshold) {
-            return CliI18n.fmt(locale, CliI18nKeys.SKILL_LIST_TOO_MANY, "count", skillList.size());
-        }
-
-        StringBuilder sb = new StringBuilder(CliI18n.get(locale, CliI18nKeys.SKILL_LIST_TITLE)).append("\n");
-
-        sb.append("<skill_list>\n");
-        for (SkillDescriptor s : skillList) {
-            sb.append("  <skill name=\"").append(s.getId()).append("\">").append(s.getDescription()).append("</skill>\n");
-        }
-        sb.append("</skill_list>");
-
-        return sb.toString();
-    }
-
-    @ToolMapping(name = "skillsearch", description = "在所有挂载点中搜索技能关键字。支持空格分隔多个词。")
-    public String skillsearch(@Param("query") String query, List<String> _skills_selected, List<String> _skills_allowed,
-                              String __locale) {
-        Collection<SkillDescriptor> matches = skillCatalog.searchDescriptors(query);
-
-        if (matches.isEmpty()) return CliI18n.get(AiI18n.toLocale(__locale), CliI18nKeys.SKILL_SEARCH_NONE);
-
-        StringBuilder sb = new StringBuilder("<skill_list>\n");
-        for (SkillDescriptor s : matches) {
-            if (isAvailable(s, _skills_selected, _skills_allowed)) {
-                sb.append("  <skill name=\"").append(s.getId()).append("\">").append(s.getDescription()).append("</skill>\n");
-            }
-        }
-        sb.append("</skill_list>");
-
-        return sb.toString();
-    }
-
-    @ToolMapping(name = "skillread", description = "读取本地技能详细说明书。在选定技能后、开始执行具体任务前，必须调用此工具以获取具体的环境要求、参数规约及可用文件别名。")
-    public String skillread(@Param(value = "name", description = "技能的唯一路径标识（例如：'deep-research'）") String name,
+    @ToolMapping(name = TOOL_SKILL, description = "当任务与某个技能的描述相符时，把该技能的专门指令与资源加载到当前对话。技能必须是技能清单里的，或是用户明确点名的。")
+    public ToolResult skill(@Param(value = "name", description = "技能清单里的技能标识（id），或用户明确点名的技能") String name,
                             List<String> _skills_allowed,
-                            String __locale) throws IOException {
-        // 从技能目录按逻辑标识查找（与会话工作目录无关，故不接收 __cwd）
-        SkillContent content = skillCatalog.readContent(name);
-
-        // 可用名单：越界与不存在同一口径（不泄露名单外的技能是否存在）
-        if (content != null && isAllowedBy(content.getDescriptor(), _skills_allowed)) {
-            return content.getRenderedText();
+                            String __locale) {
+        // _skills_allowed 由 toolContext 隐式注入（未设置时为 null），模型不可见。
+        // 视野（_skills_selected）不约束加载：被选技能的正文里引用另一个技能时不能断链。
+        SkillContent content = loadable(name, _skills_allowed);
+        if (content == null && refreshOnMiss(name)) {
+            // 刚安装或刚改名的技能可能还没进目录：节流重扫一次再查
+            content = loadable(name, _skills_allowed);
         }
 
-        return CliI18n.fmt(AiI18n.toLocale(__locale), CliI18nKeys.SKILL_READ_INVALID, "name", name);
+        if (content == null) {
+            // 不存在、越界：同一口径（不泄露名单外的技能是否存在）
+            return ToolResult.error(CliI18n.fmt(AiI18n.toLocale(__locale), CliI18nKeys.SKILL_LOAD_FAILED, "name", name));
+        }
+
+        return ToolResult.success(content.getRenderedText());
+    }
+
+    // ---------- 内部 ----------
+
+    /**
+     * 模型可加载的技能内容：目录放行（含禁用列表）+ 在可用名单内
+     */
+    @Nullable
+    private SkillContent loadable(String name, @Nullable List<String> allowed) {
+        if (name == null || name.trim().isEmpty()) {
+            return null;
+        }
+
+        SkillContent content = skillCatalog.readContent(name.trim());
+        if (content == null) {
+            return null;
+        }
+
+        return isAllowedBy(content.getDescriptor(), allowed) ? content : null;
     }
 
     /**
-     * 当前视野内的技能：未指定选择时返回全部允许项；指定时按标识收窄
-     *
-     * <p>注意这是「视野」而不是「权限」：{@code skillread} 仍按 catalog 的 isAllowed 口径放行，
-     * 否则被选技能的 SKILL.md 里引用另一个技能时会断链。</p>
+     * 未命中时重扫目录（同一个名字 {@link #MISS_REFRESH_INTERVAL_MS} 内最多一次）：返回是否真的重扫了
      */
-    private Collection<SkillDescriptor> availableSkills(@Nullable Prompt prompt) {
-        return availableSkills(getSelected(prompt), prompt == null ? null : getAllowed(prompt.attrs()));
+    private boolean refreshOnMiss(@Nullable String name) {
+        if (missRefreshByName.size() > 256) {
+            missRefreshByName.clear();
+        }
+
+        String key = name == null ? "" : name.trim();
+        long now = clock.getAsLong();
+        Long last = missRefreshByName.put(key, now);
+        if (last != null && now - last < MISS_REFRESH_INTERVAL_MS) {
+            missRefreshByName.put(key, last);
+            return false;
+        }
+
+        try {
+            skillCatalog.refresh();
+            return true;
+        } catch (Throwable e) {
+            LOG.debug("SkillTalent: refresh on miss failed", e);
+            return false;
+        }
     }
 
-    private Collection<SkillDescriptor> availableSkills(@Nullable List<String> selected, @Nullable List<String> allowed) {
+    @Nullable
+    private static List<String> allowedOf(@Nullable Prompt prompt) {
+        return prompt == null ? null : getAllowed(prompt.attrs());
+    }
+
+    /**
+     * 本轮可加载的技能（按标识排序）：在视野内、目录放行、在可用名单内
+     */
+    private List<SkillDescriptor> availableSkills(List<String> selected, @Nullable List<String> allowed) {
         return skillCatalog.getDescriptors().stream()
                 .filter(s -> isAvailable(s, selected, allowed))
+                .sorted(Comparator.comparing(SkillDescriptor::getId))
                 .collect(Collectors.toList());
     }
 
+    /** 进清单的：允许模型主动调用的 */
+    private static List<SkillDescriptor> listed(List<SkillDescriptor> available) {
+        return available.stream().filter(SkillDescriptor::isModelInvocable).collect(Collectors.toList());
+    }
+
     /**
-     * 列表/搜索口径：目录放行 + 在可用名单内 + 在视野内（视野为空表示不收窄；
+     * 视野口径：目录放行 + 在可用名单内 + 在视野内（视野为空表示不收窄；
      * 关闭自动发现时视野为空表示一个都不提供）
      */
-    private boolean isAvailable(SkillDescriptor s, @Nullable List<String> selected, @Nullable List<String> allowed) {
-        if (discoveryEnabled == false && (selected == null || selected.isEmpty())) {
+    private boolean isAvailable(SkillDescriptor s, List<String> selected, @Nullable List<String> allowed) {
+        if (discoveryEnabled == false && selected.isEmpty()) {
             return false;
         }
 
         return skillCatalog.isAllowed(s)
                 && isAllowedBy(s, allowed)
-                && (selected == null || selected.isEmpty() || matchesSelected(s, selected));
+                && (selected.isEmpty() || matchesSelected(s, selected));
     }
 
     /** 可用名单为 null 表示不限制 */
@@ -409,7 +446,7 @@ public class SkillTalent extends AbsTalent {
     /**
      * 与 {@code DefaultSkillCatalog#find} 同口径的匹配：完整 id / 短名 / 无前缀写入时的 @id
      *
-     * <p>视野收窄（技能清单、skilllist / skillsearch）与可用名单都按它判定；公开给引擎与宿主复用
+     * <p>视野收窄（技能清单）与可用名单都按它判定；公开给引擎与宿主复用
      * （如检查智能体声明的技能名是否还对得上技能），免得两处口径不一致。</p>
      *
      * @param descriptor 技能描述
@@ -424,55 +461,104 @@ public class SkillTalent extends AbsTalent {
             if (item.equals(id) || item.equals(name)) {
                 return true;
             }
-            
+
             if (item.startsWith("@") == false && ("@" + item).equals(id)) {
                 return true;
             }
         }
-        
+
         return false;
     }
 
     /**
-     * 预加载选中技能的正文（受 {@link #preloadCharLimit} 约束）
+     * 渲染清单块：描述按 {@value #DESCRIPTION_MAX_CHARS} 截断；整份超出 {@link #listCharBudget} 时每条描述压成首句
      */
-    private void appendPreloadedSkills(@Nullable Prompt prompt, StringBuilder sb, Locale locale) {
+    private String renderList(List<SkillDescriptor> skills) {
+        String full = renderList(skills, DESCRIPTION_MAX_CHARS, false);
+        if (listCharBudget <= 0 || full.length() <= listCharBudget) {
+            return full;
+        }
+
+        return renderList(skills, SHORT_DESCRIPTION_CHARS, true);
+    }
+
+    /** 连续空白（含换行）压成一个空格 */
+    static String normalize(@Nullable String desc) {
+        return desc == null ? "" : WHITESPACE.matcher(desc).replaceAll(" ").trim();
+    }
+
+    /**
+     * 超出上限时截断并以「…」结尾（上限 &lt;=0 不限）；{@code sentenceOnly} 时先取首句
+     */
+    static String truncate(String desc, int maxChars, boolean sentenceOnly) {
+        if (sentenceOnly) {
+            Matcher m = SENTENCE_END.matcher(desc);
+            if (m.find()) {
+                desc = desc.substring(0, m.end()).trim();
+            }
+        }
+
+        if (maxChars <= 0 || desc.length() <= maxChars) {
+            return desc;
+        }
+        return desc.substring(0, maxChars).trim() + "…";
+    }
+
+    private static String renderList(List<SkillDescriptor> skills, int maxChars, boolean sentenceOnly) {
+        StringBuilder sb = new StringBuilder("<available_skills>\n");
+        for (SkillDescriptor s : skills) {
+            sb.append("  <skill>\n");
+            sb.append("    <id>").append(escapeXml(s.getId())).append("</id>\n");
+            sb.append("    <name>").append(escapeXml(s.getName())).append("</name>\n");
+            sb.append("    <description>").append(escapeXml(truncate(normalize(s.getDescription()), maxChars, sentenceOnly)))
+                    .append("</description>\n");
+            sb.append("  </skill>\n");
+        }
+        return sb.append("</available_skills>").toString();
+    }
+
+    /**
+     * 预加载选定技能的正文（受 {@link #preloadCharLimit} 约束；缺省 0 不预加载）
+     *
+     * <p>选定代表用户意图，所以 {@code disable-model-invocation} 的技能也照常预加载；可用名单仍然生效。</p>
+     */
+    private String renderPreloaded(@Nullable Prompt prompt) {
         List<String> selected = getSelected(prompt);
         if (selected.isEmpty() || preloadCharLimit <= 0) {
-            return;
+            return "";
         }
-        List<String> allowed = prompt == null ? null : getAllowed(prompt.attrs());
+        List<String> allowed = allowedOf(prompt);
 
         int remaining = preloadCharLimit;
         StringBuilder block = new StringBuilder();
+        Set<String> done = new HashSet<>();
 
         for (String name : selected) {
             SkillContent content = skillCatalog.readContent(name);
-            if (content == null || isAllowedBy(content.getDescriptor(), allowed) == false) {
-                // 不存在（或越界）的选择名忽略，不报错：一个过期技能名不应打死整轮对话
+            if (content == null || isAllowedBy(content.getDescriptor(), allowed) == false
+                    || done.add(content.getDescriptor().getId()) == false) {
+                // 不存在（或越界、重复）的选择名忽略，不报错：一个过期技能名不应打死整轮对话
                 continue;
             }
 
-            if (content.getRenderedText().length() > remaining) {
-                block.append("<preloaded_skill name=\"").append(content.getDescriptor().getId())
-                        .append("\" skipped=\"over_budget\" />\n");
+            String text = content.getRenderedText().trim();
+            if (text.length() > remaining) {
+                // 超预算的跳过：它仍在清单里，模型可自行加载
                 continue;
             }
 
-            remaining -= content.getRenderedText().length();
-            block.append("<preloaded_skill name=\"").append(content.getDescriptor().getId()).append("\">\n")
-                    .append(content.getRenderedText().trim()).append("\n</preloaded_skill>\n");
+            remaining -= text.length();
+            block.append(text).append("\n\n");
         }
 
-        if (block.length() > 0) {
-            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_PRELOADED_TITLE)).append("\n");
-            sb.append(block).append("\n");
-        }
+        return block.toString().trim();
     }
 
-    @ToolMapping(name = "skillrefresh", description = "重新扫描所有挂载点，更新技能列表。")
-    public String skillrefresh(String __locale) {
-        skillCatalog.refresh();
-        return CliI18n.fmt(AiI18n.toLocale(__locale), CliI18nKeys.SKILL_REFRESH_OK, "count", skillCatalog.getSkillCount());
+    /** 转义元素文本里的 {@code & < >}（引号在元素文本里无需转义，转了只会多占 token） */
+    static String escapeXml(String str) {
+        if (str == null) {
+            return "";
+        }
+        return str.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 }

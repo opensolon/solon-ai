@@ -37,7 +37,9 @@ class ScopeGuardInterceptorTest {
     void expandLogicalAndGroupNames() {
         Set<String> s = ToolName.expandRuntime(Arrays.asList("bash", "skill"));
         assertTrue(s.containsAll(Arrays.asList("bash", "bash_start", "bash_wait", "bash_stop")));
-        assertTrue(s.containsAll(Arrays.asList("skillread", "skilllist", "skillsearch", "skillrefresh")));
+        assertTrue(s.contains("skill"));
+        assertFalse(s.contains("skillread"), "4.3.0 起只有一个技能工具");
+        assertTrue(ToolName.expandRuntime(Arrays.asList("skillread")).contains("skill"), "旧名按 skill 处理");
         assertFalse(s.contains("read"));
 
         Set<String> full = ToolName.expandRuntime(Collections.singletonList(ToolName.TOOL_ALL_FULL.getName()));
@@ -66,7 +68,7 @@ class ScopeGuardInterceptorTest {
     void toolAllowlistDeniesOthers() {
         InputScope scope = InputScope.builder("t1").tools("read", "skill").build();
         assertNull(deny(guard, scope, "read", null));
-        assertNull(deny(guard, scope, "skillread", null));
+        assertNull(deny(guard, scope, "skill", null));
         assertNull(deny(guard, scope, "now", null), "时钟工具恒允许");
         assertEquals("bash", deny(guard, scope, "bash", null));
         assertEquals("bash_start", deny(guard, scope, "bash_start", null), "bash 分组整体禁止");

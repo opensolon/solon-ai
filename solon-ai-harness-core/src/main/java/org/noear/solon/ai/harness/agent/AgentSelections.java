@@ -42,7 +42,7 @@ import java.util.Set;
  * （与 {@link AgentFactory} 挂载工具同口径）。不存在的名字（MCP 还有已停用的服务）直接剔除；
  * 全部失效时视为未声明——否则视野会被收窄成空，一个技能都看不到。</p>
  *
- * <p>选择是「视野」不是权限：模型仍可经 {@code skillread} / {@code call_tool} 点名访问范围外的项；
+ * <p>选择是「视野」不是权限：模型仍可经 {@code skill} / {@code call_tool} 点名访问范围外的项；
  * 强制边界是请求级作用域（{@code InputScope}），最后叠加、与这里的结果取交集。</p>
  *
  * <p>只对注册在案的智能体生效：主代理（{@code main}）不在智能体注册表里，也不支持声明；

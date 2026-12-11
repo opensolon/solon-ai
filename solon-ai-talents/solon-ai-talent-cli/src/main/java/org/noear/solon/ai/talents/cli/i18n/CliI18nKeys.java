@@ -32,17 +32,9 @@ public final class CliI18nKeys {
 
     public static final String SKILL_DESCRIPTION = "skill.description";
     public static final String SKILL_INSTRUCTION_HEAD = "skill.instruction.head";
+    public static final String SKILL_INSTRUCTION_SELECTED = "skill.instruction.selected";
     public static final String SKILL_INSTRUCTION_PRELOADED_TITLE = "skill.instruction.preloaded_title";
-    public static final String SKILL_INSTRUCTION_TITLE = "skill.instruction.title";
-    public static final String SKILL_INSTRUCTION_SUMMARY = "skill.instruction.summary";
-    public static final String SKILL_INSTRUCTION_LIST = "skill.instruction.list";
-    public static final String SKILL_INSTRUCTION_SEARCH = "skill.instruction.search";
-    public static final String SKILL_LIST_EMPTY = "skill.list.empty";
-    public static final String SKILL_LIST_TOO_MANY = "skill.list.too_many";
-    public static final String SKILL_LIST_TITLE = "skill.list.title";
-    public static final String SKILL_SEARCH_NONE = "skill.search.none";
-    public static final String SKILL_READ_INVALID = "skill.read.invalid";
-    public static final String SKILL_REFRESH_OK = "skill.refresh.ok";
+    public static final String SKILL_LOAD_FAILED = "skill.load.failed";
     public static final String TERMINAL_DESCRIPTION = "terminal.description";
     public static final String TERMINAL_INSTRUCTION_TITLE = "terminal.instruction.title";
     public static final String TERMINAL_INSTRUCTION_SANDBOX = "terminal.instruction.sandbox";

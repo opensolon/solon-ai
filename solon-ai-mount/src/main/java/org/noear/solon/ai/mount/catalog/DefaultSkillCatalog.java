@@ -266,25 +266,6 @@ public class DefaultSkillCatalog implements SkillCatalog {
     }
 
     /**
-     * 搜索允许访问且名称、描述或标识匹配任一关键词的技能。
-     *
-     * @param query 空白分隔的搜索关键词
-     * @return 最多 15 条匹配结果；查询为空时返回空集合
-     */
-    @Override
-    public Collection<SkillDescriptor> searchDescriptors(String query) {
-        if (Assert.isEmpty(query)) return Collections.emptyList();
-        String[] keys = query.toLowerCase().trim().split("\\s+");
-        return skills.values().stream().map(record -> record.descriptor)
-                .filter(this::isAllowed)
-                .filter(s -> Arrays.stream(keys).anyMatch(k ->
-                        s.getName().toLowerCase().contains(k)
-                                || s.getDescription().toLowerCase().contains(k)
-                                || s.getId().toLowerCase().contains(k)))
-                .limit(15).collect(Collectors.toList());
-    }
-
-    /**
      * 按标识或唯一短名查找技能描述，不进行权限过滤。
      *
      * @param name 技能标识或短名
@@ -308,7 +289,8 @@ public class DefaultSkillCatalog implements SkillCatalog {
         if (record == null || !isAllowed(record.descriptor)) return null;
         try (InputStream input = record.source.openRead(record.markerPath)) {
             String text = new String(readAll(input), StandardCharsets.UTF_8);
-            return new SkillContent(record.descriptor, text, renderSkillXml(record, text));
+            String body = MarkdownUtil.resolve(Arrays.asList(text.split("\\R", -1))).getContent();
+            return new SkillContent(record.descriptor, text, renderSkillXml(record, body));
         } catch (Throwable e) {
             // 读取/展示构建失败（含越界链接、权限不足等运行时异常）只返回空，不向调用方抛异常
             return null;
@@ -375,7 +357,9 @@ public class DefaultSkillCatalog implements SkillCatalog {
                 String name = sourcePath.isEmpty() ? mount.getAlias().substring(1) : sourcePath;
                 String id = mount.getAlias() + (sourcePath.isEmpty() ? "" : "/" + sourcePath);
                 Markdown markdown = parseMarkdown(source, markerPath);
-                SkillDescriptor descriptor = new SkillDescriptor(id, name, markdown.getDescription(), markdown.getVersion());
+                boolean modelInvocable = markdown.getMeta("disable-model-invocation").getBoolean(false) == false;
+                SkillDescriptor descriptor = new SkillDescriptor(id, name, markdown.getDescription(), markdown.getVersion(),
+                        modelInvocable);
                 result.putIfAbsent(id, new SkillRecord(descriptor, source, sourcePath, markerPath));
             } catch (Throwable e) {
                 // 单个技能条目异常时跳过，不影响同一来源的其余技能
@@ -401,40 +385,79 @@ public class DefaultSkillCatalog implements SkillCatalog {
     }
 
     /**
-     * 将技能正文、访问提示与文件清单包装为 XML 展示文本。
+     * 正文字符上限：超出部分从尾部截掉并标注（常见 SKILL.md 在 35KB 以内，这是防异常大文件的兜底）。
+     */
+    static final int MAX_BODY_CHARS = 100_000;
+
+    /**
+     * 文件清单取样条数（与 opencode 一致）：只给模型看技能带了哪些东西，其余用文件工具按需查看。
+     */
+    static final int SAMPLE_FILES = 10;
+
+    /**
+     * 将技能正文包装为模型看到的加载结果（格式对齐 opencode 的 {@code <skill_content>}）。
+     *
+     * <p>正文去掉 frontmatter；根目录写技能标识（逻辑路径，文件工具与 bash 都能用）；
+     * 只有来源不能经 bash 访问时才加一句说明。</p>
      *
      * @param record 技能记录
-     * @param content 技能正文
-     * @return XML 展示文本
+     * @param body   技能正文（已去掉 frontmatter）
+     * @return 展示文本
      * @throws IOException 枚举技能文件失败时抛出
      */
-    private String renderSkillXml(SkillRecord record, String content) throws IOException {
-        StringBuilder sb = new StringBuilder("\n<skill_content name=\"")
-                .append(record.descriptor.getName()).append("\">\n");
-        if (record.source.capabilities().isShellAccessible()) {
-            sb.append("[SYSTEM NOTE: Access granted. Use the <alias> paths in 'bash' tool for execution.]\n");
-        } else if (record.source.capabilities().isMaterializable()) {
-            sb.append("[SYSTEM NOTE: Scripts in this skill are executable via 'bash' using the <alias> paths — they are materialized to a local cache automatically on first reference.]\n");
-        } else {
-            sb.append("[SYSTEM NOTE: This mount is readable through file tools but is not directly accessible to bash.]\n");
+    private String renderSkillXml(SkillRecord record, String body) throws IOException {
+        String name = record.descriptor.getName();
+        boolean truncated = body.length() > MAX_BODY_CHARS;
+        if (truncated) {
+            body = body.substring(0, MAX_BODY_CHARS);
         }
-        sb.append("[If this task takes many steps, remember to re-read this skill if you feel uncertain about details.]\n\n");
-        sb.append(content.trim()).append("\n\n<skill_files>\n");
-        sb.append(sampleFiles(record)).append("</skill_files>\n</skill_content>\n");
+
+        StringBuilder sb = new StringBuilder("<skill_content name=\"").append(escapeAttr(name)).append("\">\n");
+        sb.append("# Skill: ").append(name).append("\n\n");
+        sb.append(body).append("\n");
+        if (truncated) {
+            sb.append("[Skill content truncated]\n");
+        }
+        sb.append("\n");
+        sb.append("Base directory for this skill: ").append(record.descriptor.getId()).append("\n");
+        sb.append("Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.\n");
+        if (record.source.capabilities().isShellAccessible() == false
+                && record.source.capabilities().isMaterializable() == false) {
+            sb.append("Files of this skill can be read with file tools, but not from bash.\n");
+        }
+        List<String> files = listFiles(record);
+        if (files.isEmpty() == false) {
+            // 只有确实截断时才说是取样，免得模型以为还有没列出的文件
+            if (files.size() > SAMPLE_FILES) {
+                files = files.subList(0, SAMPLE_FILES);
+                sb.append("Note: file list is sampled.\n");
+            }
+            sb.append("\n<skill_files>\n");
+            for (String file : files) {
+                sb.append("<file>").append(file).append("</file>\n");
+            }
+            sb.append("</skill_files>\n");
+        }
+        sb.append("</skill_content>");
         return sb.toString();
     }
 
+    /** 转义 XML 属性值里的 {@code & < > "} */
+    static String escapeAttr(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
     /**
-     * 枚举技能文件并生成文件清单，跳过标记文件及隐藏文件。
+     * 列出技能文件（逻辑路径，按路径排序），跳过标记文件及被排除的文件。
      *
      * @param record 技能记录
-     * @return XML 文件条目文本
+     * @return 文件的逻辑路径
      * @throws IOException 枚举技能文件失败时抛出
      */
-    private String sampleFiles(SkillRecord record) throws IOException {
-        StringBuilder result = new StringBuilder();
+    private List<String> listFiles(SkillRecord record) throws IOException {
+        List<String> result = new ArrayList<>();
         final IgnoreRules rules = ignoreRules;
-        // 遍历时就剪掉被排除的目录：事后再筛，node_modules 会先占满 500 条名额
+        // 遍历时就剪掉被排除的目录：事后再筛，node_modules 会先占满遍历名额
         for (MountEntry entry : record.source.find(record.sourcePath,
                 FindOptions.builder().maxDepth(3).maxEntries(500).filesOnly(true)
                         .skipDirectory(name -> rules.isIgnored(name, true)).build())) {
@@ -444,12 +467,10 @@ public class DefaultSkillCatalog implements SkillCatalog {
             }
             String name = entry.getName();
             if (name.equalsIgnoreCase("SKILL.md") || isIgnoredRelative(rules, relative)) continue;
-            result.append("  <file>\n    <rel>").append(relative)
-                    .append("</rel>\n    <logicalPath>")
-                    .append(record.descriptor.getId()).append('/').append(relative)
-                    .append("</logicalPath>\n  </file>\n");
+            result.add(record.descriptor.getId() + "/" + relative);
         }
-        return result.toString();
+        Collections.sort(result);
+        return result;
     }
 
     /**

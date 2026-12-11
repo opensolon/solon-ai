@@ -7,32 +7,15 @@
 skill.description: |-
   Skill manager. Discovers and loads skills (SKILL.md) from local paths or mounts.
 skill.instruction.head: |-
-  Prefer an appropriate skill to solve the problem. **Note: while executing a task, always read or review the skill's rules with `skillread`.**
+  Skills provide specialized instructions and workflows for specific tasks.
+  Use the `skill` tool to load a skill when a task matches its description.
+  The user may also choose a skill directly. When that happens, its instructions appear as a <skill_content> block, the same shape the `skill` tool returns. A skill whose <skill_content> is already present (loaded by you or provided by the user) does not need to be loaded again.
+skill.instruction.selected: |-
+  The skills below were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
 skill.instruction.preloaded_title: |-
-  ### Selected skills (body preloaded, no need to skillread again)
-skill.instruction.title: |-
-  ## Skill Library Rules (available skills: {total})
-skill.instruction.summary: |-
-  ### Mode: summary discovery
-  Review the skill list below. If a skill matches the current need, call `skillread` to get its detailed rules and tool parameters:
-skill.instruction.list: |-
-  ### Mode: path navigation
-  There are many skills, so only the path index is shown (no descriptions). Infer the function and call `skillread`. If unsure, call `skilllist` to see the description of each skill:
-skill.instruction.search: |-
-  ### Mode: dynamic discovery
-  The skill library is large. **Do not guess paths.** You must first search keywords with `skillsearch`, confirm the name, then read it with `skillread`.
-skill.list.empty: |-
-  No skills are currently available.
-skill.list.too_many: |-
-  Error: the skill library is large ({count}); listing all skills is not allowed. Use `skillsearch` with keywords to locate skills.
-skill.list.title: |-
-  Available skills:
-skill.search.none: |-
-  No matching skills found.
-skill.read.invalid: |-
-  Error: {name} is not a valid skill directory (SKILL.md is missing)
-skill.refresh.ok: |-
-  Skill library refreshed. Available skills: {count}
+  Skills chosen by the user (already loaded):
+skill.load.failed: |-
+  Unable to load skill {name}
 
 # ======== TerminalTalent: description and instruction ========
 terminal.description: |-
@@ -87,7 +70,7 @@ terminal.instruction.workspace: |-
 terminal.instruction.workspace_name: |-
   : directory "{name}" (the root for relative paths and ".")
 terminal.instruction.mounts: |-
-  - **Mounts (access only when needed)**: access sources through logical paths starting with `@` (such as `@pool1/bin/tool/`). See the mount list below. **Only look under a mount when the user's prompt explicitly mentions that mount name** (such as `@global-skills`, `@workspace-agents`).
+  - **Mounts (access only when needed)**: access sources through logical paths starting with `@` (such as `@pool1/bin/tool/`). See the mount list below. **Only look under a mount when the user's prompt explicitly mentions that mount name** (such as `@global-skills`, `@workspace-agents`). Exception: paths given by a loaded skill (files under its base directory) can be accessed directly.
 terminal.instruction.security_sandbox_mounts: |-
   - **Security level**: sandbox mode is on. Absolute paths are forbidden. Only relative paths (such as `src/app.java`) or logical paths (`@pool1/src/app.java`) are allowed.
 terminal.instruction.security_sandbox: |-

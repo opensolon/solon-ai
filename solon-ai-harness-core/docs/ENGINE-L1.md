@@ -139,10 +139,10 @@ HarnessInput.of(session, "用那个技能查一下订单表")
 
 生效方式不是「过滤掉工具」，而是两层：
 
-1. **收窄视野**：`SkillTalent` 的清单、档位判断、`skilllist` 输出都跟着变；`McpGatewayTalent` 的模式按**收窄后**的工具数重新分档——只勾一个服务时工具数通常 ≤ `fullThreshold`，于是自动落入 FULL 模式，模型拿到完整 schema 直接调用，省掉 `search_tools → get_tool_detail → call_tool` 三跳。
-2. **预加载正文**：选中的技能正文会拼进指令，省掉一次 `skillread` 往返。按字符预算（`preloadCharLimit`，默认 12000）控制，超预算的技能降级为 `skipped="over_budget"` 只留名字。
+1. **收窄视野**：`SkillTalent` 的清单（`<available_skills>`）跟着变，并在清单前提示「这些技能是为本次对话选定的，动手前先加载」；`McpGatewayTalent` 的模式按**收窄后**的工具数重新分档——只勾一个服务时工具数通常 ≤ `fullThreshold`，于是自动落入 FULL 模式，模型拿到完整 schema 直接调用，省掉 `search_tools → get_tool_detail → call_tool` 三跳。
+2. **预加载正文（可选，4.3.0 起缺省关闭）**：`preloadCharLimit` 大于 0 时，选中的技能正文会拼进指令，省掉一次 `skill` 往返；超预算的技能跳过（仍在清单里，模型可自行加载）。缺省 0：预加载每一轮都占上下文，选中只收窄清单并提示模型动手前先加载，由模型按需加载一次。
 
-> **`skillread` 故意不受视野限制**：被选技能的 `SKILL.md` 里引用另一个技能时，限制读取会直接断链。视野是「模型无需搜索就能看到什么」，不是权限边界。
+> **`skill` 工具故意不受视野限制**：被选技能的 `SKILL.md` 里引用另一个技能时，限制读取会直接断链。视野是「模型无需搜索就能看到什么」，不是权限边界。
 
 > **`call_tool` / `get_tool_detail` 同样不按视野拦截**：它们是点名使用的入口，模型点名未选中服务的工具时照常执行、照常返回参数说明，只按强制边界过滤。`search_tools` 属于发现，结果按视野（`_mcps_selected`）与强制边界叠加收窄，视野为空表示不限制。需要硬隔离时用请求级作用域（`HarnessInput#scope`，写入 `_mcps_allowed` / `_skills_allowed`）：名单外的项按「不存在」处理，且与视野取交集。
 

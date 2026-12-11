@@ -1,17 +1,24 @@
-优先使用合适的技能解决问题。**注意：在执行任务中，请务必通过 `skillread` 读取或回顾规约。**
+技能为特定任务提供专门的指令与工作流。
+当任务与某个技能的描述相符时，用 `skill` 工具加载它。
+用户也可能直接选定技能，这时它的指令会以 <skill_content> 块出现，与 `skill` 工具返回的格式相同。<skill_content> 已经出现的技能（你加载过的或用户提供的）不需要再加载。
 
-### 已选技能（正文已预加载，无需再次 skillread）
-<preloaded_skill name="@m/s1">
+下列技能是为本次对话选定的（由用户或当前智能体指定）。动手前先用 `skill` 加载与任务相关的那些。
+
+<available_skills>
+  <skill>
+    <id>@m/s1</id>
+    <name>s1</name>
+    <description>技能 1</description>
+  </skill>
+  <skill>
+    <id>@m/s2</id>
+    <name>s2</name>
+    <description>技能 2</description>
+  </skill>
+</available_skills>
+
+用户选定的技能（已加载）：
+
 <skill_content name="s1">
 正文 1
 </skill_content>
-</preloaded_skill>
-<preloaded_skill name="@m/s2" skipped="over_budget" />
-
-## 技能库执行规约 (当前可用技能: 2)
-### 运行模式: 摘要发现
-请审阅下方技能清单。若某个技能匹配当前需求，请调用 `skillread` 获取具体执行规约与工具参数：
-<skill_list>
-  <skill name="@m/s1">技能 1</skill>
-  <skill name="@m/s2">技能 2</skill>
-</skill_list>

@@ -1,0 +1,16 @@
+技能为特定任务提供专门的指令与工作流。
+当任务与某个技能的描述相符时，用 `skill` 工具加载它。
+用户也可能直接选定技能，这时它的指令会以 <skill_content> 块出现，与 `skill` 工具返回的格式相同。<skill_content> 已经出现的技能（你加载过的或用户提供的）不需要再加载。
+
+<available_skills>
+  <skill>
+    <id>@m/s1</id>
+    <name>s1</name>
+    <description>技能 1</description>
+  </skill>
+  <skill>
+    <id>@m/s2</id>
+    <name>s2</name>
+    <description>技能 2</description>
+  </skill>
+</available_skills>

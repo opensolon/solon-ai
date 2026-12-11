@@ -56,14 +56,6 @@ public interface SkillCatalog {
     Collection<SkillDescriptor> getDescriptors();
 
     /**
-     * 搜索允许访问且匹配任一关键词的技能，最多返回 15 条。
-     *
-     * @param query 空白分隔的搜索关键词
-     * @return 匹配的技能描述；查询为空时返回空集合
-     */
-    Collection<SkillDescriptor> searchDescriptors(String query);
-
-    /**
      * 按名称或标识查找技能描述。
      *
      * @param name 技能名称或标识

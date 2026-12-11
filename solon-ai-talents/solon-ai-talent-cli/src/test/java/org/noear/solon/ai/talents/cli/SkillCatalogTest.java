@@ -34,22 +34,21 @@ class SkillCatalogTest {
         assertEquals(2, catalog.getSkillCount());
         assertNull(catalog.getDescriptor("demo"));
         assertNull(catalog.readContent("demo"));
-        assertEquals(2, catalog.searchDescriptors("demo").size());
-        assertTrue(talent.skilllist(null, null, null).contains("@first/demo"));
-        assertTrue(talent.skilllist(null, null, null).contains("@second/demo"));
+        assertTrue(talent.getInstruction(null).contains("<id>@first/demo</id>"));
+        assertTrue(talent.getInstruction(null).contains("<id>@second/demo</id>"));
         SkillContent content = catalog.readContent("@first/demo");
         assertNotNull(content);
         assertTrue(content.getText().contains("First body"));
-        assertTrue(content.getRenderedText().contains("<skill_files>"));
+        assertFalse(content.getRenderedText().contains("<skill_files>"), "没有附带文件就不出空块");
+        assertTrue(content.getRenderedText().contains("Base directory for this skill: @first/demo"));
         assertEquals("@first/demo", content.getDescriptor().getId());
 
         catalog.disallowSkill("@first/demo");
         assertEquals(1, catalog.getSkillCount());
         assertNull(catalog.readContent("@first/demo"));
-        assertFalse(talent.skilllist(null, null, null).contains("@first/demo"));
-        assertTrue(talent.skilllist(null, null, null).contains("@second/demo"));
         assertFalse(talent.getInstruction(null).contains("@first/demo"));
-        assertFalse(talent.skillsearch("demo", null, null, null).contains("@first/demo"));
+        assertTrue(talent.getInstruction(null).contains("<id>@second/demo</id>"));
+        assertTrue(talent.skill("@first/demo", null, null).isError(), "禁用的技能加载不了");
         catalog.allowSkill("@first/demo");
         assertNotNull(catalog.readContent("@first/demo"));
     }

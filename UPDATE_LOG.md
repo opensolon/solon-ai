@@ -35,6 +35,8 @@
 * 调整 各方言切换模型或端点后，不再回放只对原模型有效的思考与签名；Anthropic 兼容端点（Kimi、MiniMax、Qwen 等）回放无签名的思考（选项 `anthropic_thinking_require_signature` 可显式指定）；Responses 只对 DeepSeek 回放其他模型的思考（选项 `responses_foreign_reasoning_replay` 可显式指定）
 * 调整 solon-ai-talent-cli `read` / `grep` 单次返回上限由 128KB 降为 50KB
 * 调整 solon-ai-harness `task_wait` 不带 `task_id` 时，一次返回本轮全部后台任务的结果
+* 调整 solon-ai-talent-cli 技能的模型侧协议对齐 opencode（**不兼容**）：4 个技能工具（`skillread` / `skilllist` / `skillsearch` / `skillrefresh`）合并为一个 `skill(name)`，工具组 `skill` 只展开为它（`ToolName` 与权限规则里写了旧名的按 `skill` 处理，不必改；旧方法不再保留）；技能清单不再按数量分 SUMMARY / LIST / SEARCH 三档，一律为 `<available_skills>`（标识 + 名称 + 描述，按标识排序，转义 `& < >`）；删除 `SkillCatalog.searchDescriptors(..)`（不再有搜索工具，自定义 `SkillCatalog` 实现去掉该方法即可）；加载结果为 `<skill_content>`（去掉 frontmatter，写明根目录，文件清单最多 10 条、确实截断时才标「取样」、没有附带文件不出空块，正文超 10 万字符截断），不再提示「反复回顾」；加载未命中时节流重扫一次目录（30 秒内最多一次）；frontmatter `disable-model-invocation: true` 的技能不进清单（模型不会自己想到用它），但用户点名时 `skill` 照常加载（同 opencode 的 `autoinvoke=false`）；清单可限规模：单条描述压成单行后按 500 字截断，`listCharBudget`（整份软预算，缺省 20000 字符，约 50 个技能达到；超出时每条描述压成首句，结构不变，每个技能约 62 token）——技能上百时应由宿主收窄可见范围
+* 调整 solon-ai-talent-cli 选定技能缺省不再预加载正文（`preloadCharLimit` 缺省由 12000 改为 0）：选定只收窄清单，并在清单前提示「这些技能是为本次对话选定的，动手前先加载」，避免每一轮都占上下文；需要时显式设置预算
 
 新增：
 
@@ -89,9 +91,11 @@
 | `LoopOutcome` | `RoundResult`（`submitProgram(..)` 的结算结果，用 `getReason()` / `getFinalText()` / `getDropCause()` / `getError()` 读取） |
 | `solon-ai-talent-memory`、`Builder.memoryProvider(..)` / `memoryEnabled(..)` 等 | `solon-ai-harness-memory`：`Builder.extensionAdd(MemoryExtension.builder()...build())`，开关用 `setEnabled(..)` |
 | `getMemoryTalent()` / `isMemoryEnabled()` / `setMemoryEnabled(..)` | `engine.getExtension(MemoryExtension.class)` |
+| `SkillTalent.skillread(..)` / `skilllist(..)` / `skillsearch(..)` / `skillrefresh(..)` | `skill(name, allowed, locale)`（返回 `ToolResult`）；列清单用 `getInstruction(prompt)`，刷新用 `getSkillCatalog().refresh()` |
+| `SkillCatalog.searchDescriptors(..)` | 已删除（自定义实现去掉该方法；需要按关键词找技能时过滤 `getDescriptors()`） |
 | `HarnessEngine.Builder.apiServerAdd(name, ApiSource)` | `apiServerAdd(ApiSource)`；旧重载仍可用，但键改为 `getDocUrl()`（**行为变化**：`removeApiServer(docUrl)` 才能删掉） |
 
-以下只是改名或不再生效，旧方法标为弃用、仍可调用：`getModelOrNil` 系列改为 `getModelOrNull` / `getModelOrDefault` / `getChatModelOrNull` / `getChatModelOrDefault`；`AgentManager.getAgentOrNil` 改为 `getAgentOrNull`；`getHarnessSessions()` 等目录方法改为 `getHarness*Dir()`；`getMcpServer` / `getApiServer` 改为 `getMcpClient` / `getApiClient`；`getUserDir()`（要工作区用 `getWorkspace()`，要会话目录用 `getSessionCwd(session)`）；`ContextCompressionInterceptor` 带 `maxMessages` 的构造器与 `copyWith(int)`（改用 `(CompressionStrategy)` 构造器与 `copyWith()`）、`setMaxMessages`、`setMessageTriggerFactor`；`autoRethink` 相关方法；`setCompressionThreshold(maxMessages, ratio)`、`getCompressionMaxMessages()`；`ToolName.TOOL_MEMORY` / `TOOL_CODE` / `TOOL_LSP`（不再装配任何东西）；`subagentEnabled` / `setSubagentEnabled` / `isSubagentEnabled` 改为 `taskEnabled` / `setTaskEnabled` / `isTaskEnabled`；`subagentDefaultConcurrency` 及 `get` / `setSubagentDefaultConcurrency` 改为 `taskDefaultConcurrency` / `getTaskDefaultConcurrency` / `setTaskDefaultConcurrency`（`task` 系名字与工具名对齐；只关后台并行用 `taskAsyncEnabled`）。
+以下只是改名或不再生效，旧方法标为弃用、仍可调用：`getModelOrNil` 系列改为 `getModelOrNull` / `getModelOrDefault` / `getChatModelOrNull` / `getChatModelOrDefault`；`AgentManager.getAgentOrNil` 改为 `getAgentOrNull`；`getHarnessSessions()` 等目录方法改为 `getHarness*Dir()`；`getMcpServer` / `getApiServer` 改为 `getMcpClient` / `getApiClient`；`getUserDir()`（要工作区用 `getWorkspace()`，要会话目录用 `getSessionCwd(session)`）；`ContextCompressionInterceptor` 带 `maxMessages` 的构造器与 `copyWith(int)`（改用 `(CompressionStrategy)` 构造器与 `copyWith()`）、`setMaxMessages`、`setMessageTriggerFactor`；`autoRethink` 相关方法；`setCompressionThreshold(maxMessages, ratio)`、`getCompressionMaxMessages()`；`ToolName.TOOL_MEMORY` / `TOOL_CODE` / `TOOL_LSP`（不再装配任何东西）；`SkillTalent.summaryThreshold` / `listThreshold` / `searchThreshold`（不再起作用，调用时打一次 WARN）；`subagentEnabled` / `setSubagentEnabled` / `isSubagentEnabled` 改为 `taskEnabled` / `setTaskEnabled` / `isTaskEnabled`；`subagentDefaultConcurrency` 及 `get` / `setSubagentDefaultConcurrency` 改为 `taskDefaultConcurrency` / `getTaskDefaultConcurrency` / `setTaskDefaultConcurrency`（`task` 系名字与工具名对齐；只关后台并行用 `taskAsyncEnabled`）。
 
 
 ### v4.2.0

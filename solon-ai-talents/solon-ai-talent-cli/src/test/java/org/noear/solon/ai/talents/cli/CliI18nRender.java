@@ -147,20 +147,8 @@ final class CliI18nRender {
         m.invoke(s, mountRoot, target);
     }
 
-    static String skillList(SkillTalent t, String tag, List<String> selected, List<String> allowed) {
-        return t.skilllist(selected, allowed, tag);
-    }
-
-    static String skillSearch(SkillTalent t, String tag, String query) {
-        return t.skillsearch(query, null, null, tag);
-    }
-
-    static String skillRead(SkillTalent t, String tag, String name, List<String> allowed) throws Exception {
-        return t.skillread(name, allowed, tag);
-    }
-
-    static String skillRefresh(SkillTalent t, String tag) {
-        return t.skillrefresh(tag);
+    static String skillLoad(SkillTalent t, String tag, String name, List<String> allowed) {
+        return t.skill(name, allowed, tag).getContent();
     }
 
     // ---------------- 场景 ----------------
@@ -268,34 +256,22 @@ final class CliI18nRender {
 
     static void renderSkill(Map<String, String> out, String tag, String suffix) throws Exception {
         SkillTalent small = new SkillTalent(new FakeSkills(2));
-        SkillTalent mid = new SkillTalent(new FakeSkills(2)).summaryThreshold(1).listThreshold(10);
-        SkillTalent big = new SkillTalent(new FakeSkills(3)).summaryThreshold(1).listThreshold(2);
-        SkillTalent empty = new SkillTalent(new FakeSkills(0));
 
         if (tag == null) {
             out.put("skill_description" + suffix, small.description(null));
         }
-        out.put("skill_tools_small", GoldenFiles.dumpTools(small.getTools(prompt(tag))));
-        out.put("skill_tools_big", GoldenFiles.dumpTools(big.getTools(prompt(tag))));
+        out.put("skill_tools", GoldenFiles.dumpTools(small.getTools(prompt(tag))));
 
-        out.put("skill_instruction_summary" + suffix, small.getInstruction(prompt(tag)));
-        out.put("skill_instruction_list" + suffix, mid.getInstruction(prompt(tag)));
-        out.put("skill_instruction_search" + suffix, big.getInstruction(prompt(tag)));
+        out.put("skill_instruction" + suffix, small.getInstruction(prompt(tag)));
 
         Prompt selected = prompt(tag);
         SkillTalent.putSelected(selected, Arrays.asList("@m/s1", "@m/s2", "nope"));
         SkillTalent preload = new SkillTalent(new FakeSkills(2)).preloadCharLimit(60);
         out.put("skill_instruction_preload" + suffix, preload.getInstruction(selected));
 
-        out.put("skill_list" + suffix, skillList(small, tag, null, null));
-        out.put("skill_list_empty" + suffix, skillList(empty, tag, null, null));
-        out.put("skill_list_too_many" + suffix, skillList(big, tag, null, null));
-        out.put("skill_search" + suffix, skillSearch(small, tag, "s1"));
-        out.put("skill_search_none" + suffix, skillSearch(small, tag, "none"));
-        out.put("skill_read" + suffix, skillRead(small, tag, "@m/s1", null));
-        out.put("skill_read_missing" + suffix, skillRead(small, tag, "nope", null));
-        out.put("skill_read_denied" + suffix, skillRead(small, tag, "@m/s1", Collections.singletonList("@m/s2")));
-        out.put("skill_refresh" + suffix, skillRefresh(small, tag));
+        out.put("skill_load" + suffix, skillLoad(small, tag, "@m/s1", null));
+        out.put("skill_load_missing" + suffix, skillLoad(small, tag, "nope", null));
+        out.put("skill_load_denied" + suffix, skillLoad(small, tag, "@m/s1", Collections.singletonList("@m/s2")));
     }
 
     static void renderTerminal(Map<String, String> out, Path root, String tag, String suffix, String part) throws Exception {

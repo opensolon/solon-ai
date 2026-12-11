@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.harness.agent;
 
+import org.noear.solon.ai.talents.cli.SkillTalent;
 import org.noear.solon.ai.talents.cli.TerminalTalent;
 import org.noear.solon.lang.Preview;
 
@@ -136,7 +137,10 @@ public enum ToolName {
                 TerminalTalent.TOOL_BASH_START,
                 TerminalTalent.TOOL_BASH_WAIT,
                 TerminalTalent.TOOL_BASH_STOP);
-        runtime("skill", "skilllist", "skillsearch", "skillread", "skillrefresh");
+        runtime("skill", SkillTalent.TOOL_SKILL); // 4.3.0 起只有一个技能工具（对齐 opencode）
+        for (String legacy : SkillTalent.LEGACY_TOOLS) {
+            runtime(legacy, SkillTalent.TOOL_SKILL); // 旧定义里写了 skillread 等旧名时按 skill 处理
+        }
         runtime("todo", "todoread", "todowrite");
         runtime("todoread", "todoread");
         runtime("todowrite", "todowrite");

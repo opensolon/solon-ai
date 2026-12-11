@@ -15,7 +15,7 @@
   - Node.js command: `node` (preset variable `$NODE`)
 - **Path rules**: 
   - **Workspace (default scope)**: directory "proj" (the root for relative paths and "."): your home directory, readable and writable. All file lookups (ls/glob/grep/read) and path resolution are rooted at the workspace by default; use relative paths (such as `src/app.java`).
-  - **Mounts (access only when needed)**: access sources through logical paths starting with `@` (such as `@pool1/bin/tool/`). See the mount list below. **Only look under a mount when the user's prompt explicitly mentions that mount name** (such as `@global-skills`, `@workspace-agents`).
+  - **Mounts (access only when needed)**: access sources through logical paths starting with `@` (such as `@pool1/bin/tool/`). See the mount list below. **Only look under a mount when the user's prompt explicitly mentions that mount name** (such as `@global-skills`, `@workspace-agents`). Exception: paths given by a loaded skill (files under its base directory) can be accessed directly.
 
 <mount_list>
   <mount alias="@pool" description="公共池" type="FILES" writeable="true" shell="true" env="$POOL" />

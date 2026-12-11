@@ -314,7 +314,7 @@ final class CliI18nFixtures {
         FakeSkills add(String id, String name, String desc, String text) {
             SkillDescriptor d = new SkillDescriptor(id, name, desc, "1.0");
             skills.put(id, d);
-            contents.put(id, new SkillContent(d, text, "\n<skill_content name=\"" + name + "\">\n" + text + "\n</skill_content>\n"));
+            contents.put(id, new SkillContent(d, text, "<skill_content name=\"" + name + "\">\n" + text + "\n</skill_content>"));
             return this;
         }
 
@@ -330,20 +330,6 @@ final class CliI18nFixtures {
         @Override
         public Collection<SkillDescriptor> getDescriptors() {
             return new ArrayList<>(skills.values());
-        }
-
-        @Override
-        public Collection<SkillDescriptor> searchDescriptors(String query) {
-            if (query == null || query.trim().isEmpty() || "none".equals(query)) {
-                return Collections.emptyList();
-            }
-            List<SkillDescriptor> out = new ArrayList<>();
-            for (SkillDescriptor d : skills.values()) {
-                if (d.getId().contains(query) || d.getDescription().contains(query)) {
-                    out.add(d);
-                }
-            }
-            return out;
         }
 
         @Override

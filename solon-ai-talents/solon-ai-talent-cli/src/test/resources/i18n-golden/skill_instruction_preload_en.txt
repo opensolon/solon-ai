@@ -1,17 +1,24 @@
-Prefer an appropriate skill to solve the problem. **Note: while executing a task, always read or review the skill's rules with `skillread`.**
+Skills provide specialized instructions and workflows for specific tasks.
+Use the `skill` tool to load a skill when a task matches its description.
+The user may also choose a skill directly. When that happens, its instructions appear as a <skill_content> block, the same shape the `skill` tool returns. A skill whose <skill_content> is already present (loaded by you or provided by the user) does not need to be loaded again.
 
-### Selected skills (body preloaded, no need to skillread again)
-<preloaded_skill name="@m/s1">
+The skills below were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
+
+<available_skills>
+  <skill>
+    <id>@m/s1</id>
+    <name>s1</name>
+    <description>技能 1</description>
+  </skill>
+  <skill>
+    <id>@m/s2</id>
+    <name>s2</name>
+    <description>技能 2</description>
+  </skill>
+</available_skills>
+
+Skills chosen by the user (already loaded):
+
 <skill_content name="s1">
 正文 1
 </skill_content>
-</preloaded_skill>
-<preloaded_skill name="@m/s2" skipped="over_budget" />
-
-## Skill Library Rules (available skills: 2)
-### Mode: summary discovery
-Review the skill list below. If a skill matches the current need, call `skillread` to get its detailed rules and tool parameters:
-<skill_list>
-  <skill name="@m/s1">技能 1</skill>
-  <skill name="@m/s2">技能 2</skill>
-</skill_list>

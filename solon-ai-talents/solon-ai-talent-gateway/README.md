@@ -33,7 +33,7 @@
 
 ### 2、自适应发现机制
 
-三个网关（以及 `SkillTalent`）都按可见数量分档，模式统一为 FULL → SUMMARY → LIST → SEARCH。**阈值以模式命名**：`xxxThreshold` 是 xxx 模式的阈值，不超过它（含）就用这个模式，超过往下一档；SEARCH 是最后一档，没有阈值。阈值必须严格递增（`fullThreshold < summaryThreshold < listThreshold`）：配反或配成相等时，后一档永远取不到，首次渲染时打 WARN。要故意跳过某一档，把它设成 0。
+三个网关都按可见数量分档（`SkillTalent` 4.3.0 起不再分档，清单只有一种形态，对齐 opencode），模式统一为 FULL → SUMMARY → LIST → SEARCH。**阈值以模式命名**：`xxxThreshold` 是 xxx 模式的阈值，不超过它（含）就用这个模式，超过往下一档；SEARCH 是最后一档，没有阈值。阈值必须严格递增（`fullThreshold < summaryThreshold < listThreshold`）：配反或配成相等时，后一档永远取不到，首次渲染时打 WARN。要故意跳过某一档，把它设成 0。
 
 OpenApi 与 Tool 网关：
 
@@ -471,7 +471,7 @@ apiTalent.resolver(new MyCustomApiResolver());
 | -- | ----- | ----- |
 | `OpenApiGatewayTalent`、`ToolGatewayTalent` | `dynamicThreshold` / `listThreshold` / `searchThreshold` | `fullThreshold` / `summaryThreshold` / `listThreshold` |
 | `McpGatewayTalent` | `dynamicThreshold` / `listThreshold` / `searchThreshold` | `fullThreshold` / `summaryThreshold` / `listThreshold`（服务数） / 无 |
-| `SkillTalent` | `listThreshold` / `searchThreshold` | `summaryThreshold` / `listThreshold` |
+| `SkillTalent` | `listThreshold` / `searchThreshold` | `summaryThreshold` / `listThreshold`（4.3.0 起不再分档，三个方法都不再起作用） |
 
 **4.1.x 就有的方法都保留并标 `@Deprecated`**（委托给新方法，含义不变），编译时会有弃用提示：
 

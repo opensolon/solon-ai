@@ -16,7 +16,9 @@
 package org.noear.solon.ai.talents.cli;
 
 import org.junit.jupiter.api.Test;
+import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.FunctionTool;
+import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.mount.catalog.SkillCatalog;
 import org.noear.solon.ai.mount.catalog.SkillContent;
 import org.noear.solon.ai.mount.catalog.SkillDescriptor;
@@ -26,136 +28,85 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * selected 视野在工具执行层的传导：
- * 枚举/发现类工具（skilllist / skillsearch）按视野收窄，且隐式参数不暴露给模型。
+ * 视野与可用名单在 {@code skill} 工具执行层的传导：视野不约束加载，可用名单是强制边界；隐式参数不暴露给模型。
  */
 class SkillTalentScopeToolTest {
     private static SkillTalent talent() {
         return new SkillTalent(new ScopeFakeCatalog());
     }
 
-    private static Map<String, FunctionTool> toolsOf(SkillTalent talent) {
+    private static FunctionTool skillTool(SkillTalent talent) {
         Map<String, FunctionTool> tools = new HashMap<>();
         for (FunctionTool t : talent.getToolAry()) {
             tools.put(t.name(), t);
         }
-        return tools;
+        assertEquals(1, tools.size(), "只有一个技能工具");
+        return tools.get(SkillTalent.TOOL_SKILL);
     }
 
-    private static Map<String, Object> args(Object selected) {
-        Map<String, Object> args = new HashMap<>();
-        if (selected != null) {
-            args.put(SkillTalent.CTX_SKILLS_SELECTED, selected);
-        }
-        return args;
+    private static String content(Object result) {
+        return result instanceof ToolResult ? ((ToolResult) result).getContent() : String.valueOf(result);
     }
 
     @Test
-    void implicitSelectedParamIsInvisibleInSchema() {
+    void implicitParamsAreInvisibleInSchema() {
         for (FunctionTool t : talent().getToolAry()) {
             // 隐式参数不能出现在 schema 里，否则模型会看到并试图填写它
-            assertFalse(t.inputSchema().contains("_skills_selected"),
-                    t.name() + " schema leaks implicit param");
+            assertFalse(t.inputSchema().contains("_skills_selected"), t.name() + " schema leaks implicit param");
+            assertFalse(t.inputSchema().contains("_skills_allowed"), t.name() + " schema leaks implicit param");
+            assertTrue(t.inputSchema().contains("\"name\""), t.inputSchema());
         }
     }
 
     @Test
-    void skilllistNarrowsToSelectedScope() throws Throwable {
-        FunctionTool skilllist = toolsOf(talent()).get("skilllist");
-
-        String out = (String) skilllist.handle(args(Arrays.asList("@m/a")));
-        assertTrue(out.contains("@m/a"));
-        assertFalse(out.contains("@m/b"));
-    }
-
-    @Test
-    void skilllistWithoutSelectionShowsAll() throws Throwable {
-        FunctionTool skilllist = toolsOf(talent()).get("skilllist");
-
-        String out = (String) skilllist.handle(args(null));
-        assertTrue(out.contains("@m/a"));
-        assertTrue(out.contains("@m/b"));
-    }
-
-    @Test
-    void skillsearchNarrowsToSelectedScope() throws Throwable {
-        FunctionTool skillsearch = toolsOf(talent()).get("skillsearch");
-
-        Map<String, Object> callArgs = args(Arrays.asList("@m/a"));
-        callArgs.put("query", "技能");
-
-        String out = (String) skillsearch.handle(callArgs);
-        assertTrue(out.contains("@m/a"));
-        assertFalse(out.contains("@m/b"));
-    }
-
-    @Test
-    void skillreadStillReachesSkillOutsideScope() throws Throwable {
-        // 视野不是权限：点名读取必须放行（引用链不断）
-        FunctionTool skillread = toolsOf(talent()).get("skillread");
-
-        Map<String, Object> callArgs = args(Arrays.asList("@m/a"));
+    void skillStillLoadsSkillOutsideSelection() throws Throwable {
+        // 视野不是权限：点名加载必须放行（引用链不断）
+        Map<String, Object> callArgs = new HashMap<>();
+        callArgs.put(SkillTalent.CTX_SKILLS_SELECTED, Arrays.asList("@m/a"));
         callArgs.put("name", "@m/b");
 
-        String out = (String) skillread.handle(callArgs);
-        assertTrue(out.contains("B 的正文"));
-    }
-
-    // ---------- 强制边界（_skills_allowed） ----------
-
-    @Test
-    void allowedParamIsInvisibleInSchema() {
-        for (FunctionTool t : talent().getToolAry()) {
-            assertFalse(t.inputSchema().contains("_skills_allowed"), t.name() + " schema leaks implicit param");
-        }
+        assertTrue(content(skillTool(talent()).handle(callArgs)).contains("B 的正文"));
     }
 
     @Test
-    void skillreadOutsideAllowedLooksLikeMissing() throws Throwable {
-        FunctionTool skillread = toolsOf(talent()).get("skillread");
+    void skillOutsideAllowedLooksLikeMissing() throws Throwable {
+        FunctionTool skill = skillTool(talent());
 
         Map<String, Object> callArgs = new HashMap<>();
         callArgs.put(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList("@m/a"));
         callArgs.put("name", "@m/b");
-        String denied = (String) skillread.handle(callArgs);
+        String denied = content(skill.handle(callArgs));
         assertFalse(denied.contains("B 的正文"));
 
         callArgs.put("name", "@m/none");
-        String missing = (String) skillread.handle(callArgs);
+        String missing = content(skill.handle(callArgs));
         assertTrue(denied.replace("@m/b", "X").equals(missing.replace("@m/none", "X")),
                 "越界与不存在同口径，不泄露存在性");
 
         callArgs.put("name", "@m/a");
-        assertTrue(((String) skillread.handle(callArgs)).contains("A 的正文"), "边界内放行");
+        assertTrue(content(skill.handle(callArgs)).contains("A 的正文"), "边界内放行");
     }
 
     @Test
-    void allowedBoundsListAndSearchEvenWithoutSelection() throws Throwable {
-        Map<String, FunctionTool> tools = toolsOf(talent());
+    void allowedBoundsTheListEvenWithoutSelection() {
+        Prompt prompt = Prompt.of("hi");
+        prompt.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList("@m/b"));
+        String instruction = talent().getInstruction(prompt);
+        assertTrue(instruction.contains("<id>@m/b</id>"));
+        assertFalse(instruction.contains("<id>@m/a</id>"));
 
-        Map<String, Object> listArgs = new HashMap<>();
-        listArgs.put(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList("@m/b"));
-        String list = (String) tools.get("skilllist").handle(listArgs);
-        assertTrue(list.contains("@m/b"));
-        assertFalse(list.contains("@m/a"));
-
-        Map<String, Object> searchArgs = new HashMap<>(listArgs);
-        searchArgs.put("query", "技能");
-        String search = (String) tools.get("skillsearch").handle(searchArgs);
-        assertTrue(search.contains("@m/b"));
-        assertFalse(search.contains("@m/a"));
-
-        Map<String, Object> emptyArgs = new HashMap<>();
-        emptyArgs.put(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList());
-        String none = (String) tools.get("skilllist").handle(emptyArgs);
-        assertFalse(none.contains("@m/a") || none.contains("@m/b"), "空边界 = 全部禁止");
+        Prompt none = Prompt.of("hi");
+        none.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList());
+        assertNull(talent().getInstruction(none), "空边界 = 全部禁止");
+        assertNull(talent().getTools(none));
     }
 
     // ---------- 测试替身 ----------
@@ -187,12 +138,6 @@ class SkillTalentScopeToolTest {
 
         @Override
         public Collection<SkillDescriptor> getDescriptors() {
-            return new ArrayList<>(skills.values());
-        }
-
-        @Override
-        public Collection<SkillDescriptor> searchDescriptors(String query) {
-            // 粗略匹配：返回全部，用于验证视野收窄
             return new ArrayList<>(skills.values());
         }
 
