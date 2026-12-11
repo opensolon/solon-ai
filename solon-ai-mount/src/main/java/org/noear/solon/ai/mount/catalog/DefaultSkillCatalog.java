@@ -22,7 +22,9 @@ import org.noear.solon.ai.mount.source.MountSource;
 import org.noear.solon.ai.ignore.IgnoreRules;
 import org.noear.solon.ai.util.Markdown;
 import org.noear.solon.ai.util.MarkdownUtil;
+import org.noear.snack4.ONode;
 import org.noear.solon.core.util.Assert;
+import org.noear.solon.lang.Nullable;
 import org.noear.solon.lang.Preview;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +42,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -349,15 +352,24 @@ public class DefaultSkillCatalog implements SkillCatalog {
             LOG.debug("Scan skill mount failed: {} (skill.md)", mount.getAlias(), e);
         }
 
+        Set<String> skillDirs = new HashSet<>();
+        for (MountEntry marker : markers) {
+            skillDirs.add(parentOf(marker.getPath()));
+        }
+
         for (MountEntry marker : markers) {
             try {
                 String markerPath = marker.getPath();
-                int slash = markerPath.lastIndexOf('/');
-                String sourcePath = slash < 0 ? "" : markerPath.substring(0, slash);
+                String sourcePath = parentOf(markerPath);
+                if (insideAnotherSkill(sourcePath, skillDirs)) {
+                    // 技能目录里的 SKILL.md（如 examples/x/SKILL.md）是这个技能的资料，不是另一个技能（同 opencode：找到 SKILL.md 就不再往下）
+                    LOG.debug("Skip nested skill marker: {}:{}", mount.getAlias(), markerPath);
+                    continue;
+                }
                 String name = sourcePath.isEmpty() ? mount.getAlias().substring(1) : sourcePath;
                 String id = mount.getAlias() + (sourcePath.isEmpty() ? "" : "/" + sourcePath);
                 Markdown markdown = parseMarkdown(source, markerPath);
-                boolean modelInvocable = markdown.getMeta("disable-model-invocation").getBoolean(false) == false;
+                boolean modelInvocable = frontmatterFlag(markdown.getMeta("disable-model-invocation")) != Boolean.TRUE;
                 SkillDescriptor descriptor = new SkillDescriptor(id, name, markdown.getDescription(), markdown.getVersion(),
                         modelInvocable);
                 result.putIfAbsent(id, new SkillRecord(descriptor, source, sourcePath, markerPath));
@@ -365,6 +377,55 @@ public class DefaultSkillCatalog implements SkillCatalog {
                 // 单个技能条目异常时跳过，不影响同一来源的其余技能
                 LOG.debug("Skip invalid skill: {}:{}", mount.getAlias(), marker.getPath(), e);
             }
+        }
+    }
+
+    /** 标记文件所在目录（挂载内相对路径，根目录为空串） */
+    private static String parentOf(String markerPath) {
+        int slash = markerPath.lastIndexOf('/');
+        return slash < 0 ? "" : markerPath.substring(0, slash);
+    }
+
+    /** 目录是否在另一个技能目录之内（挂载根有标记文件时，整个挂载就是一个技能） */
+    static boolean insideAnotherSkill(String dir, Set<String> skillDirs) {
+        for (String other : skillDirs) {
+            if (other.equals(dir)) {
+                continue;
+            }
+            if (other.isEmpty() || dir.startsWith(other + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * frontmatter 布尔值（同 opencode 与 deepseek-harness）：{@code true/yes/on/1} 为真，{@code false/no/off/0} 为假，
+     * 不区分大小写；未设置或认不出时返回 null（按未设置处理）
+     */
+    @Nullable
+    static Boolean frontmatterFlag(@Nullable ONode node) {
+        if (node == null || node.isNull() || node.isUndefined()) {
+            return null;
+        }
+        Object value = node.getValue();
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        String text = value == null ? "" : value.toString().trim().toLowerCase(Locale.ROOT);
+        switch (text) {
+            case "true":
+            case "yes":
+            case "on":
+            case "1":
+                return Boolean.TRUE;
+            case "false":
+            case "no":
+            case "off":
+            case "0":
+                return Boolean.FALSE;
+            default:
+                return null;
         }
     }
 

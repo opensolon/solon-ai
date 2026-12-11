@@ -140,7 +140,8 @@ public class AgentFactory {
             builder.attr(PermissionContext.ATTR_KEY, agentCtx);
 
             if (isMain == false) {
-                builder.defaultInterceptorAdd(AgentPermissionGuard.INDEX, new AgentPermissionGuard(agentCtx));
+                builder.defaultInterceptorAdd(AgentPermissionGuard.INDEX,
+                        new AgentPermissionGuard(agentCtx, engine.getSkillCatalog()));
             }
         }
 

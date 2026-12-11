@@ -26,6 +26,8 @@ import org.noear.solon.ai.harness.permission.PermissionContext;
 import org.noear.solon.ai.harness.permission.PermissionEngine;
 import org.noear.solon.ai.harness.permission.PermissionRule;
 import org.noear.solon.ai.harness.scope.ScopeGuardInterceptor;
+import org.noear.solon.ai.mount.catalog.SkillCatalog;
+import org.noear.solon.ai.talents.cli.SkillTalent;
 import org.noear.solon.ai.talents.cli.TerminalTalent;
 import org.noear.solon.lang.Nullable;
 
@@ -54,11 +56,20 @@ final class AgentPermissionGuard extends AbsReActInterceptor {
     /** 紧随作用域守卫：越界的工具先由作用域守卫拒绝 */
     static final int INDEX = ScopeGuardInterceptor.INDEX + 100;
 
-    private final PermissionEngine permissionEngine = new PermissionEngine();
+    private final PermissionEngine permissionEngine;
     private final PermissionContext context;
     private final boolean hasShellRules;
 
     AgentPermissionGuard(PermissionContext context) {
+        this(context, null);
+    }
+
+    /**
+     * @param skillCatalog 技能目录：按技能限权的规则（{@code skill} + 技能名）认完整标识与短名两种写法；null 时只认调用名
+     */
+    AgentPermissionGuard(PermissionContext context, @Nullable SkillCatalog skillCatalog) {
+        this.permissionEngine = new PermissionEngine(skillCatalog == null ? null
+                : name -> SkillTalent.permissionNames(skillCatalog, name));
         this.context = context;
         boolean shell = false;
         for (PermissionRule rule : context.rules()) {
@@ -137,7 +148,7 @@ final class AgentPermissionGuard extends AbsReActInterceptor {
             return "";
         }
 
-        for (String key : new String[]{"command", "file_path", "path", "url", "pattern"}) {
+        for (String key : new String[]{"command", "file_path", "path", "url", "pattern", SkillTalent.PARAM_NAME}) {
             Object v = args.get(key);
             if (v instanceof String && ((String) v).isEmpty() == false) {
                 return (String) v;

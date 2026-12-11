@@ -16,6 +16,9 @@ import org.noear.solon.ai.chat.tool.ToolResult;
 import org.noear.solon.ai.harness.HarnessEngine;
 import org.noear.solon.ai.harness.permission.PermissionContext;
 import org.noear.solon.ai.harness.permission.PermissionRule;
+import org.noear.solon.ai.mount.Mount;
+import org.noear.solon.ai.mount.MountType;
+import org.noear.solon.ai.mount.source.FileMountSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -143,6 +146,38 @@ public class AgentPermissionGuardTest {
         assertTrue(ask.contains("确认") && ask.contains("mvn test"), ask);
         assertNull(g.denyReason("bash", cmd("ls -la"), Locale.CHINESE), "没命中放行（只写拒绝清单时）");
         assertNotNull(g.denyReason("bash", cmd("(rm -rf x)"), Locale.CHINESE), "子 shell 里的拒绝项无法核实，不放行");
+    }
+
+    @Test
+    void skillRuleNamesOneSkillAndCannotBeBypassedByFullId() throws IOException {
+        Path skills = Files.createDirectories(ws.resolve("skills"));
+        for (String name : new String[]{"deploy", "review"}) {
+            Path dir = Files.createDirectories(skills.resolve(name));
+            Files.write(dir.resolve("SKILL.md"), ("---\ndescription: " + name + "\n---\nbody").getBytes(StandardCharsets.UTF_8));
+        }
+        HarnessEngine engine = HarnessEngine.of(ws.toString(), ".")
+                .sessionProvider((id, parentId, c) -> InMemoryAgentSession.of(id))
+                .mountAdd(Mount.builder().alias("@skills").type(MountType.SKILLS)
+                        .source(FileMountSource.of(skills)).build())
+                .build();
+        engine.getSkillCatalog().refresh();
+
+        // 代理定义里写：skill + deploy（短名）
+        AgentPermissionGuard g = new AgentPermissionGuard(PermissionContext.create()
+                .addRule(PermissionRule.deny("skill", "deploy")), engine.getSkillCatalog());
+
+        String deny = g.denyReason("skill", skill("deploy"), Locale.CHINESE);
+        assertNotNull(deny);
+        assertTrue(deny.contains("deploy"), "拒绝说明带上技能名：" + deny);
+        assertNotNull(g.denyReason("skill", skill("@skills/deploy"), Locale.ROOT), "换成完整标识也绕不过");
+        assertNotNull(g.denyReason("skill", skill("skills/deploy"), Locale.ROOT), "不带 @ 的写法同样绕不过");
+        assertNull(g.denyReason("skill", skill("review"), Locale.ROOT), "只管规则里写的那个技能");
+    }
+
+    private static Map<String, Object> skill(String name) {
+        Map<String, Object> args = new HashMap<>();
+        args.put("name", name);
+        return args;
     }
 
     @Test

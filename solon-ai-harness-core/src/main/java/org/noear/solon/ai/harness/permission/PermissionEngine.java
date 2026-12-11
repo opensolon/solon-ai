@@ -17,6 +17,7 @@ package org.noear.solon.ai.harness.permission;
 
 import org.noear.solon.ai.talents.cli.SkillTalent;
 import org.noear.solon.ai.talents.cli.TerminalTalent;
+import org.noear.solon.lang.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -25,6 +26,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -43,10 +45,29 @@ import java.util.regex.Pattern;
  * 命令含写文件的重定向或变量展开、或无法静态切分（命令替换、子 shell 等）时，靠 glob 得出的 ALLOW 降为 ASK。
  * 未配置 glob 规则时与整条匹配完全一致。</p>
  *
+ * <p>技能工具（{@code skill}）按调用的技能名匹配：{@code skill} + 模式 {@code deploy} 只管 deploy 这个技能（同 opencode 的
+ * 单技能权限）。配了技能名解析器（{@link #PermissionEngine(Function)}）时，调用名对应技能的完整标识与短名都参与匹配，
+ * 规则写哪种、模型用哪种调用都能命中。</p>
+ *
  * @author noear
  * @since 4.0
  */
 public class PermissionEngine {
+    /** 技能名 → 参与匹配的名字（调用名、完整标识、短名）；null 时只用调用名 */
+    @Nullable
+    private final Function<String, List<String>> skillNames;
+
+    public PermissionEngine() {
+        this(null);
+    }
+
+    /**
+     * @param skillNames 技能名解析器（见 {@link SkillTalent#permissionNames}）；null 时只按调用时写的名字匹配
+     * @since 4.3.0
+     */
+    public PermissionEngine(@Nullable Function<String, List<String>> skillNames) {
+        this.skillNames = skillNames;
+    }
 
     /** 常见参数字段（用于模式匹配文本提取） */
     private static final List<String> ARG_FIELDS = Collections.unmodifiableList(
@@ -80,8 +101,49 @@ public class PermissionEngine {
             return evaluateShell(rules, toolName, args, command, defaultDecision);
         }
 
+        List<String> skillTexts = skillTextsOf(toolName, args);
+        if (skillTexts != null) {
+            return behaviorOf(firstMatchAny(rules, toolName, args, skillTexts), defaultDecision);
+        }
+
         PermissionRule hit = firstMatch(rules, toolName, args, extractInputText(args));
         return behaviorOf(hit, defaultDecision);
+    }
+
+    /**
+     * 技能工具参与匹配的名字；非技能工具或没有名字时返回 null（走通用的参数提取）
+     */
+    @Nullable
+    private List<String> skillTextsOf(String toolName, @Nullable Map<String, Object> args) {
+        if (args == null || SkillTalent.TOOL_SKILL.equalsIgnoreCase(SkillTalent.canonicalToolName(toolName)) == false) {
+            return null;
+        }
+        Object name = args.get(SkillTalent.PARAM_NAME);
+        if (name instanceof String == false || ((String) name).trim().isEmpty()) {
+            return null;
+        }
+
+        String key = ((String) name).trim();
+        List<String> texts = skillNames == null ? null : skillNames.apply(key);
+        return texts == null || texts.isEmpty() ? Collections.singletonList(key) : texts;
+    }
+
+    /**
+     * 按排序后的规则取第一条命中的：任一文本命中即算（规则优先级不变）
+     */
+    private PermissionRule firstMatchAny(List<PermissionRule> rules, String toolName, Map<String, Object> args,
+                                         List<String> texts) {
+        for (PermissionRule rule : rules) {
+            if (matchesToolName(rule.toolName(), toolName) == false) {
+                continue;
+            }
+            for (String text : texts) {
+                if (matchesPattern(rule, toolName, args, text)) {
+                    return rule;
+                }
+            }
+        }
+        return null;
     }
 
     /**

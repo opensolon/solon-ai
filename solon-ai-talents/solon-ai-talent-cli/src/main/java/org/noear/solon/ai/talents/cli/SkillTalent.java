@@ -46,7 +46,8 @@ import java.util.stream.Collectors;
  *   <li>只提供一个工具 {@code skill(name)}：加载技能正文（{@code <skill_content>}，见 {@code DefaultSkillCatalog}）；
  *       技能目录下的其它文件用文件工具按逻辑路径读取。</li>
  *   <li>技能清单只有一种形态（同 deepseek-harness）：{@code <available_skills>} 里每行 {@code - `名称`: 描述}，不分档、不搜索、不设总预算；
- *       名称能唯一定位时写短名，否则写完整标识；描述压成单行后按 {@link #catalogDescriptionMaxLength(int)} 截断。</li>
+ *       名称能唯一定位时写短名，否则写完整标识；描述压成单行后按 {@link #catalogDescriptionMaxLength(int)} 截断；
+ *       没有描述的技能不进清单（同 opencode，仍可按名字加载）。</li>
  *   <li>{@code disable-model-invocation: true} 的技能不进清单（模型不会自己想到用它），但用户点名时 {@code skill} 照常加载（同 opencode 的 {@code autoinvoke=false}）；
  *       被选定时照常进清单（选定即点名）。</li>
  *   <li>用户在消息里用 {@code $技能名} 点名的技能（同 Claude Code 消息里的 {@code /name}、pi 的 {@code /skill:name}）总是有效：
@@ -70,6 +71,13 @@ public class SkillTalent extends AbsTalent {
      * @since 4.3.0
      */
     public static final String TOOL_SKILL = "skill";
+
+    /**
+     * 技能工具的参数名（技能名）
+     *
+     * @since 4.3.0
+     */
+    public static final String PARAM_NAME = "name";
 
     /**
      * 4.3.0 之前的技能工具名（已合并为 {@link #TOOL_SKILL}）：代理定义、作用域与权限规则里写了旧名时按 {@code skill} 处理
@@ -371,7 +379,7 @@ public class SkillTalent extends AbsTalent {
     }
 
     @ToolMapping(name = TOOL_SKILL, description = "当任务与某个技能的描述相符时，把该技能的专门指令与资源加载到当前对话。技能必须是技能清单里的，或是用户明确点名的。")
-    public ToolResult skill(@Param(value = "name", description = "技能清单里写的技能名（照抄），或用户明确点名的技能") String name,
+    public ToolResult skill(@Param(value = PARAM_NAME, description = "技能清单里写的技能名（照抄），或用户明确点名的技能") String name,
                             List<String> _skills_allowed,
                             String __locale) {
         // _skills_allowed 由 toolContext 隐式注入（未设置时为 null），模型不可见。
@@ -521,15 +529,53 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * 进清单的技能。没有选定时只列允许模型主动调用的；有选定时可用技能就是选定的那些，全部列出：
-     * 选定（输入框技能选择器、会话级选择、智能体声明）是人的明确意图，相当于点名，
-     * {@code disable-model-invocation} 的技能也要让模型知道（否则选了等于没选）
+     * 进清单的技能。没有选定时只列允许模型主动调用、且有描述的（没有描述模型无从判断何时用，同 opencode；
+     * 它仍可按名字加载）；有选定时可用技能就是选定的那些，全部列出：选定（输入框技能选择器、会话级选择、
+     * 智能体声明）是人的明确意图，相当于点名，{@code disable-model-invocation} 或没有描述的技能也要让模型知道
      */
     private static List<SkillDescriptor> listed(List<SkillDescriptor> available, List<String> selected) {
         if (selected.isEmpty() == false) {
             return available;
         }
-        return available.stream().filter(SkillDescriptor::isModelInvocable).collect(Collectors.toList());
+        return available.stream()
+                .filter(s -> s.isModelInvocable() && hasDescription(s))
+                .collect(Collectors.toList());
+    }
+
+    private static boolean hasDescription(SkillDescriptor s) {
+        return s.getDescription() != null && s.getDescription().trim().isEmpty() == false;
+    }
+
+    /**
+     * 权限规则匹配技能时用的名字：调用时写的名字，加上它在目录里对应技能的完整标识与短名
+     * （短名重名时同名的都算）。规则写完整标识或短名，模型无论用哪种写法调用都能命中，换个写法绕不过拒绝规则。
+     *
+     * @param catalog 技能目录
+     * @param name    {@code skill} 工具调用时写的名字
+     * @since 4.3.0
+     */
+    public static List<String> permissionNames(SkillCatalog catalog, @Nullable String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        String key = name.trim();
+        Set<String> names = new LinkedHashSet<>();
+        names.add(key);
+        if (catalog != null) {
+            SkillDescriptor one = catalog.getDescriptor(key);
+            if (one != null) {
+                names.add(one.getId());
+                names.add(one.getName());
+            }
+            for (SkillDescriptor s : catalog.getDescriptors()) {
+                if (key.equals(s.getName()) || key.equals(s.getId())) {
+                    names.add(s.getId());
+                    names.add(s.getName());
+                }
+            }
+        }
+        return new ArrayList<>(names);
     }
 
     /**
@@ -594,9 +640,13 @@ public class SkillTalent extends AbsTalent {
         int maxLength = catalogDescriptionMaxLength;
         StringBuilder sb = new StringBuilder("<available_skills>\n");
         for (SkillDescriptor s : skills) {
-            sb.append("- `").append(escapeName(catalogName(s))).append("`: ")
-                    .append(escapeXml(catalogDescription(s.getDescription(), maxLength)))
-                    .append('\n');
+            String description = catalogDescription(s.getDescription(), maxLength);
+            sb.append("- `").append(escapeName(catalogName(s))).append('`');
+            if (description.isEmpty() == false) {
+                // 没有描述（只在被选定时才会列出）就只写名字，不留空的冒号
+                sb.append(": ").append(escapeXml(description));
+            }
+            sb.append('\n');
         }
         return sb.append("</available_skills>").toString();
     }

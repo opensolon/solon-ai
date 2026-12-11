@@ -134,6 +134,25 @@ class SkillTalentSelectionTest {
         assertTrue(instruction.contains("- `@m/a`:"), "超预算的技能仍在清单里");
     }
 
+    // ---------- 没有描述的技能（同 opencode：不进清单，仍可加载） ----------
+
+    @Test
+    void skillWithoutDescriptionIsNotListedButLoadable() {
+        FakeCatalog catalog = new FakeCatalog();
+        catalog.add(new SkillDescriptor("@m/bare", "bare", null, "1.0"), "BARE 的正文");
+        catalog.add(new SkillDescriptor("@m/blank", "blank", "  ", "1.0"), "BLANK 的正文");
+        SkillTalent talent = new SkillTalent(catalog);
+
+        String instruction = talent.getInstruction(Prompt.of("hi"));
+        assertTrue(instruction.contains("- `@m/a`: 技能 A"), instruction);
+        assertFalse(instruction.contains("bare") || instruction.contains("blank"), "没有描述模型无从判断，不列：" + instruction);
+        assertFalse(talent.skill("@m/bare", null, null).isError(), "仍可按名字加载");
+
+        // 选定即点名：照常列出
+        String selected = talent.getInstruction(selecting("@m/bare"));
+        assertTrue(selected.contains("- `@m/bare`\n"), "只写名字、不留空的冒号：" + selected);
+    }
+
     // ---------- 禁止模型调用（disable-model-invocation） ----------
 
     @Test

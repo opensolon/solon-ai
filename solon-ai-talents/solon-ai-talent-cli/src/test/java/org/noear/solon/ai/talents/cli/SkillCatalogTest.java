@@ -25,8 +25,8 @@ class SkillCatalogTest {
     void duplicateShortNameRequiresUniqueIdAndRespectsDisallow() throws Exception {
         Path first = Files.createDirectories(root.resolve("first/demo"));
         Path second = Files.createDirectories(root.resolve("second/demo"));
-        Files.write(first.resolve("SKILL.md"), "# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
-        Files.write(second.resolve("SKILL.md"), "# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
+        Files.write(first.resolve("SKILL.md"), "---\ndescription: first\n---\n# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
+        Files.write(second.resolve("SKILL.md"), "---\ndescription: second\n---\n# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
         MountManager manager = new MountManager(root.toString());
         manager.register(Mount.builder().alias("@first").type(MountType.SKILLS)
                 .source(FileMountSource.of(root.resolve("first"))).build());
@@ -61,8 +61,8 @@ class SkillCatalogTest {
     void ambiguousShortNameSelectionIsPreloadedLikeTheList() throws Exception {
         Files.createDirectories(root.resolve("first/demo"));
         Files.createDirectories(root.resolve("second/demo"));
-        Files.write(root.resolve("first/demo/SKILL.md"), "# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
-        Files.write(root.resolve("second/demo/SKILL.md"), "# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("first/demo/SKILL.md"), "---\ndescription: first\n---\n# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("second/demo/SKILL.md"), "---\ndescription: second\n---\n# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
         MountManager manager = new MountManager(root.toString());
         manager.register(Mount.builder().alias("@first").type(MountType.SKILLS)
                 .source(FileMountSource.of(root.resolve("first"))).build());
@@ -96,8 +96,8 @@ class SkillCatalogTest {
     void duplicateShortNameListsFullIdsAndLoadHintsCandidates() throws Exception {
         Path first = Files.createDirectories(root.resolve("first/demo"));
         Path second = Files.createDirectories(root.resolve("second/demo"));
-        Files.write(first.resolve("SKILL.md"), "# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
-        Files.write(second.resolve("SKILL.md"), "# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
+        Files.write(first.resolve("SKILL.md"), "---\ndescription: first\n---\n# First\n\nFirst body".getBytes(StandardCharsets.UTF_8));
+        Files.write(second.resolve("SKILL.md"), "---\ndescription: second\n---\n# Second\n\nSecond body".getBytes(StandardCharsets.UTF_8));
         MountManager manager = new MountManager(root.toString());
         manager.register(Mount.builder().alias("@first").type(MountType.SKILLS)
                 .source(FileMountSource.of(root.resolve("first"))).build());
@@ -133,9 +133,9 @@ class SkillCatalogTest {
         // @a 下嵌套的技能 b/c（标识 @a/b/c、名称 b/c）；@b 下的技能 c（标识 @b/c）。
         // 目录按名称查找时先试「@ + 名称」当标识，于是 b/c 会解析到 @b/c，不是它自己
         Files.createDirectories(root.resolve("a/b/c"));
-        Files.write(root.resolve("a/b/c/SKILL.md"), "# Nested\n\nNested body".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("a/b/c/SKILL.md"), "---\ndescription: nested\n---\n# Nested\n\nNested body".getBytes(StandardCharsets.UTF_8));
         Files.createDirectories(root.resolve("b/c"));
-        Files.write(root.resolve("b/c/SKILL.md"), "# Other\n\nOther body".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("b/c/SKILL.md"), "---\ndescription: other\n---\n# Other\n\nOther body".getBytes(StandardCharsets.UTF_8));
         MountManager manager = new MountManager(root.toString());
         manager.register(Mount.builder().alias("@a").type(MountType.SKILLS)
                 .source(FileMountSource.of(root.resolve("a"))).build());
@@ -156,8 +156,8 @@ class SkillCatalogTest {
     void disabledMountNotDiscoveredAndRefreshUpdatesIndex() throws Exception {
         Path enabled = Files.createDirectories(root.resolve("enabled/alpha"));
         Path disabled = Files.createDirectories(root.resolve("disabled/beta"));
-        Files.write(enabled.resolve("skill.md"), "# Alpha".getBytes(StandardCharsets.UTF_8));
-        Files.write(disabled.resolve("SKILL.md"), "# Beta".getBytes(StandardCharsets.UTF_8));
+        Files.write(enabled.resolve("skill.md"), "---\ndescription: alpha\n---\n# Alpha".getBytes(StandardCharsets.UTF_8));
+        Files.write(disabled.resolve("SKILL.md"), "---\ndescription: beta\n---\n# Beta".getBytes(StandardCharsets.UTF_8));
         MountManager manager = new MountManager(root.toString());
         manager.register(Mount.builder().alias("@enabled").type(MountType.SKILLS)
                 .source(FileMountSource.of(root.resolve("enabled"))).build());
@@ -174,7 +174,7 @@ class SkillCatalogTest {
         assertFalse(talent.getInstruction(null).contains("@enabled/alpha"));
         assertFalse(talent.skill("alpha", null, null).isError());
         Files.createDirectories(root.resolve("enabled/gamma"));
-        Files.write(root.resolve("enabled/gamma/SKILL.md"), "# Gamma".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("enabled/gamma/SKILL.md"), "---\ndescription: gamma\n---\n# Gamma".getBytes(StandardCharsets.UTF_8));
         catalog.refresh();
         assertEquals(2, catalog.getSkillCount());
         assertEquals("@enabled/gamma", catalog.getDescriptor("gamma").getId());

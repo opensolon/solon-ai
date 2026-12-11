@@ -8,6 +8,8 @@ import org.noear.solon.ai.harness.permission.PermissionEngine;
 
 import org.noear.solon.ai.harness.permission.PermissionRule;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -32,6 +34,39 @@ public class PermissionEngineTest {
             engine.evaluate("skill", new HashMap<>(), ctx));
         Assertions.assertNotEquals(PermissionBehavior.DENY,
             engine.evaluate("read", new HashMap<>(), ctx));
+    }
+
+    @Test
+    public void testSkillRuleMatchesSkillName() {
+        // 同 opencode 的单技能权限：skill + 技能名只管这个技能（原来拿 {name=deploy} 整串匹配，永远对不上）
+        PermissionContext ctx = PermissionContext.create()
+            .addRule(PermissionRule.deny("skill", "deploy"))
+            .addRule(PermissionRule.allow("skill", "review-*"));
+
+        Assertions.assertEquals(PermissionBehavior.DENY, engine.evaluate("skill", skillArgs("deploy"), ctx));
+        Assertions.assertEquals(PermissionBehavior.ALLOW, engine.evaluate("skill", skillArgs("review-pr"), ctx));
+        Assertions.assertEquals(PermissionBehavior.ASK, engine.evaluate("skill", skillArgs("other"), ctx));
+    }
+
+    @Test
+    public void testSkillRuleCannotBeBypassedByAnotherSpelling() {
+        // 配了技能名解析器：规则写短名或完整标识，模型用哪种写法调用都命中
+        PermissionEngine resolving = new PermissionEngine(name ->
+            "deploy".equals(name) || "@skills/deploy".equals(name)
+                ? Arrays.asList(name, "@skills/deploy", "deploy") : Collections.singletonList(name));
+
+        PermissionContext byShort = PermissionContext.create().addRule(PermissionRule.deny("skill", "deploy"));
+        Assertions.assertEquals(PermissionBehavior.DENY, resolving.evaluate("skill", skillArgs("@skills/deploy"), byShort));
+
+        PermissionContext byId = PermissionContext.create().addRule(PermissionRule.deny("skill", "@skills/deploy"));
+        Assertions.assertEquals(PermissionBehavior.DENY, resolving.evaluate("skill", skillArgs("deploy"), byId));
+        Assertions.assertEquals(PermissionBehavior.ASK, resolving.evaluate("skill", skillArgs("other"), byId));
+    }
+
+    private static Map<String, Object> skillArgs(String name) {
+        Map<String, Object> args = new HashMap<>();
+        args.put("name", name);
+        return args;
     }
 
     @Test
