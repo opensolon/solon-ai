@@ -7,7 +7,7 @@
 skill.description: |-
   Skill manager. Discovers and loads skills (SKILL.md) from local paths or mounts.
 skill.instruction.head: |-
-  Prefer an appropriate skill to solve the problem (if unsure which one, search with skillsearch). **Note: while executing a task, always read or review the skill's rules with `skillread`.**
+  Prefer an appropriate skill to solve the problem. **Note: while executing a task, always read or review the skill's rules with `skillread`.**
 skill.instruction.preloaded_title: |-
   ### Selected skills (body preloaded, no need to skillread again)
 skill.instruction.title: |-
@@ -17,7 +17,7 @@ skill.instruction.summary: |-
   Review the skill list below. If a skill matches the current need, call `skillread` to get its detailed rules and tool parameters:
 skill.instruction.list: |-
   ### Mode: path navigation
-  There are many skills, so only the path index is shown (no descriptions). Infer the function and call `skillread`. If unsure, search with `skillsearch`:
+  There are many skills, so only the path index is shown (no descriptions). Infer the function and call `skillread`. If unsure, call `skilllist` to see the description of each skill:
 skill.instruction.search: |-
   ### Mode: dynamic discovery
   The skill library is large. **Do not guess paths.** You must first search keywords with `skillsearch`, confirm the name, then read it with `skillread`.

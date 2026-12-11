@@ -5,9 +5,9 @@ import org.noear.solon.ai.chat.talent.Talent;
 import org.noear.solon.ai.chat.talent.TalentMetadata;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -17,18 +17,21 @@ import java.util.stream.Collectors;
  */
 public class TerminalTalentProxy implements Talent {
     private final TerminalTalent terminalTalent;
-    private final List<FunctionTool> toolList = new ArrayList<>();
+    /** 按工具名去重（edit 等会连带再加 read / write），保持首次加入的顺序 */
+    private final Map<String, FunctionTool> toolMap = new LinkedHashMap<>();
 
     public TerminalTalentProxy(TerminalTalent terminalTalent) {
         this.terminalTalent = terminalTalent;
     }
 
     public boolean isEmpty() {
-        return toolList.isEmpty();
+        return toolMap.isEmpty();
     }
 
     public void addTools(String... names) {
-        toolList.addAll(terminalTalent.getToolAry(names));
+        for (FunctionTool tool : terminalTalent.getToolAry(names)) {
+            toolMap.putIfAbsent(tool.name(), tool);
+        }
     }
 
     @Override
@@ -74,9 +77,9 @@ public class TerminalTalentProxy implements Talent {
     @Override
     public Collection<FunctionTool> getTools(Prompt prompt) {
         if (terminalTalent.isBashAsyncEnabled()) {
-            return toolList;
+            return toolMap.values();
         } else {
-            return toolList.stream()
+            return toolMap.values().stream()
                     .filter(t -> terminalTalent.isNotAsyncBash(t.name()))
                     .collect(Collectors.toList());
         }

@@ -907,11 +907,16 @@ public class TerminalSupport {
         return end == path.length() ? path : path.substring(0, end);
     }
 
+    /** 是否为用户主目录路径（~、~/x、~\x） */
+    private static boolean isUserHomePath(String pStr) {
+        return pStr != null && (pStr.equals("~") || pStr.startsWith("~/") || pStr.startsWith("~\\"));
+    }
+
     private String preprocessUserHome(String pStr) {
         if (pStr == null) return null;
 
         // 支持 ~/ 或 ~ 转换为用户主目录
-        if (pStr.equals("~") || pStr.startsWith("~/") || pStr.startsWith("~\\")) {
+        if (isUserHomePath(pStr)) {
             String userHome = System.getProperty("user.home");
             if (pStr.length() == 1) {
                 return userHome;
@@ -1975,6 +1980,14 @@ public class TerminalSupport {
                 if (localRoot != null) {
                     return localRoot;
                 }
+            }
+        }
+        // ~ 路径（resolveSafePath 只在允许访问用户目录时放行）以用户目录为策略根：
+        // 仍以工作区为根时，遍历到的每个条目都算越界，ls / glob / grep 会静默返回空
+        if (isUserHomePath(inputPath)) {
+            String userHome = System.getProperty("user.home");
+            if (Assert.isNotEmpty(userHome)) {
+                return Paths.get(userHome);
             }
         }
         return workPath;

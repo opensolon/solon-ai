@@ -1,4 +1,4 @@
-Prefer an appropriate skill to solve the problem (if unsure which one, search with skillsearch). **Note: while executing a task, always read or review the skill's rules with `skillread`.**
+Prefer an appropriate skill to solve the problem. **Note: while executing a task, always read or review the skill's rules with `skillread`.**
 
 ### Selected skills (body preloaded, no need to skillread again)
 <preloaded_skill name="@m/s1">

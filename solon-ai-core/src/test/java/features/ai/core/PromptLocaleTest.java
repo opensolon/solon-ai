@@ -9,12 +9,16 @@ import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.prompt.PromptImpl;
 import org.noear.solon.ai.chat.talent.Talent;
 import org.noear.solon.ai.chat.talent.TalentUtil;
+import org.noear.solon.ai.chat.tool.FunctionTool;
+import org.noear.solon.ai.chat.tool.FunctionToolDesc;
 import org.noear.solon.ai.i18n.AiI18n;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -155,6 +159,33 @@ public class PromptLocaleTest {
         //prompt 为 null 走默认语言；metadata 也取默认语言
         Assertions.assertEquals("演示才能", talent.description(null));
         Assertions.assertEquals("演示才能", talent.metadata().getDescription());
+    }
+
+    @Test
+    public void testToolScopeLineFollowsPrompt() {
+        FunctionTool tool = new FunctionToolDesc("demo_tool").description("demo").doHandle(a -> "x");
+        Talent talent = new Talent() {
+            @Override
+            public String name() {
+                return "Demo";
+            }
+
+            @Override
+            public String getInstruction(Prompt prompt) {
+                return "body";
+            }
+
+            @Override
+            public Collection<FunctionTool> getTools(Prompt prompt) {
+                return Collections.singletonList(tool);
+            }
+        };
+
+        String en = TalentUtil.activeTalents(new ChatOptions().talentAdd(talent), enPrompt(), new StringBuilder()).toString();
+        Assertions.assertTrue(en.contains("> **Tool scope**: these instructions apply to calls of the following tools: `demo_tool`\n"), en);
+
+        String zh = TalentUtil.activeTalents(new ChatOptions().talentAdd(talent), Prompt.of("hi"), new StringBuilder()).toString();
+        Assertions.assertTrue(zh.contains("> **工具作用域**: 此工具包指令适用于以下工具的调用: `demo_tool`\n"), zh);
     }
 
     /**

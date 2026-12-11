@@ -19,6 +19,8 @@ import org.noear.solon.Utils;
 import org.noear.solon.ai.chat.ModelOptionsAmend;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.FunctionTool;
+import org.noear.solon.ai.i18n.AiI18n;
+import org.noear.solon.ai.i18n.I18nMessages;
 import org.noear.solon.core.util.Assert;
 import org.noear.solon.core.util.RankEntity;
 import org.slf4j.Logger;
@@ -37,6 +39,7 @@ import java.util.stream.Collectors;
  */
 public class TalentUtil {
     private static final Logger LOG = LoggerFactory.getLogger(TalentUtil.class);
+    private static final I18nMessages MESSAGES = new I18nMessages("solon-ai-core.i18n.talent");
 
     /**
      * 激活工具包
@@ -122,7 +125,9 @@ public class TalentUtil {
                 String toolNames = tools.stream()
                         .map(t -> "`" + t.name() + "`") // 给工具名加反引号，增强识别度
                         .collect(Collectors.joining(", "));
-                combinedInstruction.append("\n> **工具作用域**: 此工具包指令适用于以下工具的调用: ").append(toolNames).append("\n");
+                combinedInstruction.append("\n> ")
+                        .append(MESSAGES.fmt(AiI18n.localeOf(prompt), "talent.tool_scope", "tools", toolNames))
+                        .append("\n");
             }
 
             combinedInstruction.append("\n\n</Talent:").append(talent.name()).append(">\n");

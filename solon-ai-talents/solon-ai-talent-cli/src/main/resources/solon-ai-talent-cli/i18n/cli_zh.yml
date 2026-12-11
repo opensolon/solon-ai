@@ -6,7 +6,7 @@
 skill.description: |-
   技能管理器。支持从本地或挂载点发现并加载技能 (SKILL.md)。
 skill.instruction.head: |-
-  优先使用合适的技能解决问题（不确定用什么技能时，可通过 skillsearch 搜索）。**注意：在执行任务中，请务必通过 `skillread` 读取或回顾规约。**
+  优先使用合适的技能解决问题。**注意：在执行任务中，请务必通过 `skillread` 读取或回顾规约。**
 skill.instruction.preloaded_title: |-
   ### 已选技能（正文已预加载，无需再次 skillread）
 skill.instruction.title: |-
@@ -16,7 +16,7 @@ skill.instruction.summary: |-
   请审阅下方技能清单。若某个技能匹配当前需求，请调用 `skillread` 获取具体执行规约与工具参数：
 skill.instruction.list: |-
   ### 运行模式: 路径导航
-  当前技能较多，仅展示路径索引（没有描述）。请推断功能并调用 `skillread`。如果不确定，请使用 `skillsearch` 检索：
+  当前技能较多，仅展示路径索引（没有描述）。请推断功能并调用 `skillread`。如果不确定，请调用 `skilllist` 查看各技能的描述：
 skill.instruction.search: |-
   ### 运行模式: 动态发现
   由于技能库规模较大。**禁止猜测路径**。你必须先通过 `skillsearch` 检索关键字，确认 name 后再调用 `skillread` 读取。

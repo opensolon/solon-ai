@@ -1,0 +1,6 @@
+# solon-ai-core talent texts (English, the fallback language)
+# Convention: every value is a "|-" block scalar holding only the body text -- no leading/trailing newline or space
+# (line breaks between paragraphs are added by code); placeholders use {name}; "${" and "#{" are not allowed.
+
+talent.tool_scope: |-
+  **Tool scope**: these instructions apply to calls of the following tools: {tools}
