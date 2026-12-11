@@ -10,8 +10,6 @@ skill.instruction.head: |-
 skill.instruction.guide: |-
   用户点名某个技能，或任务明显与某个技能的描述相符时，先用 `skill` 工具按清单里写的技能名加载，再动手。加载所有适用的技能，然后照它们的完整指令执行。清单只有摘要：技能加载之前，不要推测或照着它的指令做。
   用户也可能直接调用技能，这时它的 <skill_content> 块会出现在对话里：照着做，不要再为它调用 `skill`。
-skill.instruction.mentioned: |-
-  用户在这条消息里用 `$` 点名了这些技能：{names}。动手前先用 `skill` 加载它们（已出现 <skill_content> 的不必再加载），再照它们的指令做。
 skill.instruction.selected: |-
   以上技能是为本次对话选定的（由用户或当前智能体指定）。动手前先用 `skill` 加载与任务相关的那些。
 skill.instruction.preloaded_title: |-

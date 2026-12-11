@@ -332,42 +332,30 @@ class SkillTalentSelectionTest {
         assertFalse(talent.skill("a", null, null).isError());
     }
 
-    // ---------- 用户用 $名字 点名 ----------
+    // ---------- 用户消息里的 $名字：普通文字，不解析 ----------
 
     @Test
-    void mentionIsAlwaysEffectiveEvenWithDiscoveryOff() {
-        SkillTalent talent = talent(0).discoveryEnabled(false);
-        Prompt prompt = Prompt.of("请用 $a 处理，顺便 echo $HOME 与 a$b、\\$b");
+    void dollarMentionIsPlainTextAndOnlyGuidesTheModel() {
+        // 指令与没写 $ 时一字不差；技能工具照常提供，模型按用户点名的名字照样能加载
+        SkillTalent talent = talent(0);
+        assertEquals(talent.getInstruction(Prompt.of("请处理一下")), talent.getInstruction(Prompt.of("请用 $a 处理一下")));
 
-        String instruction = talent.getInstruction(prompt);
-        assertNotNull(instruction, "点名的技能必须有效");
-        assertTrue(instruction.contains("用 `$` 点名了这些技能：`@m/a`。"), instruction);
-        assertFalse(instruction.contains("<available_skills>"), "自动发现关闭：不列清单：" + instruction);
-        assertFalse(instruction.contains("@m/b"), "$HOME、a$b、转义的 \\$b 都不算点名：" + instruction);
-        assertNotNull(talent.getTools(prompt));
+        SkillTalent off = talent(0).discoveryEnabled(false);
+        Prompt mention = Prompt.of("请用 $a 处理一下");
+        assertNull(off.getInstruction(mention), "自动发现关闭、没有选择：$ 点名也不出指令");
+        assertNotNull(off.getTools(mention));
+        assertFalse(off.skill("a", null, null).isError(), "用户点名的技能照样能加载");
     }
 
     @Test
-    void mentionCoversHiddenAndOutOfViewSkillsButNotOutOfAllowedList() {
+    void hiddenSkillNamedByUserIsLoadableButNotListed() {
         FakeCatalog catalog = new FakeCatalog();
         catalog.add(new SkillDescriptor("@m/h", "h", "技能 H", "1.0", false), "H 的正文");
         SkillTalent talent = new SkillTalent(catalog);
 
-        // 隐藏技能、视野外（只选了 a）的技能被点名：都要求加载；全名、句末标点都能识别
-        Prompt prompt = selecting("@m/a");
-        prompt.addMessage("先 $h，再 $@m/b。");
-        String instruction = talent.getInstruction(prompt);
-        assertTrue(instruction.contains("点名了这些技能：`@m/h`, `@m/b`。"), instruction);
-
-        // 可用名单外的不算（不泄露名单外技能）；可用名单为空时也就没有工具
-        Prompt scoped = Prompt.of("先 $h，再 $b");
-        scoped.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList("@m/b"));
-        String scopedInstruction = talent.getInstruction(scoped);
-        assertTrue(scopedInstruction.contains("点名了这些技能：`@m/b`。"), scopedInstruction);
-        Prompt none = Prompt.of("$h");
-        none.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Collections.<String>emptyList());
-        assertNull(talent.getInstruction(none));
-        assertNull(talent.getTools(none));
+        assertFalse(talent.getInstruction(Prompt.of("先 $h")).contains("`h`"), "隐藏技能不进清单");
+        assertFalse(talent.skill("h", null, null).isError(), "用户点名时照常加载");
+        assertTrue(talent.skill("h", Arrays.asList("@m/b"), null).isError(), "可用名单外的照样挡住");
     }
 
     @Test

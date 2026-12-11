@@ -11,8 +11,6 @@ skill.instruction.head: |-
 skill.instruction.guide: |-
   If the user names a skill, or the task clearly matches a skill's description, call the `skill` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.
   A user may also invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool again for that skill.
-skill.instruction.mentioned: |-
-  In this message the user named these skills with `$`: {names}. Before starting, load them with `skill` (skip any whose <skill_content> is already present), then follow their instructions.
 skill.instruction.selected: |-
   The skills above were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
 skill.instruction.preloaded_title: |-

@@ -34,7 +34,6 @@ public final class CliI18nKeys {
     public static final String SKILL_INSTRUCTION_HEAD = "skill.instruction.head";
     public static final String SKILL_INSTRUCTION_SELECTED = "skill.instruction.selected";
     public static final String SKILL_INSTRUCTION_GUIDE = "skill.instruction.guide";
-    public static final String SKILL_INSTRUCTION_MENTIONED = "skill.instruction.mentioned";
     public static final String SKILL_INSTRUCTION_PRELOADED_TITLE = "skill.instruction.preloaded_title";
     public static final String SKILL_LOAD_FAILED = "skill.load.failed";
     public static final String SKILL_LOAD_AMBIGUOUS = "skill.load.ambiguous";

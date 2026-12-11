@@ -36,7 +36,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
-import java.util.regex.Matcher;
 import java.util.stream.Collectors;
 
 /**
@@ -50,8 +49,8 @@ import java.util.stream.Collectors;
  *       没有描述的技能不进清单（同 opencode，仍可按名字加载）。</li>
  *   <li>{@code disable-model-invocation: true} 的技能不进清单（模型不会自己想到用它），但用户点名时 {@code skill} 照常加载（同 opencode 的 {@code autoinvoke=false}）；
  *       被选定时照常进清单（选定即点名）。</li>
- *   <li>用户在消息里用 {@code $技能名} 点名的技能（同 Claude Code 消息里的 {@code /name}、pi 的 {@code /skill:name}）总是有效：
- *       不受视野、自动发现开关、{@code disable-model-invocation} 影响，指令里明确列出并要求先加载；只有可用名单与禁用列表能挡住它。</li>
+ *   <li>用户消息里的 {@code $技能名} 不做解析，只是普通文字：清单后的用法说明与 {@code skill} 工具描述已引导模型
+ *       「用户点名的技能先加载」；只要有可加载的技能（可用名单与禁用列表之内），{@code skill} 工具就在。</li>
  * </ul>
  *
  * <p>宿主侧控制不进入模型协议：视野（{@link #CTX_SKILLS_SELECTED}，只收窄清单）、可用名单（{@link #CTX_SKILLS_ALLOWED}，
@@ -299,8 +298,8 @@ public class SkillTalent extends AbsTalent {
      *
      * <p>关闭后只影响清单：本轮有选择（输入 / 会话级选择、智能体声明的 {@code skills}、子代理继承的选择）时只列选中的，
      * 没有选择时不列清单（模型不会自己想到用技能）。显式指定的技能始终有效：选中的照常列出，
-     * 用户用 {@code $技能名} 点名的照常提示加载，{@code skill} 工具照常提供（同 pi 的 {@code --no-skills}：
-     * 关闭的是发现，不是显式指定）。运行中可热切换，下一轮生效。</p>
+     * {@code skill} 工具照常提供，用户点名的技能仍能加载（同 pi 的 {@code --no-skills}：关闭的是发现，不是显式指定）。
+     * 运行中可热切换，下一轮生效。</p>
      *
      * @since 4.3.0
      */
@@ -328,15 +327,14 @@ public class SkillTalent extends AbsTalent {
         List<String> selected = getSelected(prompt);
         List<String> allowed = allowedOf(prompt);
         List<SkillDescriptor> listed = listed(availableSkills(selected, allowed), selected);
-        List<SkillDescriptor> mentioned = mentionedSkills(prompt, allowed);
         Locale locale = AiI18n.localeOf(prompt);
         String preloaded = renderPreloaded(prompt);
 
-        if (listed.isEmpty() && mentioned.isEmpty() && preloaded.isEmpty()) {
+        if (listed.isEmpty() && preloaded.isEmpty()) {
             return null;
         }
 
-        // 结构同 deepseek-harness 的清单模板：引导语、清单、用法说明；之后是点名提示与预加载正文。各段之间空一行
+        // 结构同 deepseek-harness 的清单模板：引导语、清单、用法说明；之后是预加载正文。各段之间空一行
         List<String> parts = new ArrayList<>();
 
         if (listed.isEmpty() == false) {
@@ -348,16 +346,7 @@ public class SkillTalent extends AbsTalent {
             }
         }
 
-        if (listed.isEmpty() == false || preloaded.isEmpty() == false) {
-            // 用法说明讲的是清单（只点名、没有清单时不需要）
-            parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_GUIDE));
-        }
-
-        if (mentioned.isEmpty() == false) {
-            // 用户在消息里点名的技能：不论是否在清单里（自动发现关闭、隐藏技能、视野外）都明确要求先加载
-            String names = mentioned.stream().map(s -> "`" + escapeName(catalogName(s)) + "`").collect(Collectors.joining(", "));
-            parts.add(CliI18n.fmt(locale, CliI18nKeys.SKILL_INSTRUCTION_MENTIONED, "names", names));
-        }
+        parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_GUIDE));
 
         if (preloaded.isEmpty() == false) {
             parts.add(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_PRELOADED_TITLE));
@@ -445,48 +434,6 @@ public class SkillTalent extends AbsTalent {
                 .sorted()
                 .collect(Collectors.toList());
     }
-
-    /** 用户消息里的技能点名：{@code $名字}，{@code $} 前是开头、空白或标点（{@code a$b}、{@code \\$x} 不算） */
-    private static final Pattern MENTION = Pattern.compile("(?<![\\p{L}\\p{N}_$\\\\])\\$([^\\s,，。；;:：、!?！？()\\[\\]{}'\"“”‘’<>`$]+)");
-
-    /**
-     * 本轮用户消息里用 {@code $名字} 点名、且可加载的技能（按出现顺序去重）。名字解析同 {@code skill} 工具：
-     * 完整标识、唯一短名；短名重名时可加载的都算。解析不到技能的 {@code $xxx}（如 {@code $HOME}、{@code $1}）忽略。
-     */
-    private List<SkillDescriptor> mentionedSkills(@Nullable Prompt prompt, @Nullable List<String> allowed) {
-        String text = prompt == null ? null : prompt.getUserContent();
-        if (text == null || text.indexOf('$') < 0) {
-            return Collections.emptyList();
-        }
-
-        Map<String, SkillDescriptor> found = new LinkedHashMap<>();
-        Matcher m = MENTION.matcher(text);
-        while (m.find()) {
-            String name = TRAILING_PUNCT.matcher(m.group(1)).replaceAll("");
-            if (name.isEmpty()) {
-                continue;
-            }
-
-            SkillDescriptor one = skillCatalog.getDescriptor(name);
-            if (one != null) {
-                if (skillCatalog.isAllowed(one) && isAllowedBy(one, allowed)) {
-                    found.putIfAbsent(one.getId(), one);
-                }
-                continue;
-            }
-
-            for (SkillDescriptor s : skillCatalog.getDescriptors()) {
-                if (name.equals(s.getName()) && skillCatalog.isAllowed(s) && isAllowedBy(s, allowed)) {
-                    found.putIfAbsent(s.getId(), s);
-                }
-            }
-        }
-
-        return new ArrayList<>(found.values());
-    }
-
-    /** 点名后紧跟的句末标点（{@code $demo.}、{@code $demo...}）不算名字 */
-    private static final Pattern TRAILING_PUNCT = Pattern.compile("[.。…]+$");
 
     /**
      * 未命中时重扫目录（同一个名字 {@link #MISS_REFRESH_INTERVAL_MS} 内最多一次）：返回是否真的重扫了

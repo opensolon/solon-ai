@@ -273,14 +273,6 @@ final class CliI18nRender {
         out.put("skill_load_missing" + suffix, skillLoad(small, tag, "nope", null));
         out.put("skill_load_denied" + suffix, skillLoad(small, tag, "@m/s1", Collections.singletonList("@m/s2")));
 
-        // 用户用 $名字 点名：自动发现关闭、没有清单时也明确要求先加载
-        Prompt mention = Prompt.of("用 $s2 处理一下，再看看 $HOME");
-        if (tag != null) {
-            mention.locale(AiI18n.toLocale(tag));
-        }
-        out.put("skill_instruction_mentioned" + suffix,
-                new SkillTalent(new FakeSkills(2)).discoveryEnabled(false).getInstruction(mention));
-
         // 短名重名：清单写完整标识；按短名加载时报错带上候选（只列可用名单内的）
         FakeSkills dup = new FakeSkills(0)
                 .add("@a/demo", "demo", "A 版", "正文 A")
