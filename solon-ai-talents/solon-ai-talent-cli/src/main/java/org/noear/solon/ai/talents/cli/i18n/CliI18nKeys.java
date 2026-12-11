@@ -33,8 +33,10 @@ public final class CliI18nKeys {
     public static final String SKILL_DESCRIPTION = "skill.description";
     public static final String SKILL_INSTRUCTION_HEAD = "skill.instruction.head";
     public static final String SKILL_INSTRUCTION_SELECTED = "skill.instruction.selected";
+    public static final String SKILL_INSTRUCTION_GUIDE = "skill.instruction.guide";
     public static final String SKILL_INSTRUCTION_PRELOADED_TITLE = "skill.instruction.preloaded_title";
     public static final String SKILL_LOAD_FAILED = "skill.load.failed";
+    public static final String SKILL_LOAD_AMBIGUOUS = "skill.load.ambiguous";
     public static final String TERMINAL_DESCRIPTION = "terminal.description";
     public static final String TERMINAL_INSTRUCTION_TITLE = "terminal.instruction.title";
     public static final String TERMINAL_INSTRUCTION_SANDBOX = "terminal.instruction.sandbox";

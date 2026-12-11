@@ -86,7 +86,7 @@ HarnessInput input = HarnessInput.of(session, "帮我看看这个 @coder")
 |---|---|
 | `selectedModel(String)` | 显式模型，优先于会话级选择，再回退默认模型 |
 | `selectedAgent(String)` | 选择器兜底子代理 |
-| `selectedSkill(String...)` | 本次请求的技能视野（收窄技能清单 + 预加载选中技能正文）；优先级：输入显式 > 会话级 > 智能体声明 |
+| `selectedSkill(String...)` | 本次请求的技能视野（收窄技能清单，并提示模型动手前先加载；缺省不预加载正文，见 `SkillTalent.preloadCharLimit`）；优先级：输入显式 > 会话级 > 智能体声明 |
 | `selectedMcp(String...)` | 本次请求的 MCP 服务视野（按 `addMcpServer` 的配置名匹配），优先级同上 |
 | `explicitAgent(String)` | 请求体显式指定，**优先级最高**（桌面端用） |
 | `attachments(InputAttachments)` | 附件装配结果（多媒体块 + 文件引用） |

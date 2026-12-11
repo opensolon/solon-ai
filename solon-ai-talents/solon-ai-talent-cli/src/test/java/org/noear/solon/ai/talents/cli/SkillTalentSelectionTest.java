@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -55,33 +56,33 @@ class SkillTalentSelectionTest {
         String instruction = talent(0).getInstruction(Prompt.of("hi"));
 
         assertNotNull(instruction);
-        assertTrue(instruction.contains("<id>@m/a</id>"));
-        assertTrue(instruction.contains("<id>@m/b</id>"));
-        assertTrue(instruction.contains("<description>技能 A</description>"));
+        assertTrue(instruction.contains("- `@m/a`:"));
+        assertTrue(instruction.contains("- `@m/b`:"));
+        assertTrue(instruction.contains(": 技能 A\n"));
     }
 
     @Test
     void selectionNarrowsListByFullId() {
         String instruction = talent(0).getInstruction(selecting("@m/a"));
 
-        assertTrue(instruction.contains("<id>@m/a</id>"));
-        assertFalse(instruction.contains("<id>@m/b</id>"));
+        assertTrue(instruction.contains("- `@m/a`:"));
+        assertFalse(instruction.contains("- `@m/b`:"));
     }
 
     @Test
     void selectionMatchesShortName() {
         String instruction = talent(0).getInstruction(selecting("b"));
 
-        assertTrue(instruction.contains("<id>@m/b</id>"));
-        assertFalse(instruction.contains("<id>@m/a</id>"));
+        assertTrue(instruction.contains("- `@m/b`:"));
+        assertFalse(instruction.contains("- `@m/a`:"));
     }
 
     @Test
     void selectionMatchesIdWrittenWithoutPrefix() {
         String instruction = talent(0).getInstruction(selecting("m/a"));
 
-        assertTrue(instruction.contains("<id>@m/a</id>"));
-        assertFalse(instruction.contains("<id>@m/b</id>"));
+        assertTrue(instruction.contains("- `@m/a`:"));
+        assertFalse(instruction.contains("- `@m/b`:"));
     }
 
     @Test
@@ -100,8 +101,8 @@ class SkillTalentSelectionTest {
         catalog.add(new SkillDescriptor("@m/0", "0", "用 <b> & \"引号\"", "1.0"), "零");
         String instruction = new SkillTalent(catalog).getInstruction(Prompt.of("hi"));
 
-        assertTrue(instruction.contains("<description>用 &lt;b&gt; &amp; \"引号\"</description>"), "元素文本不转义引号：" + instruction);
-        assertTrue(instruction.indexOf("<id>@m/0</id>") < instruction.indexOf("<id>@m/a</id>"), "按标识排序");
+        assertTrue(instruction.contains(": 用 &lt;b&gt; &amp; \"引号\"\n"), "元素文本不转义引号：" + instruction);
+        assertTrue(instruction.indexOf("- `@m/0`:") < instruction.indexOf("- `@m/a`:"), "按标识排序");
     }
 
     // ---------- 预加载（缺省关闭） ----------
@@ -111,7 +112,7 @@ class SkillTalentSelectionTest {
         String instruction = new SkillTalent(new FakeCatalog()).getInstruction(selecting("@m/a"));
 
         assertFalse(instruction.contains("A 的正文"), "缺省只收窄清单，不预加载正文");
-        assertTrue(instruction.contains("<id>@m/a</id>"));
+        assertTrue(instruction.contains("- `@m/a`:"));
     }
 
     @Test
@@ -129,7 +130,7 @@ class SkillTalentSelectionTest {
 
         assertFalse(instruction.contains("A 的正文"));
         assertFalse(instruction.contains("用户选定的技能"), "没有可预加载的就不出标题");
-        assertTrue(instruction.contains("<id>@m/a</id>"), "超预算的技能仍在清单里");
+        assertTrue(instruction.contains("- `@m/a`:"), "超预算的技能仍在清单里");
     }
 
     // ---------- 禁止模型调用（disable-model-invocation） ----------
@@ -177,7 +178,7 @@ class SkillTalentSelectionTest {
         assertFalse(talent(0).getInstruction(Prompt.of("hi")).contains("下列技能是为本次对话选定的"));
     }
 
-    // ---------- 清单规模 ----------
+    // ---------- 清单描述（同 deepseek-harness catalogDescription） ----------
 
     @Test
     void longDescriptionIsNormalizedAndTruncated() {
@@ -187,26 +188,68 @@ class SkillTalentSelectionTest {
             longDesc.append("很长的描述");
         }
         catalog.add(new SkillDescriptor("@m/0", "0", longDesc.toString(), "1.0"), "零");
-        String instruction = new SkillTalent(catalog).listCharBudget(0).getInstruction(Prompt.of("hi"));
+        String instruction = new SkillTalent(catalog).getInstruction(Prompt.of("hi"));
 
-        assertTrue(instruction.contains("<description>第一行 第二行 很长的描述很长的描述"), instruction);
-        assertTrue(instruction.contains("…</description>"), "超长截断");
-        assertTrue(instruction.contains("<description>技能 A</description>"), "短描述不变");
+        assertTrue(instruction.contains(": 第一行 第二行 很长的描述很长的描述"), instruction);
+        assertTrue(instruction.contains("...\n"), "超长截断");
+        assertTrue(instruction.contains(": 技能 A\n"), "短描述不变");
     }
 
     @Test
-    void overBudgetShortensEveryDescriptionToFirstSentence() {
+    void catalogDescriptionMatchesDeepseekHarness() {
+        // 压空白、去首尾
+        assertEquals("a b c", SkillTalent.catalogDescription("  a\n\tb   c ", 500));
+        assertEquals("", SkillTalent.catalogDescription(null, 500));
+        // 刚好等于上限不截
+        assertEquals("abcde", SkillTalent.catalogDescription("abcde", 5));
+        // 超出上限：截到 maxLength - 3 再加 ...，总长正好等于上限
+        assertEquals("ab...", SkillTalent.catalogDescription("abcdef", 5));
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 600; i++) {
+            sb.append('x');
+        }
+        assertEquals(SkillTalent.DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH,
+                SkillTalent.catalogDescription(sb.toString(), SkillTalent.DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH).length());
+    }
+
+    @Test
+    void catalogDescriptionMaxLengthIsConfigurable() {
         FakeCatalog catalog = new FakeCatalog();
-        catalog.add(new SkillDescriptor("@m/0", "0", "生成图表。支持折线、柱状、饼图等多种类型。", "1.0"), "零");
-        catalog.add(new SkillDescriptor("@m/1", "1", "Send mail. Supports reply and forward.", "1.0"), "一");
+        catalog.add(new SkillDescriptor("@m/0", "0", "abcdefghij", "1.0"), "零");
 
-        String within = new SkillTalent(catalog).getInstruction(Prompt.of("hi"));
-        assertTrue(within.contains("支持折线"), "预算内保留完整描述");
+        SkillTalent talent = new SkillTalent(catalog);
+        assertEquals(500, talent.getCatalogDescriptionMaxLength(), "缺省 500");
+        assertTrue(talent.getInstruction(Prompt.of("hi")).contains(": abcdefghij\n"));
 
-        String over = new SkillTalent(catalog).listCharBudget(10).getInstruction(Prompt.of("hi"));
-        assertTrue(over.contains("<description>生成图表。</description>"), over);
-        assertTrue(over.contains("<description>Send mail.</description>"), over);
-        assertTrue(over.contains("<id>@m/a</id>"), "结构不变，技能一个不少");
+        talent.catalogDescriptionMaxLength(8);
+        assertTrue(talent.getInstruction(Prompt.of("hi")).contains("- `@m/0`: abcde...\n"), talent.getInstruction(Prompt.of("hi")));
+
+        assertThrows(IllegalArgumentException.class, () -> talent.catalogDescriptionMaxLength(2), "最小为 3（同 deepseek-harness）");
+    }
+
+    @Test
+    void listIsDeepseekStyleWithGuideAfterList() {
+        String instruction = talent(0).getInstruction(Prompt.of("hi"));
+
+        assertTrue(instruction.contains("<available_skills>\n- `@m/a`: 技能 A\n"), instruction);
+        assertFalse(instruction.contains("<skill>"), "不再是逐个 <skill> 元素");
+        int list = instruction.indexOf("</available_skills>");
+        int guide = instruction.indexOf("清单只有摘要");
+        assertTrue(instruction.indexOf("本次会话可用的技能如下") < list && list < guide, "引导语、清单、用法说明的顺序同 deepseek-harness");
+    }
+
+    @Test
+    void manySkillsAreAllListedWithoutBudgetCompression() {
+        FakeCatalog catalog = new FakeCatalog();
+        for (int i = 0; i < 300; i++) {
+            catalog.add(new SkillDescriptor("@m/s" + i, "s" + i, "生成图表。支持折线、柱状、饼图等多种类型。", "1.0"), "正文");
+        }
+
+        String instruction = new SkillTalent(catalog).getInstruction(Prompt.of("hi"));
+        assertTrue(instruction.contains("- `@m/s299`:"), "技能一个不少");
+        assertFalse(instruction.contains(": 生成图表。\n"), "不再压成首句");
+        assertTrue(instruction.contains(": 生成图表。支持折线、柱状、饼图等多种类型。\n"));
     }
 
     // ---------- 加载未命中：节流重扫 ----------
@@ -271,8 +314,8 @@ class SkillTalentSelectionTest {
         String instruction = talent.getInstruction(prompt);
         assertNotNull(instruction);
         assertTrue(instruction.contains("A 的正文"));
-        assertTrue(instruction.contains("<id>@m/a</id>"));
-        assertFalse(instruction.contains("<id>@m/b</id>"));
+        assertTrue(instruction.contains("- `@m/a`:"));
+        assertFalse(instruction.contains("- `@m/b`:"));
         assertNotNull(talent.getTools(prompt));
     }
 
@@ -282,8 +325,8 @@ class SkillTalentSelectionTest {
 
         String instruction = talent.getInstruction(Prompt.of("hi"));
         assertNotNull(instruction);
-        assertTrue(instruction.contains("<id>@m/a</id>"));
-        assertTrue(instruction.contains("<id>@m/b</id>"));
+        assertTrue(instruction.contains("- `@m/a`:"));
+        assertTrue(instruction.contains("- `@m/b`:"));
     }
 
     // ---------- 测试替身 ----------

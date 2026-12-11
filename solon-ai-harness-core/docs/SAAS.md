@@ -198,6 +198,7 @@ public class Authz {
 
 另有两个不能序列化的维度：`chatModel(...)`（租户自带 Key 的模型实例）与 `attr(...)`（给宿主自己的拦截器看）。带这两个维度的**显式**作用域不能进积压（见 3.3）。
 
+- **技能多时用 `skills` 收窄**：技能清单全量列出、不设总预算（同 deepseek-harness），每轮随系统指令发送，成本约 130 token / 个技能（100 个约 13k）。技能库大时，用 `skills` 名单、智能体声明的 `skills` 或 `skillDiscoveryEnabled(false)` 只给当前角色需要的那些，而不是整个库。
 - **扩展自带的工具不受 `tools` 名单约束**（经 `HarnessExtension#getToolNames()` 声明，如 `goal_get` / `goal_update`、`loop_*`），否则 goal 会因名单里没写 `goal_update` 而永远无法完成。不希望某类用户使用某扩展时，不要给对应引擎挂该扩展。
 - **显式优先**：输入带了 `HarnessInput.scope(...)` 时不调用解析器；扩展在 `onInput` 里设置的作用域同样按显式处理。
 - **`scopeRequired=true`**（SERVER 缺省）：解析器返回 `null` 或抛异常时，`handle` 返回 `REJECTED` + `RejectReason.SCOPE_UNAVAILABLE`（不 fail-open）。

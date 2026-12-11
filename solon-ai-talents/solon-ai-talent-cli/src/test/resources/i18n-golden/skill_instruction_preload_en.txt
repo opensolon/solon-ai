@@ -1,21 +1,14 @@
-Skills provide specialized instructions and workflows for specific tasks.
-Use the `skill` tool to load a skill when a task matches its description.
-The user may also choose a skill directly. When that happens, its instructions appear as a <skill_content> block, the same shape the `skill` tool returns. A skill whose <skill_content> is already present (loaded by you or provided by the user) does not need to be loaded again.
+A skill is a reusable set of task-specific instructions. The following skills are available in this session:
 
 The skills below were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
 
 <available_skills>
-  <skill>
-    <id>@m/s1</id>
-    <name>s1</name>
-    <description>技能 1</description>
-  </skill>
-  <skill>
-    <id>@m/s2</id>
-    <name>s2</name>
-    <description>技能 2</description>
-  </skill>
+- `@m/s1`: 技能 1
+- `@m/s2`: 技能 2
 </available_skills>
+
+If the user names a skill, or the task clearly matches a skill's description, call the `skill` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.
+A user may also invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool again for that skill.
 
 Skills chosen by the user (already loaded):
 

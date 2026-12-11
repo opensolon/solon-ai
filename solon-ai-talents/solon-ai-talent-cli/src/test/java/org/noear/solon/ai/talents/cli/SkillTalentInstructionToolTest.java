@@ -49,7 +49,7 @@ class SkillTalentInstructionToolTest {
                 assertFalse(LEGACY_TOOL.matcher(instruction).find(), tag + " 指令提到旧工具：\n" + instruction);
                 assertTrue(instruction.contains("`skill`"), instruction);
                 assertTrue(instruction.contains("<available_skills>"), count + " 个技能也要列清单");
-                assertTrue(instruction.contains("<description>技能 " + count + "</description>"), "清单带描述");
+                assertTrue(instruction.contains(": 技能 " + count + "\n"), "清单带描述");
             }
         }
     }
@@ -60,7 +60,7 @@ class SkillTalentInstructionToolTest {
         SkillTalent talent = new SkillTalent(new CliI18nFixtures.FakeSkills(3)).summaryThreshold(1).listThreshold(2);
         Prompt prompt = CliI18nRender.prompt("zh");
 
-        assertTrue(talent.getInstruction(prompt).contains("<description>技能 3</description>"));
+        assertTrue(talent.getInstruction(prompt).contains(": 技能 3\n"));
         assertEquals(1, talent.getTools(prompt).size());
     }
 }

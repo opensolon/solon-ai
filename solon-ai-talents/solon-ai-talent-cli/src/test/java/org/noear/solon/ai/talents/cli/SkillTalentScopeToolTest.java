@@ -100,8 +100,8 @@ class SkillTalentScopeToolTest {
         Prompt prompt = Prompt.of("hi");
         prompt.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList("@m/b"));
         String instruction = talent().getInstruction(prompt);
-        assertTrue(instruction.contains("<id>@m/b</id>"));
-        assertFalse(instruction.contains("<id>@m/a</id>"));
+        assertTrue(instruction.contains("- `@m/b`:"));
+        assertFalse(instruction.contains("- `@m/a`:"));
 
         Prompt none = Prompt.of("hi");
         none.attrPut(SkillTalent.CTX_SKILLS_ALLOWED, Arrays.asList());

@@ -1,16 +1,9 @@
-技能为特定任务提供专门的指令与工作流。
-当任务与某个技能的描述相符时，用 `skill` 工具加载它。
-用户也可能直接选定技能，这时它的指令会以 <skill_content> 块出现，与 `skill` 工具返回的格式相同。<skill_content> 已经出现的技能（你加载过的或用户提供的）不需要再加载。
+技能是一组可复用的、针对特定任务的指令。本次会话可用的技能如下：
 
 <available_skills>
-  <skill>
-    <id>@m/s1</id>
-    <name>s1</name>
-    <description>技能 1</description>
-  </skill>
-  <skill>
-    <id>@m/s2</id>
-    <name>s2</name>
-    <description>技能 2</description>
-  </skill>
+- `@m/s1`: 技能 1
+- `@m/s2`: 技能 2
 </available_skills>
+
+用户点名某个技能，或任务明显与某个技能的描述相符时，先用 `skill` 工具按清单里写的技能名加载，再动手。加载所有适用的技能，然后照它们的完整指令执行。清单只有摘要：技能加载之前，不要推测或照着它的指令做。
+用户也可能直接调用技能，这时它的 <skill_content> 块会出现在对话里：照着做，不要再为它调用 `skill`。

@@ -35,22 +35,27 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 技能管理器（模型侧协议对齐 opencode）
+ * 技能管理器（加载协议对齐 opencode，清单对齐 deepseek-harness）
  *
  * <ul>
  *   <li>只提供一个工具 {@code skill(name)}：加载技能正文（{@code <skill_content>}，见 {@code DefaultSkillCatalog}）；
  *       技能目录下的其它文件用文件工具按逻辑路径读取。</li>
- *   <li>技能清单只有一种形态：指令里的 {@code <available_skills>}（标识 + 名称 + 描述），不分档、不搜索。</li>
+ *   <li>技能清单只有一种形态（同 deepseek-harness）：{@code <available_skills>} 里每行 {@code - `名称`: 描述}，不分档、不搜索、不设总预算；
+ *       名称能唯一定位时写短名，否则写完整标识；描述压成单行后按 {@link #catalogDescriptionMaxLength(int)} 截断。</li>
  *   <li>{@code disable-model-invocation: true} 的技能不进清单（模型不会自己想到用它），但用户点名时 {@code skill} 照常加载（同 opencode 的 {@code autoinvoke=false}）。</li>
  * </ul>
  *
  * <p>宿主侧控制不进入模型协议：视野（{@link #CTX_SKILLS_SELECTED}，只收窄清单）、可用名单（{@link #CTX_SKILLS_ALLOWED}，
- * 强制边界）、自动发现开关（{@link #discoveryEnabled(boolean)}）、选定技能预加载（{@link #preloadCharLimit(int)}，缺省关闭）。</p>
+ * 对 {@code skill} 工具与清单强制；不约束文件工具与 bash 对技能挂载点的访问）、自动发现开关（{@link #discoveryEnabled(boolean)}）、
+ * 选定技能预加载（{@link #preloadCharLimit(int)}，缺省关闭）。</p>
+ *
+ * <p>Token 影响：清单每轮随系统指令发送（内容不变时可命中提示词缓存），成本随技能数线性增长
+ * （按本机真实技能描述估算约 130 token / 个：19 个约 2.5k、100 个约 13k）。框架不在清单上兜底压缩；
+ * 技能多时由宿主收窄可见范围：可用名单、智能体声明的 {@code skills}、关闭自动发现、禁用列表或按租户分开挂载。</p>
  */
 public class SkillTalent extends AbsTalent {
     private static final Logger LOG = LoggerFactory.getLogger(SkillTalent.class);
@@ -164,18 +169,14 @@ public class SkillTalent extends AbsTalent {
      * 未命中重扫目录的最短间隔（毫秒，按名字计）：模型反复写错名字时不反复全量扫描（远程挂载还要走网络）
      */
     static final long MISS_REFRESH_INTERVAL_MS = 30_000L;
-    /** 清单里单条描述的上限（字符，与 deepseek-harness 一致）：先把连续空白压成空格再截断 */
-    static final int DESCRIPTION_MAX_CHARS = 500;
     /**
-     * 缺省的清单预算（字符，与 ZCode 一致）。按本机真实技能描述实测（cl100k）：约 50 个技能时达到预算（约 7.5k token）；
-     * 超出后压成首句，每个技能约 190 字符 / 62 token（100 个约 6k token、300 个约 19k token）
+     * 清单里单条描述的缺省上限（字符，含省略号；同 deepseek-harness {@code catalogDescriptionMaxLength} 的缺省值）
+     *
+     * @since 4.3.0
      */
-    public static final int DEFAULT_LIST_CHAR_BUDGET = 20_000;
-    /** 清单超预算时每条描述压到的长度（字符） */
-    static final int SHORT_DESCRIPTION_CHARS = 100;
+    public static final int DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH = 500;
 
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
-    private static final Pattern SENTENCE_END = Pattern.compile("[。！？；]|[.!?;](?=\\s|$)");
 
     private volatile SkillCatalog skillCatalog;
 
@@ -186,8 +187,8 @@ public class SkillTalent extends AbsTalent {
      * 预加载每一轮都会占上下文，所以缺省关闭：选定只收窄清单，并提示模型动手前先加载。
      */
     private int preloadCharLimit = 0;
-    /** 清单预算（字符，&lt;=0 不限）：超出时每条描述压成首句 */
-    private int listCharBudget = DEFAULT_LIST_CHAR_BUDGET;
+    /** 清单里单条描述的上限（字符，含省略号） */
+    private volatile int catalogDescriptionMaxLength = DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH;
     /**
      * 自动发现（默认开启）：未指定技能选择时，是否把全部可用技能提供给模型
      */
@@ -212,8 +213,8 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * @deprecated 4.3.0 技能清单不再按数量分档（只有一种形态，对齐 opencode），此方法不再起作用；
-     * 控制清单大小用 {@link #listCharBudget(int)}
+     * @deprecated 4.3.0 技能清单不再按数量分档（只有一种形态），此方法不再起作用；
+     * 技能多时由宿主收窄可见范围（可用名单、智能体声明的 {@code skills}、{@link #discoveryEnabled(boolean)}）
      */
     @Deprecated
     public SkillTalent summaryThreshold(int val) {
@@ -222,8 +223,8 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * @deprecated 4.3.0 技能清单不再按数量分档（只有一种形态，对齐 opencode），此方法不再起作用；
-     * 控制清单大小用 {@link #listCharBudget(int)}
+     * @deprecated 4.3.0 技能清单不再按数量分档（只有一种形态），此方法不再起作用；
+     * 技能多时由宿主收窄可见范围（可用名单、智能体声明的 {@code skills}、{@link #discoveryEnabled(boolean)}）
      */
     @Deprecated
     public SkillTalent listThreshold(int val) {
@@ -242,8 +243,8 @@ public class SkillTalent extends AbsTalent {
 
     private void warnThresholdIgnored(String method) {
         if (thresholdWarned.compareAndSet(false, true)) {
-            LOG.warn("SkillTalent.{} is ignored since 4.3.0: the skill list has a single form (no SUMMARY/LIST/SEARCH modes), "
-                    + "use listCharBudget to limit its size", method);
+            LOG.warn("SkillTalent.{} is ignored since 4.3.0: the skill list has a single form (no SUMMARY/LIST/SEARCH modes); "
+                    + "with many skills, narrow them on the host side (allowed list, agent-declared skills, discoveryEnabled(false))", method);
         }
     }
 
@@ -256,17 +257,29 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * 清单预算（字符，缺省 {@value #DEFAULT_LIST_CHAR_BUDGET}，&lt;=0 不限）：整份清单超出时，
-     * 每条描述压成首句（最多 {@value #SHORT_DESCRIPTION_CHARS} 字），结构不变。单条描述另按 {@value #DESCRIPTION_MAX_CHARS} 字截断。
+     * 清单里单条描述的上限（字符，缺省 {@value #DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH}，最小 3；同 deepseek-harness 的
+     * {@code catalogDescriptionMaxLength}）：描述先把连续空白压成一个空格，超出时截到上限减 3 再加 {@code ...}。
      *
-     * <p>这是软预算：压缩后清单仍随技能数线性增长（每个约 62 token），不会截掉技能。技能上百时，
-     * 宿主应收窄可见范围（可用名单、智能体声明的 {@code skills}、关闭自动发现），而不是指望预算兜底。</p>
+     * <p>只限单条描述，不限技能个数：清单成本随技能数和这个上限增长。</p>
+     *
+     * @throws IllegalArgumentException 小于 3 时
+     * @since 4.3.0
+     */
+    public SkillTalent catalogDescriptionMaxLength(int val) {
+        if (val < 3) {
+            throw new IllegalArgumentException("catalogDescriptionMaxLength must be greater than or equal to 3");
+        }
+        this.catalogDescriptionMaxLength = val;
+        return this;
+    }
+
+    /**
+     * 清单里单条描述的上限
      *
      * @since 4.3.0
      */
-    public SkillTalent listCharBudget(int val) {
-        this.listCharBudget = val;
-        return this;
+    public int getCatalogDescriptionMaxLength() {
+        return catalogDescriptionMaxLength;
     }
 
     /**
@@ -308,21 +321,22 @@ public class SkillTalent extends AbsTalent {
             return null;
         }
 
+        // 结构同 deepseek-harness 的清单模板：引导语、清单、用法说明
         StringBuilder sb = new StringBuilder();
-        sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_HEAD)).append("\n\n");
 
         if (listed.isEmpty() == false) {
+            sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_HEAD)).append("\n\n");
             if (selected.isEmpty() == false) {
                 // 选定只收窄清单、不预加载时，告诉模型这是为本次对话选的，免得它判断「用不上」
                 sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_SELECTED)).append("\n\n");
             }
-            sb.append(renderList(listed));
+            sb.append(renderList(listed)).append("\n\n");
         }
 
+        sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_GUIDE));
+
         if (preloaded.isEmpty() == false) {
-            if (listed.isEmpty() == false) {
-                sb.append("\n\n");
-            }
+            sb.append("\n\n");
             sb.append(CliI18n.get(locale, CliI18nKeys.SKILL_INSTRUCTION_PRELOADED_TITLE)).append("\n\n");
             sb.append(preloaded);
         }
@@ -341,7 +355,7 @@ public class SkillTalent extends AbsTalent {
     }
 
     @ToolMapping(name = TOOL_SKILL, description = "当任务与某个技能的描述相符时，把该技能的专门指令与资源加载到当前对话。技能必须是技能清单里的，或是用户明确点名的。")
-    public ToolResult skill(@Param(value = "name", description = "技能清单里的技能标识（id），或用户明确点名的技能") String name,
+    public ToolResult skill(@Param(value = "name", description = "技能清单里写的技能名（照抄），或用户明确点名的技能") String name,
                             List<String> _skills_allowed,
                             String __locale) {
         // _skills_allowed 由 toolContext 隐式注入（未设置时为 null），模型不可见。
@@ -352,9 +366,21 @@ public class SkillTalent extends AbsTalent {
             content = loadable(name, _skills_allowed);
         }
 
+        List<String> candidates = content == null ? ambiguousCandidates(name, _skills_allowed) : Collections.emptyList();
+        if (candidates.size() == 1) {
+            // 短名在整个目录里重名，但模型可加载的只有一个（其余被禁用或在可用名单外）：就是它
+            content = loadable(candidates.get(0), _skills_allowed);
+        }
+
         if (content == null) {
+            Locale locale = AiI18n.toLocale(__locale);
+            if (candidates.size() > 1) {
+                // 短名重名时目录不按短名解析：给出可加载的完整标识（只列模型本来就能加载的，不泄露名单外技能）
+                return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.SKILL_LOAD_AMBIGUOUS,
+                        "name", name, "ids", String.join(", ", candidates)));
+            }
             // 不存在、越界：同一口径（不泄露名单外的技能是否存在）
-            return ToolResult.error(CliI18n.fmt(AiI18n.toLocale(__locale), CliI18nKeys.SKILL_LOAD_FAILED, "name", name));
+            return ToolResult.error(CliI18n.fmt(locale, CliI18nKeys.SKILL_LOAD_FAILED, "name", name));
         }
 
         return ToolResult.success(content.getRenderedText());
@@ -377,6 +403,23 @@ public class SkillTalent extends AbsTalent {
         }
 
         return isAllowedBy(content.getDescriptor(), allowed) ? content : null;
+    }
+
+    /**
+     * 与 {@code name} 同短名、且模型可加载的技能标识（按标识排序）。清单只在短名唯一时写短名，
+     * 但用户照短名点名、或会话中途装了同名技能时，模型仍可能拿短名来加载
+     */
+    private List<String> ambiguousCandidates(@Nullable String name, @Nullable List<String> allowed) {
+        if (name == null || name.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        String key = name.trim();
+        return skillCatalog.getDescriptors().stream()
+                .filter(s -> key.equals(s.getName()) && skillCatalog.isAllowed(s) && isAllowedBy(s, allowed))
+                .map(SkillDescriptor::getId)
+                .sorted()
+                .collect(Collectors.toList());
     }
 
     /**
@@ -471,50 +514,41 @@ public class SkillTalent extends AbsTalent {
     }
 
     /**
-     * 渲染清单块：描述按 {@value #DESCRIPTION_MAX_CHARS} 截断；整份超出 {@link #listCharBudget} 时每条描述压成首句
+     * 清单里的描述（同 deepseek-harness 的 {@code catalogDescription}）：连续空白（含换行）压成一个空格；
+     * 超过 {@code maxLength} 时截到 {@code maxLength - 3} 再加 {@code ...}，总长不超过 {@code maxLength}
      */
-    private String renderList(List<SkillDescriptor> skills) {
-        String full = renderList(skills, DESCRIPTION_MAX_CHARS, false);
-        if (listCharBudget <= 0 || full.length() <= listCharBudget) {
-            return full;
-        }
-
-        return renderList(skills, SHORT_DESCRIPTION_CHARS, true);
-    }
-
-    /** 连续空白（含换行）压成一个空格 */
-    static String normalize(@Nullable String desc) {
-        return desc == null ? "" : WHITESPACE.matcher(desc).replaceAll(" ").trim();
+    static String catalogDescription(@Nullable String value, int maxLength) {
+        String normalized = value == null ? "" : WHITESPACE.matcher(value).replaceAll(" ").trim();
+        return normalized.length() <= maxLength ? normalized : normalized.substring(0, maxLength - 3) + "...";
     }
 
     /**
-     * 超出上限时截断并以「…」结尾（上限 &lt;=0 不限）；{@code sentenceOnly} 时先取首句
+     * 渲染清单块（同 deepseek-harness 的 {@code renderCatalogEntries}）：全量，不设总预算，每行 {@code - `名称`: 描述}
      */
-    static String truncate(String desc, int maxChars, boolean sentenceOnly) {
-        if (sentenceOnly) {
-            Matcher m = SENTENCE_END.matcher(desc);
-            if (m.find()) {
-                desc = desc.substring(0, m.end()).trim();
-            }
-        }
-
-        if (maxChars <= 0 || desc.length() <= maxChars) {
-            return desc;
-        }
-        return desc.substring(0, maxChars).trim() + "…";
-    }
-
-    private static String renderList(List<SkillDescriptor> skills, int maxChars, boolean sentenceOnly) {
+    private String renderList(List<SkillDescriptor> skills) {
+        int maxLength = catalogDescriptionMaxLength;
         StringBuilder sb = new StringBuilder("<available_skills>\n");
         for (SkillDescriptor s : skills) {
-            sb.append("  <skill>\n");
-            sb.append("    <id>").append(escapeXml(s.getId())).append("</id>\n");
-            sb.append("    <name>").append(escapeXml(s.getName())).append("</name>\n");
-            sb.append("    <description>").append(escapeXml(truncate(normalize(s.getDescription()), maxChars, sentenceOnly)))
-                    .append("</description>\n");
-            sb.append("  </skill>\n");
+            sb.append("- `").append(escapeXml(catalogName(s))).append("`: ")
+                    .append(escapeXml(catalogDescription(s.getDescription(), maxLength)))
+                    .append('\n');
         }
         return sb.append("</available_skills>").toString();
+    }
+
+    /**
+     * 清单里写的名字：短名能唯一定位到这个技能时写短名（省 token），否则写完整标识（短名重名时目录不按短名解析）。
+     * 与 {@code skill} 工具同一口径（都经目录按名称或标识查找），模型照抄就能加载。
+     */
+    private String catalogName(SkillDescriptor s) {
+        String name = s.getName();
+        if (name != null && name.isEmpty() == false && name.equals(s.getId()) == false) {
+            SkillDescriptor byName = skillCatalog.getDescriptor(name);
+            if (byName != null && s.getId().equals(byName.getId())) {
+                return name;
+            }
+        }
+        return s.getId();
     }
 
     /**

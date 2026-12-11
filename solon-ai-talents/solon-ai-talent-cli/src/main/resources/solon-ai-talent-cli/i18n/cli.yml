@@ -7,15 +7,18 @@
 skill.description: |-
   Skill manager. Discovers and loads skills (SKILL.md) from local paths or mounts.
 skill.instruction.head: |-
-  Skills provide specialized instructions and workflows for specific tasks.
-  Use the `skill` tool to load a skill when a task matches its description.
-  The user may also choose a skill directly. When that happens, its instructions appear as a <skill_content> block, the same shape the `skill` tool returns. A skill whose <skill_content> is already present (loaded by you or provided by the user) does not need to be loaded again.
+  A skill is a reusable set of task-specific instructions. The following skills are available in this session:
+skill.instruction.guide: |-
+  If the user names a skill, or the task clearly matches a skill's description, call the `skill` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.
+  A user may also invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool again for that skill.
 skill.instruction.selected: |-
   The skills below were chosen for this conversation (by the user or the current agent). Before starting, load the ones relevant to the task with `skill`.
 skill.instruction.preloaded_title: |-
   Skills chosen by the user (already loaded):
 skill.load.failed: |-
   Unable to load skill {name}
+skill.load.ambiguous: |-
+  Skill name {name} matches more than one skill. Load one of them by its full id: {ids}
 
 # ======== TerminalTalent: description and instruction ========
 terminal.description: |-

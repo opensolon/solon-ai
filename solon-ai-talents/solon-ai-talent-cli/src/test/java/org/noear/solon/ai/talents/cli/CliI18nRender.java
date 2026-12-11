@@ -272,6 +272,14 @@ final class CliI18nRender {
         out.put("skill_load" + suffix, skillLoad(small, tag, "@m/s1", null));
         out.put("skill_load_missing" + suffix, skillLoad(small, tag, "nope", null));
         out.put("skill_load_denied" + suffix, skillLoad(small, tag, "@m/s1", Collections.singletonList("@m/s2")));
+
+        // 短名重名：清单写完整标识；按短名加载时报错带上候选（只列可用名单内的）
+        FakeSkills dup = new FakeSkills(0)
+                .add("@a/demo", "demo", "A 版", "正文 A")
+                .add("@b/demo", "demo", "B 版", "正文 B")
+                .add("@c/demo", "demo", "C 版", "正文 C");
+        SkillTalent dupTalent = new SkillTalent(dup);
+        out.put("skill_load_ambiguous" + suffix, skillLoad(dupTalent, tag, "demo", Arrays.asList("@a/demo", "@b/demo")));
     }
 
     static void renderTerminal(Map<String, String> out, Path root, String tag, String suffix, String part) throws Exception {
