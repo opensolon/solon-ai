@@ -912,6 +912,12 @@ public class TerminalSupport {
         return pStr != null && (pStr.equals("~") || pStr.startsWith("~/") || pStr.startsWith("~\\"));
     }
 
+    /** 用户主目录（规范化的绝对路径）；user.home 不可用时为 null */
+    private static Path userHomePath() {
+        String userHome = System.getProperty("user.home");
+        return Assert.isEmpty(userHome) ? null : Paths.get(userHome).toAbsolutePath().normalize();
+    }
+
     private String preprocessUserHome(String pStr) {
         if (pStr == null) return null;
 
@@ -974,6 +980,8 @@ public class TerminalSupport {
         }
 
         // 2. 处理物理路径
+        // 只有 ~ / ~/x 形式才算用户目录访问（~x 不展开，按工作区内的相对路径处理）
+        boolean userHomeAccess = sandboxAllowUserHome && isUserHomePath(pStr);
         String pStr2 = preprocessUserHome(pStr);
         Path p = Paths.get(pStr2);
         Path target;
@@ -983,8 +991,7 @@ public class TerminalSupport {
             if (sandboxEnabled) {
                 // 用户目录仅允许通过 ~ 访问；物化缓存是系统内部路径，先放行到统一
                 // mandatory deny 检查，避免因缓存位于用户目录而无法完成安全拒绝。
-                if (!(sandboxAllowUserHome && pStr.startsWith("~"))
-                        && !isMaterializeCachePath(p.normalize())) {
+                if (!userHomeAccess && !isMaterializeCachePath(p.normalize())) {
                     throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_ABSOLUTE);
                 }
             }
@@ -994,27 +1001,27 @@ public class TerminalSupport {
             target = workPath.resolve(pStr2).normalize();
         }
 
-        // 3. 越界检查（沙盒模式）
+        // 3. 越界检查（沙盒模式）：~ 路径以用户目录为界（拦住 ~/.. 与指向目录外的链接），其它以工作区为界
         if (sandboxEnabled) {
-            boolean isUserHomeAccess = sandboxAllowUserHome && pStr.startsWith("~");
-            if (!isUserHomeAccess) {
-                // 符号链接防护：先解析真实路径再判断
+            Path boundary = userHomeAccess ? userHomePath() : workPath;
+            if (boundary == null) {
+                throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_OUTSIDE);
+            }
+            // 符号链接防护：先解析真实路径再判断
+            try {
+                Path realTarget;
                 try {
-                    Path realTarget;
-                    try {
-                        realTarget = target.toRealPath();
-                    } catch (NoSuchFileException e) {
-                        realTarget = resolveExistingAncestor(target).toRealPath();
-                    }
-                    Path realWorkPath = workPath.toRealPath();
-                    if (!realTarget.startsWith(realWorkPath)) {
-                        throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_OUTSIDE);
-                    }
+                    realTarget = target.toRealPath();
                 } catch (NoSuchFileException e) {
-                    // 目标路径及其已存在祖先均不存在，回退到字符串检查。
-                    if (!target.startsWith(workPath)) {
-                        throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_OUTSIDE);
-                    }
+                    realTarget = resolveExistingAncestor(target).toRealPath();
+                }
+                if (!realTarget.startsWith(boundary.toRealPath())) {
+                    throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_OUTSIDE);
+                }
+            } catch (NoSuchFileException e) {
+                // 目标路径及其已存在祖先均不存在，回退到字符串检查。
+                if (!target.startsWith(boundary)) {
+                    throw CliSecurityException.of(CliI18nKeys.TERMINAL_DENIED_OUTSIDE);
                 }
             }
         }
@@ -1619,6 +1626,14 @@ public class TerminalSupport {
             return alias + "/" + base.relativize(file).toString().replace("\\", "/");
         }
 
+        // ~ 路径按用户目录显示为 ~/x（与输入同形，可直接交给 read；不显示成相对工作区的 ../）
+        if (isUserHomePath(inputPath)) {
+            Path userHome = userHomePath();
+            if (userHome != null && file.startsWith(userHome)) {
+                return "~/" + userHome.relativize(file).toString().replace("\\", "/");
+            }
+        }
+
 
         // 开放模式下，如果文件不在 workPath 内部，返回绝对路径字符串
         if (!sandboxEnabled && !file.startsWith(workPath)) {
@@ -1985,9 +2000,9 @@ public class TerminalSupport {
         // ~ 路径（resolveSafePath 只在允许访问用户目录时放行）以用户目录为策略根：
         // 仍以工作区为根时，遍历到的每个条目都算越界，ls / glob / grep 会静默返回空
         if (isUserHomePath(inputPath)) {
-            String userHome = System.getProperty("user.home");
-            if (Assert.isNotEmpty(userHome)) {
-                return Paths.get(userHome);
+            Path userHome = userHomePath();
+            if (userHome != null) {
+                return userHome;
             }
         }
         return workPath;
