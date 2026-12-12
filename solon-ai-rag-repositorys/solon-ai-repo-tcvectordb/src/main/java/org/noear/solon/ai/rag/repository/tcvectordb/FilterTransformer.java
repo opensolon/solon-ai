@@ -192,14 +192,8 @@ public class FilterTransformer implements Transformer<Boolean,Filter> {
 
             if (rightExpr != null) {
                 // 二元逻辑操作符 (AND, OR)
-                boolean needParentheses = !(buf.length() == 0);
-
-                if (needParentheses) {
-                    buf.append("(");
-                }
-
                 // 处理左侧表达式
-                parseFilterExpressionToString(leftExpr, buf);
+                appendOperand(leftExpr, buf);
 
                 // 处理操作符
                 switch (logicalOp) {
@@ -215,17 +209,30 @@ public class FilterTransformer implements Transformer<Boolean,Filter> {
                 }
 
                 // 处理右侧表达式
-                parseFilterExpressionToString(rightExpr, buf);
-
-                if (needParentheses) {
-                    buf.append(")");
-                }
+                appendOperand(rightExpr, buf);
             } else if (leftExpr != null && logicalOp == LogicalOp.NOT) {
                 // 一元逻辑操作符 (NOT)
                 buf.append("not(");
                 parseFilterExpressionToString(leftExpr, buf);
                 buf.append(")");
             }
+        }
+    }
+
+    /**
+     * 逻辑操作数：嵌套的二元逻辑表达式总是加括号，否则 (a or b) and c 会变成 a or b and c
+     */
+    private void appendOperand(Expression operand, StringBuilder buf) {
+        boolean nested = operand instanceof LogicalNode && ((LogicalNode) operand).getRight() != null;
+
+        if (nested) {
+            buf.append("(");
+        }
+
+        parseFilterExpressionToString(operand, buf);
+
+        if (nested) {
+            buf.append(")");
         }
     }
 }
