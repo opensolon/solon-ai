@@ -354,36 +354,42 @@ public class AiChatController {
 
 ### 方案 A：Vue 3 + @ai-sdk/vue（推荐）
 
-安装依赖：
+以下示例使用 AI SDK 7 和 `@ai-sdk/vue` 4。输入框由 Vue 管理，提交时调用 `sendMessage`。后端示例 1 只接收当前问题，因此通过 `DefaultChatTransport` 把最后一条用户消息的文本转为 `prompt`。
 
 ```bash
-npm install ai @ai-sdk/vue
+npm install ai@7 @ai-sdk/vue@4
 ```
 
 ```vue
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useChat } from '@ai-sdk/vue'
+import { DefaultChatTransport } from 'ai'
 
-const { messages, input, handleSubmit, status, error } = useChat({
-  api: '/ai/chat/stream',
-  // 自定义请求体：将 input 映射为后端 prompt 参数
-  fetch: async (url, options) => {
-    const body = JSON.parse(options?.body as string || '{}')
-    const lastMsg = body.messages?.findLast((m: any) => m.role === 'user')
-    return fetch(url, {
-      ...options,
-      body: JSON.stringify({
-        prompt: lastMsg?.content || '',
-        sessionId: 'demo-session'
-      })
-    })
-  }
+const input = ref('')
+const { messages, sendMessage, status, error } = useChat({
+  transport: new DefaultChatTransport({
+    api: '/ai/chat/stream',
+    prepareSendMessagesRequest({ messages }) {
+      const prompt = messages[messages.length - 1].parts
+        .filter(part => part.type === 'text')
+        .map(part => part.text)
+        .join('')
+      return { body: { prompt } }
+    }
+  })
 })
 
 const isStreaming = computed(() =>
   status.value === 'streaming' || status.value === 'submitted'
 )
+
+async function handleSubmit() {
+  const text = input.value.trim()
+  if (!text || isStreaming.value) return
+  input.value = ''
+  await sendMessage({ text })
+}
 </script>
 
 <template>
@@ -392,11 +398,11 @@ const isStreaming = computed(() =>
     <div class="messages">
       <div v-for="msg in messages" :key="msg.id"
            :class="msg.role === 'user' ? 'user-msg' : 'ai-msg'">
-        <template v-for="part in msg.parts" :key="part.type">
+        <template v-for="(part, index) in msg.parts" :key="index">
           <!-- 推理/思考内容 -->
           <details v-if="part.type === 'reasoning'" class="reasoning">
             <summary>思考过程</summary>
-            <p>{{ part.reasoning }}</p>
+            <p>{{ part.text }}</p>
           </details>
           <!-- 正文内容 -->
           <p v-else-if="part.type === 'text'">{{ part.text }}</p>
