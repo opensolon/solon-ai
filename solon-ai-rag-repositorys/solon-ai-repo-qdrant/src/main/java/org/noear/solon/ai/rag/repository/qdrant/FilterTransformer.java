@@ -118,8 +118,7 @@ public class FilterTransformer implements Transformer<Boolean, Filter> {
             String valueStr = value.getValue().toString();
             return io.qdrant.client.ConditionFactory.matchKeyword(identifier, valueStr);
         } else if (value.getValue() instanceof Number) {
-            long lValue = ((Number) value.getValue()).longValue();
-            return io.qdrant.client.ConditionFactory.match(identifier, lValue);
+            return numberEquals(identifier, (Number) value.getValue());
         }
 
         throw new IllegalArgumentException("Invalid value type for EQ. Can either be a string or Number");
@@ -135,8 +134,7 @@ public class FilterTransformer implements Transformer<Boolean, Filter> {
                     .addMustNot(io.qdrant.client.ConditionFactory.matchKeyword(identifier, valueStr))
                     .build());
         } else if (value.getValue() instanceof Number) {
-            long lValue = ((Number) value.getValue()).longValue();
-            Condition condition = io.qdrant.client.ConditionFactory.match(identifier, lValue);
+            Condition condition = numberEquals(identifier, (Number) value.getValue());
             return io.qdrant.client.ConditionFactory.filter(Filter.newBuilder().addMustNot(condition).build());
         }
 
@@ -202,12 +200,15 @@ public class FilterTransformer implements Transformer<Boolean, Filter> {
                     return io.qdrant.client.ConditionFactory.matchKeywords(identifier, stringValues);
                 } else if (firstValue instanceof Number) {
                     // If the first value is a number, then all values should be numbers
-                    List<Long> longValues = new ArrayList<Long>();
-                    for (Object valueObj : valueList) {
-                        Long longValue = Long.parseLong(valueObj.toString());
-                        longValues.add(longValue);
+                    List<Long> longValues = wholeNumbers(valueList);
+                    if (longValues != null) {
+                        return io.qdrant.client.ConditionFactory.matchValues(identifier, longValues);
                     }
-                    return io.qdrant.client.ConditionFactory.matchValues(identifier, longValues);
+
+                    // Qdrant matches only integers, so a decimal needs its own exact range
+                    return io.qdrant.client.ConditionFactory.filter(Filter.newBuilder()
+                            .addAllShould(numberEqualsEach(identifier, valueList))
+                            .build());
                 } else {
                     throw new RuntimeException("Unsupported value in IN value list. Only supports String or Number");
                 }
@@ -236,12 +237,15 @@ public class FilterTransformer implements Transformer<Boolean, Filter> {
                     return io.qdrant.client.ConditionFactory.matchExceptKeywords(identifier, stringValues);
                 } else if (firstValue instanceof Number) {
                     // If the first value is a number, then all values should be numbers
-                    List<Long> longValues = new ArrayList<Long>();
-                    for (Object valueObj : valueList) {
-                        Long longValue = Long.parseLong(valueObj.toString());
-                        longValues.add(longValue);
+                    List<Long> longValues = wholeNumbers(valueList);
+                    if (longValues != null) {
+                        return io.qdrant.client.ConditionFactory.matchExceptValues(identifier, longValues);
                     }
-                    return io.qdrant.client.ConditionFactory.matchExceptValues(identifier, longValues);
+
+                    // Qdrant matches only integers, so a decimal needs its own exact range
+                    return io.qdrant.client.ConditionFactory.filter(Filter.newBuilder()
+                            .addAllMustNot(numberEqualsEach(identifier, valueList))
+                            .build());
                 } else {
                     throw new RuntimeException("Unsupported value in NIN value list. Only supports String or Number");
                 }
@@ -251,5 +255,63 @@ public class FilterTransformer implements Transformer<Boolean, Filter> {
         throw new RuntimeException(
                 "Unsupported value type for NIN condition. Only supports non-empty List of String or Number");
 
+    }
+
+    /**
+     * 数值相等条件：Qdrant 的 match 只支持整数，带小数的值用 [v, v] 区间表示，
+     * 不能截断成整数（否则 9.5 会变成匹配 9）
+     */
+    protected Condition numberEquals(String identifier, Number number) {
+        Long whole = wholeNumber(number);
+        if (whole != null) {
+            return io.qdrant.client.ConditionFactory.match(identifier, whole);
+        }
+
+        double dvalue = number.doubleValue();
+        return io.qdrant.client.ConditionFactory.range(identifier,
+                Range.newBuilder().setGte(dvalue).setLte(dvalue).build());
+    }
+
+    private List<Condition> numberEqualsEach(String identifier, List<?> values) {
+        List<Condition> conditions = new ArrayList<Condition>();
+        for (Object valueObj : values) {
+            conditions.add(numberEquals(identifier, toNumber(valueObj)));
+        }
+        return conditions;
+    }
+
+    /**
+     * 全部是整数时返回对应的 long 列表，否则返回 null
+     */
+    private static List<Long> wholeNumbers(List<?> values) {
+        List<Long> longValues = new ArrayList<Long>();
+        for (Object valueObj : values) {
+            Long whole = wholeNumber(toNumber(valueObj));
+            if (whole == null) {
+                return null;
+            }
+            longValues.add(whole);
+        }
+        return longValues;
+    }
+
+    private static Number toNumber(Object value) {
+        if (value instanceof Number) {
+            return (Number) value;
+        }
+        return new java.math.BigDecimal(value.toString());
+    }
+
+    private static Long wholeNumber(Number number) {
+        if (number instanceof Long || number instanceof Integer
+                || number instanceof Short || number instanceof Byte) {
+            return number.longValue();
+        }
+
+        double dvalue = number.doubleValue();
+        if (dvalue == Math.rint(dvalue) && Math.abs(dvalue) < 0x1p63) {
+            return (long) dvalue;
+        }
+        return null;
     }
 }
