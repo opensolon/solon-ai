@@ -19,8 +19,10 @@ import org.noear.solon.expression.Expression;
 import org.noear.solon.expression.Transformer;
 import org.noear.solon.expression.snel.*;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -190,8 +192,9 @@ public class FilterTransformer implements Transformer<Boolean, Map<String, Objec
 
                 switch (logicalOp) {
                     case NOT:
-                        // NOT操作 - 使用$not操作符
-                        result.put("$not", leftMap2);
+                        // NOT操作 - Chroma 的 where 只支持 $and / $or，没有 $not，
+                        // 所以把取反下推到比较操作符上（$gt -> $lte，$in -> $nin，$and -> $or ...）
+                        result.putAll(negate(leftMap2));
                         break;
                     default:
                         // 未识别的操作符，忽略
@@ -199,5 +202,56 @@ public class FilterTransformer implements Transformer<Boolean, Map<String, Objec
                 }
             }
         }
+    }
+
+    private static final Map<String, String> NEGATED_OPERATORS = new HashMap<>();
+
+    static {
+        NEGATED_OPERATORS.put("$eq", "$ne");
+        NEGATED_OPERATORS.put("$ne", "$eq");
+        NEGATED_OPERATORS.put("$gt", "$lte");
+        NEGATED_OPERATORS.put("$gte", "$lt");
+        NEGATED_OPERATORS.put("$lt", "$gte");
+        NEGATED_OPERATORS.put("$lte", "$gt");
+        NEGATED_OPERATORS.put("$in", "$nin");
+        NEGATED_OPERATORS.put("$nin", "$in");
+    }
+
+    /**
+     * 对已转换的 Chroma 过滤条件取反（德摩根定律 + 比较操作符取反）
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> negate(Map<String, Object> filter) {
+        Map<String, Object> negated = new HashMap<>();
+
+        for (Map.Entry<String, Object> entry : filter.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+
+            if ("$and".equals(key) || "$or".equals(key)) {
+                List<Map<String, Object>> parts = new ArrayList<>();
+                for (Map<String, Object> part : (List<Map<String, Object>>) value) {
+                    parts.add(negate(part));
+                }
+                negated.put("$and".equals(key) ? "$or" : "$and", parts);
+            } else if (value instanceof Map) {
+                Map<String, Object> ops = new HashMap<>();
+                for (Map.Entry<String, Object> op : ((Map<String, Object>) value).entrySet()) {
+                    String inverse = NEGATED_OPERATORS.get(op.getKey());
+                    if (inverse == null) {
+                        throw new IllegalArgumentException("Cannot negate Chroma operator: " + op.getKey());
+                    }
+                    ops.put(inverse, op.getValue());
+                }
+                negated.put(key, ops);
+            } else {
+                // 等于的简写形式 {field: value}
+                Map<String, Object> ne = new HashMap<>();
+                ne.put("$ne", value);
+                negated.put(key, ne);
+            }
+        }
+
+        return negated;
     }
 }
