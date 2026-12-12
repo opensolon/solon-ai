@@ -3,7 +3,14 @@ package features.ai.repo.milvus;
 import org.junit.jupiter.api.Test;
 import org.noear.solon.ai.rag.repository.milvus.FilterTransformer;
 import org.noear.solon.expression.Expression;
+import org.noear.solon.expression.snel.ComparisonNode;
+import org.noear.solon.expression.snel.ComparisonOp;
+import org.noear.solon.expression.snel.ConditionBuilder;
+import org.noear.solon.expression.snel.ConstantNode;
 import org.noear.solon.expression.snel.SnEL;
+import org.noear.solon.expression.snel.VariableNode;
+
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -50,5 +57,21 @@ public class MilvusFilterTransformerTest {
     public void inInsideLogicalExpression() {
         assertEquals("((metadata[\"age\"] > 18) and (metadata[\"tag\"] in [\"a\", \"b\"]))",
                 where("age > 18 AND tag IN ['a','b']"));
+    }
+
+    @Test
+    public void quoteAndBackslashInAStringValueAreEscaped() {
+        // An unescaped " would end the Milvus string literal early, and a trailing \ would escape the closing quote.
+        assertEquals("(metadata[\"title\"] == \"say \\\"hi\\\"\")",
+                FilterTransformer.getInstance().transform(new ConditionBuilder().eq("title", "say \"hi\"")));
+        assertEquals("(metadata[\"path\"] == \"C:\\\\\")",
+                FilterTransformer.getInstance().transform(new ConditionBuilder().eq("path", "C:\\")));
+    }
+
+    @Test
+    public void quoteInAListValueIsEscaped() {
+        ComparisonNode node = new ComparisonNode(ComparisonOp.in, new VariableNode("tag"),
+                new ConstantNode(Arrays.asList("a\"b", "c")));
+        assertEquals("(metadata[\"tag\"] in [\"a\\\"b\", \"c\"])", FilterTransformer.getInstance().transform(node));
     }
 }
