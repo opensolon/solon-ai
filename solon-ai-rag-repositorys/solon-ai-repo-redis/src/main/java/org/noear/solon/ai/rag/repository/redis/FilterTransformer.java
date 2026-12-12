@@ -113,8 +113,9 @@ public class FilterTransformer implements Transformer<Boolean, String> {
                     parseFilterExpression(right, buf);
                     break;
                 case gt:
+                    // RediSearch 用 "(" 表示开区间端点：> 不包含边界值本身
                     parseFilterExpression(left, buf);
-                    buf.append(":[");
+                    buf.append(":[(");
                     parseFilterExpression(right, buf);
                     buf.append(" +inf]");
                     break;
@@ -125,8 +126,9 @@ public class FilterTransformer implements Transformer<Boolean, String> {
                     buf.append(" +inf]");
                     break;
                 case lt:
+                    // < 不包含边界值本身
                     parseFilterExpression(left, buf);
-                    buf.append(":[-inf ");
+                    buf.append(":[-inf (");
                     parseFilterExpression(right, buf);
                     buf.append("]");
                     break;
