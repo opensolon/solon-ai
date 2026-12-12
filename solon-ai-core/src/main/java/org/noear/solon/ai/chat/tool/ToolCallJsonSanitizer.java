@@ -16,7 +16,6 @@
 package org.noear.solon.ai.chat.tool;
 
 import org.noear.snack4.ONode;
-import org.noear.snack4.Options;
 import org.noear.snack4.json.JsonReader;
 import org.noear.solon.Utils;
 import org.slf4j.Logger;
@@ -59,7 +58,8 @@ public final class ToolCallJsonSanitizer {
      * @return 合法的 JSON object 字符串
      */
     public static String sanitizeArguments(String argStr, String fnName) {
-        if (Utils.isEmpty(argStr)) {
+        // readLast() 会忽略前面的根节点，先确认参数只有一个完整对象。
+        if (!isSingleJsonObject(argStr)) {
             return "{}";
         }
 
