@@ -43,4 +43,22 @@ public class RedisFilterTransformerTest {
     public void strictBoundsInsideLogicalExpression() {
         assertEquals("(@year:[(2020 +inf] @year:[-inf (2025])", query("year > 2020 AND year < 2025"));
     }
+
+    @Test
+    public void eqOnANumberIsAnExactRange() {
+        // RediSearch queries NUMERIC fields only by range; "@price:10" is not a numeric match.
+        assertEquals("@price:[10 10]", query("price == 10"));
+        assertEquals("@price:[9.5 9.5]", query("price == 9.5"));
+    }
+
+    @Test
+    public void neqOnANumberExcludesTheExactRange() {
+        assertEquals("-@price:[10 10]", query("price != 10"));
+    }
+
+    @Test
+    public void eqOnAStringIsStillATagMatch() {
+        assertEquals("@category:{rpc}", query("category == 'rpc'"));
+        assertEquals("-@category:{rpc}", query("category != 'rpc'"));
+    }
 }
