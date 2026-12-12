@@ -59,14 +59,14 @@ public class FilterTransformer implements Transformer<Boolean, String> {
                     first = false;
 
                     if (item instanceof String) {
-                        buf.append("\"").append(item).append("\"");
+                        appendString((String) item, buf);
                     } else {
                         buf.append(item);
                     }
                 }
                 buf.append("]");
             } else if (value instanceof String) {
-                buf.append("\"").append(value).append("\"");
+                appendString((String) value, buf);
             } else {
                 buf.append(value);
             }
@@ -90,6 +90,24 @@ public class FilterTransformer implements Transformer<Boolean, String> {
             }
             buf.append(")");
         }
+    }
+
+    /**
+     * 输出 Milvus 双引号字符串字面量
+     *
+     * <p>值里的 {@code "} 不转义会提前结束字面量，结尾的 {@code \\} 会把收尾引号转义掉，
+     * 两者都会拼出非法（或含义被改写的）过滤表达式。</p>
+     */
+    private static void appendString(String value, StringBuilder buf) {
+        buf.append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '"' || ch == '\\') {
+                buf.append('\\');
+            }
+            buf.append(ch);
+        }
+        buf.append('"');
     }
 
     /**
