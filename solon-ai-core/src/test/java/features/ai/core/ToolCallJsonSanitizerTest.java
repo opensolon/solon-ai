@@ -96,6 +96,12 @@ public class ToolCallJsonSanitizerTest {
     }
 
     @Test
+    public void nestedArgumentsWithQuotedBracesShouldSurvive() {
+        String args = "{\"items\":[{\"text\":\"} {\"}]}";
+        Assertions.assertEquals(args, ToolCallJsonSanitizer.sanitizeArguments("  " + args + "  ", "search"));
+    }
+
+    @Test
     public void validArgumentsShouldSurvive() {
         String result = ToolCallJsonSanitizer.sanitizeArguments("{\"command\":\"ls -la\"}", "bash");
 
