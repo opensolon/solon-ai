@@ -32,6 +32,10 @@ import java.util.List;
  * {@link AgentSession#getLatestMessages(int)}（内置会话会把起点退到用户消息、补全工具调用链），
  * 助手消息只保留文本与媒体。</p>
  *
+ * <p>截断起点按块对齐（块长为窗口的一半，2 ~ 8 条），同一块内的历史前缀只追加不改写，便于命中模型的前缀缓存；
+ * 否则每多一轮起点就后移一次，历史整段失去缓存。因此实际带的条数在
+ * {@code sessionWindowSize} 到 {@code sessionWindowSize + 块长 - 1} 之间变化。</p>
+ *
  * <p>本轮消息可能已写入会话（在末尾）：多取这几条再去掉，截断点与写入本轮之前相同，
  * 所以写入前后加载的结果一致。</p>
  *
@@ -40,6 +44,10 @@ import java.util.List;
  */
 final class SimpleHistoryPolicy implements HistoryPolicy {
     static final SimpleHistoryPolicy INSTANCE = new SimpleHistoryPolicy();
+
+    // 对齐块长的上下限（条）：块长取窗口的一半，额外多带的条数不超过窗口的一半
+    static final int MIN_ALIGN_STEP = 2;
+    static final int MAX_ALIGN_STEP = 8;
 
     private SimpleHistoryPolicy() {
     }
@@ -60,6 +68,8 @@ final class SimpleHistoryPolicy implements HistoryPolicy {
         String runId = ctx.getCurrentRunId();
         List<ChatMessage> all = session.getMessages();
         int current = all == null ? 0 : currentTail(all, runId);
+        //只按往轮消息对齐（不含本轮），写入本轮前后对齐结果一致
+        window = alignedWindow(all == null ? 0 : all.size() - current, window);
 
         List<ChatMessage> latest;
         if (current == 0) {
@@ -88,6 +98,23 @@ final class SimpleHistoryPolicy implements HistoryPolicy {
             out.add(sanitize(message));
         }
         return out;
+    }
+
+    /**
+     * 起点按块对齐后的窗口大小：起点 {@code prior - window} 向下取整到块长的整数倍，
+     * 起点不变时截断结果不变（会话的安全回退只取决于起点及其之前的消息）。
+     *
+     * @param prior  往轮消息条数
+     * @param window 配置的窗口大小（> 0）
+     */
+    static int alignedWindow(int prior, int window) {
+        if (prior <= window) {
+            return window;
+        }
+
+        int step = Math.min(MAX_ALIGN_STEP, Math.max(MIN_ALIGN_STEP, window / 2));
+        int start = prior - window;
+        return window + start % step;
     }
 
     /**

@@ -20,7 +20,6 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.*;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.noear.snack4.ONode;
-import org.noear.solon.Utils;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.mcp.exception.McpException;
 import org.noear.solon.ai.mcp.server.McpServerContext;
@@ -93,8 +92,9 @@ public class StatelessToolRegistry implements McpPrimitivesRegistry<FunctionTool
                     .annotations(toolAnnotations)
                     .inputSchema(McpJsonDefaults.getMapper(), inSchemaJson);
 
-            if (mcpServerProps.isEnableOutputSchema() && Utils.isNotEmpty(functionTool.outputSchema())) {
-                toolBuilder.outputSchema(McpJsonDefaults.getMapper(), functionTool.outputSchema());
+            String outSchemaJson = McpResultResponder.outputSchemaOf(mcpServerProps, functionTool);
+            if (outSchemaJson != null) {
+                toolBuilder.outputSchema(McpJsonDefaults.getMapper(), outSchemaJson);
             }
 
             // 注册实际调用逻辑

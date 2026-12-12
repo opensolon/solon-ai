@@ -163,8 +163,9 @@ public class ModernToolRegistry implements McpPrimitivesRegistry<FunctionTool>, 
             builder.meta(meta);
         }
 
-        if (serverProps.isEnableOutputSchema() && Utils.isNotEmpty(functionTool.outputSchema())) {
-            builder.outputSchema(McpJsonDefaults.getMapper(), functionTool.outputSchema());
+        String outSchemaJson = McpResultResponder.outputSchemaOf(serverProps, functionTool);
+        if (outSchemaJson != null) {
+            builder.outputSchema(McpJsonDefaults.getMapper(), outSchemaJson);
         }
 
         return builder.build();

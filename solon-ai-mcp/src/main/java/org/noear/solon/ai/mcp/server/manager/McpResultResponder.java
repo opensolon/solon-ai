@@ -82,6 +82,36 @@ public class McpResultResponder {
     }
 
     /**
+     * 工具对外声明的输出架构（未启用、为空、或根类型不是 object 时返回 null）
+     *
+     * <p>MCP 规范要求 outputSchema 的根类型为 object（structuredContent 必须是 JSON 对象）；
+     * 返回值是 Object、集合、数组等时不声明输出架构，结果只以文本返回。</p>
+     *
+     * @since 4.3
+     */
+    public static String outputSchemaOf(McpServerProperties serverProps, FunctionTool fun) {
+        if (serverProps == null || serverProps.isEnableOutputSchema() == false) {
+            return null;
+        }
+
+        String schema = fun.outputSchema();
+        if (Utils.isEmpty(schema)) {
+            return null;
+        }
+
+        try {
+            ONode node = ONode.ofJson(schema);
+            if (node.isObject() && "object".equals(node.get("type").getString())) {
+                return schema;
+            }
+        } catch (Throwable ignore) {
+            //非法架构不声明
+        }
+
+        return null;
+    }
+
+    /**
      * 工具调用结果响应
      */
     public static void doToolResultResponse(MonoSink<McpSchema.CallToolResult> sink, McpServerProperties serverProps, FunctionTool fun, Object rst, Throwable err) {
@@ -167,7 +197,7 @@ public class McpResultResponder {
                     rstStr = "";
                 }
 
-                if (serverProps.isEnableOutputSchema() && Utils.isNotEmpty(fun.outputSchema())) {
+                if (outputSchemaOf(serverProps, fun) != null) {
                     Map<String, Object> map = ONode.ofBean(rst).toBean(Map.class);
                     result = McpSchema.CallToolResult.builder()
                             .addTextContent(rstStr)
