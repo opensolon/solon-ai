@@ -103,14 +103,12 @@ public class FilterTransformer implements Transformer<Boolean, String> {
             switch (operator) {
                 case eq:
                     parseFilterExpression(left, buf);
-                    buf.append(":");
-                    parseFilterExpression(right, buf);
+                    appendEqualsValue(right, buf);
                     break;
                 case neq:
                     buf.append("-");
                     parseFilterExpression(left, buf);
-                    buf.append(":");
-                    parseFilterExpression(right, buf);
+                    appendEqualsValue(right, buf);
                     break;
                 case gt:
                     // RediSearch 用 "(" 表示开区间端点：> 不包含边界值本身
@@ -196,5 +194,23 @@ public class FilterTransformer implements Transformer<Boolean, String> {
 
             buf.append(")");
         }
+    }
+
+    /**
+     * 相等比较的值部分：NUMERIC 字段只能用区间查询（{@code @price:10} 不是数值匹配），
+     * 数值写成 {@code [v v]}；其余（TAG 等）保持 {@code :{v}}
+     */
+    private void appendEqualsValue(Expression right, StringBuilder buf) {
+        if (right instanceof ConstantNode) {
+            ConstantNode node = (ConstantNode) right;
+            if (node.isCollection() == false && node.getValue() instanceof Number) {
+                Object value = node.getValue();
+                buf.append(":[").append(value).append(" ").append(value).append("]");
+                return;
+            }
+        }
+
+        buf.append(":");
+        parseFilterExpression(right, buf);
     }
 }
