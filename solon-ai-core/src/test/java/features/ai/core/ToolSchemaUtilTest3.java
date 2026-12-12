@@ -24,7 +24,7 @@ public class ToolSchemaUtilTest3 {
         for (FunctionTool tool : provider.getTools()) {
             System.out.println(tool.inputSchema());
             Assertions.assertEquals(
-                    "{\"type\":\"object\",\"properties\":{\"亲属ID\":{\"type\":\"integer\",\"description\":\"\",\"default\":11}},\"required\":[\"亲属ID\"]}\n",
+                    "{\"type\":\"object\",\"properties\":{\"亲属ID\":{\"type\":\"integer\",\"description\":\"\",\"default\":11}},\"required\":[\"亲属ID\"]}",
                     tool.inputSchema());
 
             System.out.println(tool.outputSchema());

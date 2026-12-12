@@ -8,17 +8,25 @@ import com.fasterxml.jackson.module.jsonSchema.JsonSchemaGenerator;
 import org.junit.jupiter.api.Test;
 import org.noear.snack4.ONode;
 import org.noear.snack4.jsonschema.SchemaKeyword;
+import org.noear.snack4.jsonschema.validate.JsonSchemaValidator;
+import org.noear.solon.ai.annotation.ToolMapping;
 import org.noear.solon.ai.chat.tool.FunctionTool;
 import org.noear.solon.ai.chat.tool.MethodToolProvider;
 import org.noear.solon.ai.chat.tool.ToolSchemaUtil;
+import org.noear.solon.annotation.Body;
 import org.noear.solon.annotation.Param;
 import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * @author noear 2025/4/29 created
@@ -44,6 +52,34 @@ public class ToolSchemaUtilTest {
                 .equals(schemaNode.toJson());
     }
 
+
+    @Test
+    public void objectArrayFiltersAllowMixedValues() throws Throwable {
+        FunctionTool tool = new MethodToolProvider(new SearchTool()).getTools().iterator().next();
+        ONode fields = ONode.ofJson(tool.inputSchema()).get("properties");
+        ONode filters = fields.get("filters").get("additionalProperties");
+        assertEquals("array", filters.get("type").getString());
+        assertEquals("{}", filters.get("items").toJson());
+        assertEquals("string", fields.get("ids").get("items").get("type").getString());
+
+        ONode values = ONode.ofJson("[\"approved\",1788796800000,null]");
+        new JsonSchemaValidator(filters).validate(values);
+        assertEquals(values.toJson(), tool.handle(Collections.singletonMap("filters",
+                Collections.singletonMap("values", values.toBean(List.class)))));
+    }
+
+    public static class SearchTool {
+        @ToolMapping(description = "查询")
+        public String search(@Body SearchArgs args) {
+            return ONode.serialize(args.filters.get("values"));
+        }
+    }
+
+    public static class SearchArgs {
+        @Param(required = false)
+        public Map<String, Object[]> filters;
+        public String[] ids;
+    }
 
     @Test
     public void entity_case1() {
