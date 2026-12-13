@@ -56,8 +56,7 @@ Solon-AI
 
 <hr />
 
-
-## 简介
+## Introduction
 
 Solon AI is one of the core subprojects of the Solon project. It is a full-scenario Java AI development framework, which aims to deeply integrate LLM large model, RAG knowledge base, MCP protocol and Agent collaboration choreography.
 
@@ -87,11 +86,11 @@ Examples of embeddings (including third-party frameworks) for solon-ai:
 * And more...
 
 
-
 ## Example Agent synthesis project (can be used directly for production or customization)
 
 * [SolonCode (Java impl version of "Claude Code")](../../../../opensolon/soloncode)
 * [SolonClaw (Java impl version of "OpenClaw")](../../../../opensolon/solonclaw)
+
 
 ## Core Module Experience
 
@@ -148,7 +147,7 @@ It provides full-link support from DocumentLoader, DocumentSplitter, EmbeddingMo
 //Building a Knowledge Warehouse
 EmbeddingModel embeddingModel = EmbeddingModel.of(apiUrl).apiKey(apiKey).provider(provider).model(model).batchSize(10).build();
 RerankingModel rerankingModel = RerankingModel.of(apiUrl).apiKey(apiKey).provider(provider).model(model).build();
-InMemoryRepository repository = new InMemoryRepository(TestUtils.getEmbeddingModel()); //3.初始化知识库
+InMemoryRepository repository = new InMemoryRepository(embeddingModel);
 
 repository.insert(new PdfLoader(pdfUri).load());
 
@@ -196,7 +195,7 @@ ChatModel chatModel = ChatModel.of(apiUrl).provider(provider).model(model).defau
 mcpClient.callTool("getWeather", Collections.singletonMap("location", "Hangzhou"));
 ```
 
-Add `protocol = McpProtocol.MODERN` to the endpoint to publish the stateless revision; several servers can be merged behind one `McpGatewayTalent` (`addMcpServer(name, ...)`). Protocol comparison, user confirmation (multi-round-trip), security and options: see [solon-ai-mcp](solon-ai-mcp/README.md).
+Add `protocol = McpProtocol.MODERN` to the endpoint to publish the stateless revision (expose both endpoints if unsure and leave clients on `auto`); when the server is known to speak only one revision, pin it with `.protocol(McpProtocol.LEGACY)` / `McpProtocol.MODERN` to save the extra probe. Several servers can be merged behind one `McpGatewayTalent` (`addMcpServer(name, ...)`). Protocol comparison, user confirmation (multi-round-trip), security and options: see [solon-ai-mcp](solon-ai-mcp/README.md).
 
 
 * Agent (An Agent Experience with Computational Flow Graphs)
@@ -267,31 +266,28 @@ layout:
 
 ## Solon Project code repository
 
-
-
-
-| Code repository                                                             | Description                                                     | 
-|-----------------------------------------------------------------------------|-----------------------------------------------------------------| 
-| [/opensolon/solon](../../../../opensolon/solon)                             | Solon ,Main code repository                                     | 
+| Code repository                                                             | Description                                                     |
+|-----------------------------------------------------------------------------|-----------------------------------------------------------------|
+| [/opensolon/solon](../../../../opensolon/solon)                             | Solon ,Main code repository                                     |
 | [/opensolon/solon-examples](../../../../opensolon/solon-examples)           | Solon ,Official website supporting sample code repository       |
 |                                                                             |                                                                 |
 | [/opensolon/solon-ai](../../../../opensolon/solon-ai)                       | Solon Ai ,Code repository                                       |
-| [/opensolon/solon-flow](../../../../opensolon/solon-flow)                   | Solon Flow ,Code repository                                     | 
-| [/opensolon/solon-expression](../../../../opensolon/solon-expression)       | Solon Expression ,Code repository                               | 
-| [/opensolon/solon-cloud](../../../../opensolon/solon-cloud)                 | Solon Cloud ,Code repository                                    | 
-| [/opensolon/solon-admin](../../../../opensolon/solon-admin)                 | Solon Admin ,Code repository                                    | 
-| [/opensolon/solon-integration](../../../../opensolon/solon-integration)     | Solon Integration ,Code repository                              | 
-| [/opensolon/solon-java17](../../../../opensolon/solon-java17)               | Solon Java17 ,Code repository（base java17）                      | 
-| [/opensolon/solon-java25](../../../../opensolon/solon-java25)               | Solon Java25 ,Code repository（base java25）                      | 
+| [/opensolon/solon-flow](../../../../opensolon/solon-flow)                   | Solon Flow ,Code repository                                     |
+| [/opensolon/solon-expression](../../../../opensolon/solon-expression)       | Solon Expression ,Code repository                               |
+| [/opensolon/solon-cloud](../../../../opensolon/solon-cloud)                 | Solon Cloud ,Code repository                                    |
+| [/opensolon/solon-admin](../../../../opensolon/solon-admin)                 | Solon Admin ,Code repository                                    |
+| [/opensolon/solon-integration](../../../../opensolon/solon-integration)     | Solon Integration ,Code repository                              |
+| [/opensolon/solon-java17](../../../../opensolon/solon-java17)               | Solon Java17 ,Code repository（base java17）                      |
+| [/opensolon/solon-java25](../../../../opensolon/solon-java25)               | Solon Java25 ,Code repository（base java25）                      |
 |                                                                             |                                                                 |
 | [/opensolon/soloncode](../../../../opensolon/soloncode)                     | SolonCode(Java8 impl version of "Claude Code") ,Code repository |
-| [/opensolon/solonclaw](../../../../opensolon/solonclaw)                     | SolonClaw(Java8 impl version of "OpenClaw") ,Code repository    | 
+| [/opensolon/solonclaw](../../../../opensolon/solonclaw)                     | SolonClaw(Java8 impl version of "OpenClaw") ,Code repository    |
 |                                                                             |                                                                 |
-| [/opensolon/solon-maven-plugin](../../../../opensolon/solon-gradle-plugin) | Solon Maven ,Plugin code repository                             | 
-| [/opensolon/solon-gradle-plugin](../../../../opensolon/solon-gradle-plugin) | Solon Gradle ,Plugin code repository                            | 
+| [/opensolon/solon-maven-plugin](../../../../opensolon/solon-maven-plugin)  | Solon Maven ,Plugin code repository                             |
+| [/opensolon/solon-gradle-plugin](../../../../opensolon/solon-gradle-plugin) | Solon Gradle ,Plugin code repository                            |
 |                                                                             |                                                                 |
-| [/opensolon/solon-idea-plugin](../../../../opensolon/solon-idea-plugin)     | Solon Idea ,Plugin code repository                              | 
-| [/opensolon/solon-vscode-plugin](../../../../opensolon/solon-vscode-plugin) | Solon VsCode ,Plugin code repository                            | 
+| [/opensolon/solon-idea-plugin](../../../../opensolon/solon-idea-plugin)     | Solon Idea ,Plugin code repository                              |
+| [/opensolon/solon-vscode-plugin](../../../../opensolon/solon-vscode-plugin) | Solon VsCode ,Plugin code repository                            |
 
 ## FAQ
 
@@ -312,7 +308,7 @@ Solon AI is built **specifically for Java developers** with seamless integration
 ### What components does Solon AI provide?
 
 - **ChatModel**: General-purpose LLM call interface with Tool, Skill, ChatSession support
-- **Skills**: Dynamic admission and instruction injection
+- **Talents**: Dynamic admission and instruction injection
 - **RAG**: Full-link support (DocumentLoader, DocumentSplitter, EmbeddingModel, RerankingModel)
 - **MCP**: Model Context Protocol server and client, legacy (2025-11-25 and earlier) and modern (2026-07-28) revisions, auto-negotiated
 - **Agent**: ReAct introspective reasoning and Team collaboration
