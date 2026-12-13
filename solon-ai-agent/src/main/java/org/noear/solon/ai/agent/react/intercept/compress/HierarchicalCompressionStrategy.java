@@ -23,6 +23,7 @@ import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.intercept.CompressionContext;
 import org.noear.solon.ai.agent.react.intercept.CompressionStrategy;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
+import org.noear.solon.ai.agent.react.intercept.ContextSizeEvent;
 import org.noear.solon.ai.agent.react.task.ReasonTask;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatResponse;
@@ -102,12 +103,16 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
      *       （同一模型按 2000 Token 计，超长比例实测约 6% → 40%；另一模型 48% → 59%）。</li>
      *   <li>每次摘要请求都携带整段对话，节省多少取决于缓存命中率与缓存计费折扣；
      *       不上报或不折价缓存的服务上没有收益，因此不作为默认。</li>
+     *   <li><b>需配合 {@code CacheControl}</b>：收益全在“缓存折价”上。没配缓存（模型级或代理级）时
+     *       请求从一段文本变成整段对话加工具定义，全额付费且更容易被截断，开了反而亏。</li>
      *   <li>不需要任务锚点（任务原文就在对话里），本模式不附加锚点。</li>
      * </ul>
      * 降级链：放不下或服务端报超长时，先把较早的工具输出截成头尾各半再试（最新一组不动）；
      * 模型没写出文本或缺「当前断点/下一步」时提醒一次；仍不行则回退文本稿方式，最坏与不开启时相同。
      * 需要拦截器传入 {@link org.noear.solon.ai.agent.react.intercept.CompressionContext}；
-     * 上下文为 null（直接调用策略）时一律走文本稿方式。</p>
+     * 上下文为 null（直接调用策略）时一律走文本稿方式。
+     * 摘要请求的实际用量（含缓存读写）计入 {@link ReActTrace#getMetrics()}，并经
+     * {@link ContextSizeEvent#getSummaryUsage()} 给出本次压缩的增量。</p>
      *
      * @since 4.3.0
      */
@@ -444,6 +449,7 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
         if (resp == null) {
             return null;
         }
+        CompressionUtil.addCompressionUsage(trace, resp);
         if (log.isDebugEnabled()) {
             AiUsage usage = resp.getUsage();
             log.debug("Hierarchical conversation-mode summary: level={}, promptTokens={}, cacheReadTokens={}",
@@ -592,6 +598,7 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
                 })
                 .call();
 
+        CompressionUtil.addCompressionUsage(trace, resp);
         if (!resp.hasContent()) {
             throw new IllegalStateException("The LLM did not return");
         }

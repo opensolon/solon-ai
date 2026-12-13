@@ -19,7 +19,9 @@ import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.AiUsage;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
+import org.noear.solon.ai.agent.trace.Metrics;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatResponse;
 import org.noear.solon.ai.chat.content.AbsMedia;
@@ -748,6 +750,52 @@ public class CompressionUtil {
     }
 
     /**
+     * 本次压缩期间摘要请求用量的累加器（压缩开始时写入 trace extras，结束时移除）。
+     *
+     * <p>只由 {@link #addCompressionUsage(ReActTrace, ChatResponse)} 这条路径写入，因此精确等于
+     * 摘要请求的用量，不受压缩期间其它模型调用影响。与 {@link #SUMMARY_BUDGET_KEY} 同一机制：
+     * 不改策略接口，经 trace extras 传递给策略侧。</p>
+     *
+     * @since 4.3.0
+     */
+    public static final String SUMMARY_USAGE_KEY = "agent:compress:summary_usage";
+
+    /**
+     * 记录一次摘要请求的真实用量。
+     *
+     * <p>摘要请求也是模型调用、同样计费（整段对话模式下输入可达整段上下文），不计入会让
+     * {@link Metrics} 偏低，基于它做的预算与看板都会少算。所以两处都记：轨迹主指标（计费口径），
+     * 以及本次压缩的摘要用量累加器（{@link #SUMMARY_USAGE_KEY}，事件口径）。</p>
+     *
+     * <p>一次压缩最多调用模型数次，每次拿到响应的调用各记一笔；抛异常的尝试没有响应、拿不到用量，
+     * 不记。服务端以内容形式返回的超长提示（PTL）也是有响应的一次真实调用，照记。</p>
+     *
+     * @param trace 执行轨迹（可为 null，如直接调用策略时）
+     * @param resp  摘要请求的响应（可为 null）
+     * @since 4.3.0
+     */
+    public static void addCompressionUsage(ReActTrace trace, ChatResponse resp) {
+        if (trace == null || resp == null) {
+            return;
+        }
+        AiUsage usage = resp.getUsage();
+        if (usage == null) {
+            return;
+        }
+
+        Metrics metrics = trace.getMetrics();
+        if (metrics != null) {
+            metrics.addUsage(usage);
+        }
+
+        // 事件口径：只累加摘要请求（压缩外的调用不会走到这里）
+        Object acc = trace.getExtra(SUMMARY_USAGE_KEY);
+        if (acc instanceof Metrics) {
+            ((Metrics) acc).addUsage(usage);
+        }
+    }
+
+    /**
      * 将文本按 Token 预算做头尾保留截断（中间插入按语言的截断占位）。
      * <p>结构化摘要的开头（目标、断点）与结尾（下一步）同样重要，只保留开头会丢掉“下一步”。
      * 以字符切分逼近，再用编码器精确收敛，确保结果不超过 tokenBudget。</p>
@@ -892,6 +940,7 @@ public class CompressionUtil {
                                     })
                                     .call();
 
+                            CompressionUtil.addCompressionUsage(trace, resp);
                             if (resp.hasContent()) {
                                 return resp.getContent();
                             } else {

@@ -146,7 +146,7 @@ public class AgentFactory {
         }
 
         builder.modelOptions(o -> {
-            if (engine.getCacheControl() != null) {
+            if (engine.getCacheControl() != null && chatModel.getConfig().getCacheControl() == null) {
                 o.cacheControl(engine.getCacheControl());
             }
 

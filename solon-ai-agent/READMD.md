@@ -493,8 +493,9 @@ ReActAgent agent = ReActAgent.of(chatModel)
 * **压得更狠、压得更少**：非强制压缩的目标按含固定开销的总量算，`tokenTargetRatio` 缺省由 0.7 降为 0.3（约为窗口的 22%），压缩后少留原文、长时间不再压缩，摘要改写少、缓存更稳。服务端报上下文超长时的强制压缩不受影响。
 * **单条消息上限**：`perMessageCap` 缺省 `0` 自动推导，封顶 32K Token；最新一组里超大的工具结果只头尾截短、不丢弃。
 * **策略接口**：`CompressionStrategy#compress(chatModel, maxRetries, trace, messagesToCompress, context)` 统一多接收一个 `CompressionContext`（系统提示、完整工作记忆、估算 Token、上下文窗口、是否强制压缩；直接调用策略时可为 null），原可选接口 `ContextualCompressionStrategy` 已删除；一次压缩只调用一次策略。
-* **层级摘要**：`HierarchicalCompressionStrategy` 默认摘要上限 2500 Token（拦截器的摘要预留下限同为 2500），摘要采用交接式模板；`conversationMode(true)` 可沿用推理请求本身做摘要以提高缓存命中（默认关闭）。
-* **指标**：`ContextSizeEvent` 新增 `getTrigger()`（`NONE` / `TOKENS` / `FORCE`）、`getCompressionCount()`、`getSummaryTokenCount()`、`isSummaryTruncated()`、`isSummaryIncomplete()`；`ReActTrace#getCompressionCount()` 为本次任务累计压缩次数（新任务清零、续流沿用）。
+* **层级摘要**：`HierarchicalCompressionStrategy` 默认摘要上限 2500 Token（拦截器的摘要预留下限同为 2500），摘要采用交接式模板；`conversationMode(true)` 可沿用推理请求本身做摘要以提高缓存命中（默认关闭，需先配好 `CacheControl`，否则全额付费且更易被截断）。
+* **指标**：`ContextSizeEvent` 新增 `getTrigger()`（`NONE` / `TOKENS` / `FORCE`）、`getCompressionCount()`、`getSummaryTokenCount()`、`isSummaryTruncated()`、`isSummaryIncomplete()`、`getSummaryUsage()`；`ReActTrace#getCompressionCount()` 为本次任务累计压缩次数（新任务清零、续流沿用）。
+* **用量入账**：摘要请求也是模型调用（整段对话模式下输入可达整段上下文），实际用量现在计入 `ReActTrace#getMetrics()`；`getSummaryUsage()` 给出本次压缩中摘要请求的用量（独立累加器，不含压缩期间的其它调用）。此前漏记，`maxBudgetUsd` 等基于指标的预算会少算。注意 `Metrics#getCacheRate()` 因此包含摘要请求。
 
 参数、内置策略与设计取舍见 [docs/ContextCompression.md](docs/ContextCompression.md)。
 

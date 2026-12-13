@@ -17,6 +17,7 @@ package org.noear.solon.ai.agent.react.intercept;
 
 import org.noear.solon.ai.agent.react.AbsReActEvent;
 import org.noear.solon.ai.agent.react.ReActTrace;
+import org.noear.solon.ai.agent.trace.Metrics;
 import org.noear.solon.lang.Preview;
 
 /**
@@ -82,6 +83,10 @@ public class ContextSizeEvent extends AbsReActEvent {
      * 本次新摘要是否缺少内置模板的必写节
      */
     private final boolean summaryIncomplete;
+    /**
+     * 本次压缩中摘要请求的真实用量（无摘要调用或服务端未上报时为 null）
+     */
+    private final Metrics summaryUsage;
 
     /**
      * 压缩触发原因
@@ -115,12 +120,29 @@ public class ContextSizeEvent extends AbsReActEvent {
                             int beforeTokenCount, int afterTokenCount,
                             Trigger trigger, int summaryTokenCount,
                             boolean summaryTruncated, boolean summaryIncomplete) {
+        this(trace, contextLength, messageCount, tokenCount, compressed,
+                beforeMessageCount, afterMessageCount, beforeTokenCount, afterTokenCount,
+                trigger, summaryTokenCount, summaryTruncated, summaryIncomplete, null);
+    }
+
+    /**
+     * @param summaryUsage 本次压缩中摘要请求的真实用量（可为 null）
+     * @since 4.3.0
+     */
+    public ContextSizeEvent(ReActTrace trace, long contextLength, int messageCount, int tokenCount,
+                            boolean compressed,
+                            int beforeMessageCount, int afterMessageCount,
+                            int beforeTokenCount, int afterTokenCount,
+                            Trigger trigger, int summaryTokenCount,
+                            boolean summaryTruncated, boolean summaryIncomplete,
+                            Metrics summaryUsage) {
         super(trace);
 
         this.trigger = trigger == null ? Trigger.NONE : trigger;
         this.summaryTokenCount = summaryTokenCount;
         this.summaryTruncated = summaryTruncated;
         this.summaryIncomplete = summaryIncomplete;
+        this.summaryUsage = summaryUsage;
 
         this.contextLength = contextLength;
         this.messageCount = messageCount;
@@ -232,5 +254,22 @@ public class ContextSizeEvent extends AbsReActEvent {
      */
     public boolean isSummaryIncomplete() {
         return summaryIncomplete;
+    }
+
+    /**
+     * 获取本次压缩中摘要请求的真实用量（含输入 / 输出与缓存读写；没有摘要调用或服务端未上报时为 null）。
+     *
+     * <p>与 {@link #getSummaryTokenCount()}（本地估算的摘要产出长度）不同，这里是服务端回报的实际计费用量；
+     * 整段对话模式下输入可达整段上下文，不看这个数就不知道一次压缩花了多少。</p>
+     *
+     * <p><b>口径只含摘要请求</b>：一次压缩最多调用模型数次（含 PTL 降级、模板缺失时的一次提醒），
+     * 每次拿到响应的调用都计入；压缩期间其它模型调用（如向量归档的 embedding）不计入。
+     * 与 {@link ReActTrace#getMetrics()} 的关系：摘要用量<b>同时</b>已计入主指标（计费口径），
+     * 此处仅为本次压缩的摘要部分，便于把一次压缩的成本单独拿出来看。</p>
+     *
+     * @since 4.3.0
+     */
+    public Metrics getSummaryUsage() {
+        return summaryUsage;
     }
 }

@@ -26,6 +26,7 @@ import org.noear.solon.ai.agent.react.ReActOptions;
 import org.noear.solon.ai.agent.react.ReActStyle;
 import org.noear.solon.ai.agent.react.ReActTrace;
 import org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil;
+import org.noear.solon.ai.agent.trace.Metrics;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.content.AbsMedia;
@@ -386,6 +387,30 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         if (options == null || trace.getWorkingMemory() == null) {
             return false;
         }
+
+        // 本次压缩的摘要请求用量累加器：只由 CompressionUtil.addCompressionUsage 写入，
+        // 与轨迹主指标分开记账。用显式累加器而不是“指标前后差值”，才能保证事件里的
+        // summaryUsage 就是摘要请求本身，不会把压缩期间其它模型调用（如向量归档的 embedding）算进来。
+        // 经 trace extras 交给策略侧（与 SUMMARY_BUDGET_KEY 同一机制，不改策略接口）。
+        Metrics summaryUsage = new Metrics();
+        trace.setExtra(CompressionUtil.SUMMARY_USAGE_KEY, summaryUsage);
+        try {
+            return doCompressContext(trace, options, systemPrompt, force, forceLevel, summaryUsage);
+        } finally {
+            Map<String, Object> extras = trace.getExtras();
+            if (extras != null) {
+                extras.remove(CompressionUtil.SUMMARY_USAGE_KEY);
+            }
+        }
+    }
+
+    /**
+     * 压缩主体。
+     *
+     * @param summaryUsage 本次压缩的摘要请求用量累加器（只读汇总给事件；策略侧经 trace extras 写入）
+     */
+    private boolean doCompressContext(ReActTrace trace, ReActOptions options, String systemPrompt,
+                                      boolean force, int forceLevel, Metrics summaryUsage) {
         ChatModel chatModel = options.getChatModel();
         List<ChatMessage> originalMessages = trace.getWorkingMemory().getMessages();
 
@@ -425,7 +450,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
         if (!force && !tokenExceeded) {
             pushContextChunk(trace, messages.size(), currentTokens, microCompacted,
                     originalMessageCount, messages.size(), originalTokenCount, currentTokens,
-                    ContextSizeEvent.Trigger.NONE, null);
+                    ContextSizeEvent.Trigger.NONE, null, summaryUsage);
             return microCompacted;
         }
         // 触发原因（压缩指标）
@@ -462,7 +487,8 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             }
             int afterTokens = estimateTokens(firstList, systemPrompt) + fixedRequestTokens;
             pushContextChunk(trace, firstList.size(), afterTokens, changed,
-                    originalMessageCount, firstList.size(), originalTokenCount, afterTokens, trigger, null);
+                    originalMessageCount, firstList.size(), originalTokenCount, afterTokens, trigger, null,
+                    summaryUsage);
             return changed;
         }
 
@@ -487,13 +513,15 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
                 trace.getWorkingMemory().replaceMessages(new ArrayList<>(firstList));
                 int afterTokens = estimateTokens(firstList, systemPrompt) + fixedRequestTokens;
                 pushContextChunk(trace, firstList.size(), afterTokens, true,
-                        originalMessageCount, firstList.size(), originalTokenCount, afterTokens, trigger, null);
+                        originalMessageCount, firstList.size(), originalTokenCount, afterTokens, trigger, null,
+                        summaryUsage);
                 return true;
             }
             log.warn("ReActAgent [{}] fixed context ({} tokens) exceeds compression budget ({}), " +
                             "cannot recover context-length error", trace.getAgentName(), fixedTokens, compressionBudget);
             pushContextChunk(trace, messages.size(), currentTokens, microCompacted,
-                    originalMessageCount, messages.size(), originalTokenCount, currentTokens, trigger, null);
+                    originalMessageCount, messages.size(), originalTokenCount, currentTokens, trigger, null,
+                    summaryUsage);
             return microCompacted;
         }
         // 压缩后可变部分（摘要 + 保留窗口）的目标。
@@ -739,11 +767,13 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
 
             pushContextChunk(trace, compressed.size(), afterTokens, true,
                             originalMessageCount, compressed.size(),
-                            originalTokenCount, afterTokens, trigger, retained(newSummaries, compressed));
+                            originalTokenCount, afterTokens, trigger, retained(newSummaries, compressed),
+                            summaryUsage);
         } else {
             // 压缩条件触发但实际未变更（兜底），仍推送当前状态（前后值一致，表示未发生改变）
             pushContextChunk(trace, messages.size(), currentTokens, false,
-                    originalMessageCount, messages.size(), originalTokenCount, currentTokens, trigger, null);
+                    originalMessageCount, messages.size(), originalTokenCount, currentTokens, trigger, null,
+                    summaryUsage);
         }
         return changed;
     }
@@ -1828,12 +1858,15 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
      * 用于按真实会话评估各项阈值（gitee IKZUUD）。</p>
      *
      * @param newSummaries 本次新生成且仍在上下文中的摘要（无则为 null）
+     * @param summaryUsageAcc 本次压缩的摘要请求用量累加器（无摘要调用时为空指标；可为 null）
      */
     private void pushContextChunk(ReActTrace trace, int msgCount, int tokenCount,
                                   boolean compressed,
                                   int beforeMessageCount, int afterMessageCount,
                                   int beforeTokenCount, int afterTokenCount,
-                                  ContextSizeEvent.Trigger trigger, List<ChatMessage> newSummaries) {
+                                  ContextSizeEvent.Trigger trigger,
+                                  List<ChatMessage> newSummaries,
+                                  Metrics summaryUsageAcc) {
         if (compressed) {
             trace.incrementCompressionCount();
         }
@@ -1849,12 +1882,23 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             }
         }
 
+        // 本次压缩的摘要请求用量：直接取累加器（已由 addCompressionUsage 写入），不再反推指标差值。
+        // 没有任何用量时置 null，避免给下游一个“全 0”的假记录。
+        Metrics summaryUsage = null;
+        if (summaryUsageAcc != null) {
+            Metrics used = summaryUsageAcc.snapshot();
+            if (used.getTotalTokens() > 0 || used.getPromptTokens() > 0 || used.getCompletionTokens() > 0) {
+                summaryUsage = used;
+            }
+        }
+
         if (trigger != ContextSizeEvent.Trigger.NONE && log.isDebugEnabled()) {
             log.debug("ReActAgent [{}] compression stats: trigger={}, compressed={}, messages={}->{}, tokens={}->{}, " +
-                            "summaryTokens={}, summaryTruncated={}, summaryIncomplete={}, count={}",
+                            "summaryTokens={}, summaryTruncated={}, summaryIncomplete={}, count={}, " +
+                            "summaryUsage={}",
                     trace.getAgentName(), trigger, compressed, beforeMessageCount, afterMessageCount,
                     beforeTokenCount, afterTokenCount, summaryTokens, summaryTruncated, summaryIncomplete,
-                    trace.getCompressionCount());
+                    trace.getCompressionCount(), summaryUsage);
         }
 
         if (trace.hasStreamSink()) {
@@ -1864,7 +1908,8 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
             trace.pushAgentEvent(new ContextSizeEvent(trace, contextLength, msgCount, tokenCount, compressed,
                     beforeMessageCount, afterMessageCount,
                     beforeTokenCount, afterTokenCount,
-                    trigger, summaryTokens, summaryTruncated, summaryIncomplete));
+                    trigger, summaryTokens, summaryTruncated, summaryIncomplete,
+                    summaryUsage));
         }
     }
 }

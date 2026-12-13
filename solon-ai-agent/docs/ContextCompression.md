@@ -675,3 +675,23 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 3. **是“缺省值”不是“固定值”**——阈值本来就按模型上下文现算，宿主仍可用 `compressionThreshold(...)` 按窗口大小调；小窗口配大 `max_tokens` 的模型应压回 0.75 或更低（见 3.3 节的取值约束）。
 
 **代价**：上下文更满才发现超限，逼近窗口时更容易先吃到一次服务端超长报错、再经强制压缩重试恢复（多一次失败请求）。这条记录原本漏了（代码与 DR-5 同批改，文档没跟上），由 DR-5 的第 4 条指到这里。
+
+### DR-9：摘要请求的用量计入主指标，并用独立累加器透明化（4.3.0）
+
+**决策**：压缩过程中每次拿到响应的摘要调用，其 `AiUsage` 经 `CompressionUtil.addCompressionUsage(..)` 记两处——轨迹主指标 `ReActTrace#getMetrics()`（计费口径），以及本次压缩专设的累加器 `CompressionUtil.SUMMARY_USAGE_KEY`（事件口径）；`ContextSizeEvent#getSummaryUsage()` 返回后者。不单开「压缩指标桶」。
+
+**论证**：
+
+1. **漏账是实质缺陷**——全仓 `addUsage` 原只有主推理、`SimpleAgent`、`SupervisorTask` 三处。层级摘要（`callConversation` / `mergeOnce`）与 `CompressionUtil.compressWithPTLRetry`（`LLM` / `KeyInfoExtraction` 走它）都没记。一次压缩最多 3 次模型调用，整段对话模式下摘要请求的输入是整段上下文 + 工具定义，成本可以超过好几个普通回合。`HarnessHost` 的 `RunUsage`、CLI 的 `maxBudgetUsd`、宿主看板与缓存命中率全部因此偏低——**预算会被静默超出**。
+2. **事件不能用「指标前后差值」反推**——起初的写法是在压缩入口取 `metrics.snapshot()`，出口算 `deltaSince`。这只能得到「本次压缩期间主指标的增量」，不等于「摘要请求的用量」：压缩期间任何其它 `addUsage`（例如 `VectorStoreCompressionStrategy` 归档到向量库时触发的 embedding 调用，一旦有人给它补上入账）都会静默混进来。改成显式累加器后，只有 `addCompressionUsage(..)` 这一条路径写它，语义封闭。
+3. **累加器的传递方式**——压缩入口 `new Metrics()` 写入 `trace.extras`，`finally` 里移除，机制与已有的 `SUMMARY_BUDGET_KEY` 一致：不改 `CompressionStrategy` 接口，策略侧无感知。
+4. **不新开指标桶**——`getCacheRate()` 会把文本稿摘要（命中率≈0）算进去，把「主循环缓存命中率」拉低。但这属于语义说明的事：计费真实优先。等真有人需要区分再加第二个桶，不为尚未提出的需求付出 API 代价。
+5. **有响应就记**——`RetryTask` 内抛异常的尝试没有响应、拿不到 usage，不记；服务端以内容文本形式返回超长提示（PTL）的那次是真实调用，照记（会有 PTL 文本响应 + 截短重试两次）。
+6. **与父级聚合不冲突**——子 trace 用 `deltaSince(baseline)` 汇总，压缩发生在同一 trace 内、算在增量里，不会重复计入。`VectorStoreCompressionStrategy` 自身不调模型；但它的向量库归档会间接触发 embedding 调用，**该部分仍未入账**（见遗留）。
+
+**已知语义变化**：`Metrics#getCacheRate()` 现在包含摘要请求（整段对话模式命中 66%~68% 接近中性，文本稿模式会拉低）。
+
+**遗留**：
+
+- 向量归档的 embedding 用量仍未入账（与本次改动无关，属另一条路）。累加器的隔离设计已保证：将来补上时不会污染 `getSummaryUsage()`。
+- `ContextSizeEvent` 仍只在有流式 sink 时推送（非流式调用看不到压缩发生过，但压缩次数与摘要用量照常计入主指标）。这是既有不一致，不在本次改动范围。

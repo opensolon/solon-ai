@@ -2915,7 +2915,8 @@ public class HarnessEngine {
          * 引擎自建的压缩策略是否启用整段对话模式（缺省 false）。
          *
          * <p>开启后摘要请求沿用推理请求本身（系统提示、工具定义、原始消息）并在末尾追加摘要指令，可复用提示词缓存。
-         * 服务端上报并折价缓存时才划算，见 {@link HierarchicalCompressionStrategy#conversationMode(boolean)}。只对引擎自建的拦截器生效；
+         * <b>需先配好 {@link #cacheControl}（或模型级缓存控制）</b>：收益全在缓存折价上，没配缓存时请求从一段文本变成
+         * 整段对话加工具定义，全额付费且更容易被截断，开了反而亏。只对引擎自建的拦截器生效；
          * 经 {@link #compressionInterceptor} 自行装配时在策略上设置。构建后不可改。</p>
          *
          * @since 4.3.0

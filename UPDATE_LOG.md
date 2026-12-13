@@ -54,7 +54,8 @@
 * 添加 solon-ai-mount `VirtualMountSource`：把任意来源包成纯虚拟视图（隐藏本地路径，不可用 shell）
 * 添加 solon-ai-core 跨模型切换时的历史兼容：`MessageOrigin`、`ProtocolStateReplay`、`ToolCallIdNormalizer`
 * 添加 solon-ai-agent 压缩增强：任务锚点（摘要时附上本轮任务，最多 1000 Token，`taskAnchor(false)` 关闭）、整段对话模式（`conversationMode`，缺省关闭）、压缩指标（`ContextSizeEvent.getTrigger()` 等）
-* 添加 solon-ai-harness `Builder.compressionConversationMode(Boolean)`（缺省 false）：引擎自建的压缩策略启用整段对话模式，摘要请求复用推理请求的提示词缓存；服务端上报并折价缓存时建议开启。只对引擎自建的拦截器生效
+* 修复 solon-ai-agent 摘要请求的用量未计入 `ReActTrace#getMetrics()`（压缩也是模型调用，整段对话模式下输入可达整段上下文）：现在计入主指标，并经新增的 `ContextSizeEvent.getSummaryUsage()` 给出本次压缩中摘要请求的用量（独立累加器，不含压缩期间的其它调用）；此前 `RunUsage`、`maxBudgetUsd` 等基于指标的预算会少算（有行为变化）
+* 添加 solon-ai-harness `Builder.compressionConversationMode(Boolean)`（缺省 false）：引擎自建的压缩策略启用整段对话模式，摘要请求复用推理请求的提示词缓存；**需先配好 `cacheControl`（或模型级缓存控制）**，没配缓存时请求从一段文本变成整段对话加工具定义、全额付费且更易被截断。只对引擎自建的拦截器生效
 * 添加 solon-ai-agent `StopLoopInterceptor.excludeTools(..)`
 * 添加 其它公开方法：`SessionSelections.effectiveAgentOf(..)`（上一轮实际执行的代理）、`ReActOptions.getSystemPrompt()`、`ReActOptionsAmend.getMaxTurns()`、`ReasonTask.buildRequestMessages(..)` / `applyRequestOptions(..)`、`CompressionUtil.truncateHeadTail(..)` 等；扩展在 `onAttach` 中可调用 `addMount` / `removeMount`
 
