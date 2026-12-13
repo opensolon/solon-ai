@@ -294,6 +294,11 @@ public class Metrics implements Serializable {
 
     /**
      * 获取缓存命中率（0-100 百分比，保留2位小数），即缓存读取输入令牌数占提示语输入令牌数的比例
+     *
+     * <p>口径含全部模型调用，包括上下文压缩时的摘要请求（文本稿方式的摘要命中率近 0，会拉低该值；
+     * 整段对话方式下接近主循环）。需要只看主循环时，请分别统计调用前后的增量。
+     *
+     * @since 4.3.0 摘要请求的用量已计入本指标
      */
     public double getCacheRate() {
         long promptTokens;
