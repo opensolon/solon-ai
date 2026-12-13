@@ -58,14 +58,14 @@ public final class ToolCallJsonSanitizer {
      * @return 合法的 JSON object 字符串
      */
     public static String sanitizeArguments(String argStr, String fnName) {
-        // readLast() 会忽略前面的根节点，先确认参数只有一个完整对象。
-        if (!isSingleJsonObject(argStr)) {
+        int start = lastObjectStart(argStr, true);
+        if (start < 0) {
             return "{}";
         }
 
         try {
-            // 严格解析（不启用 AutoRepair）：词法边界已确保只有一个完整 object 根。
-            JsonReader reader = new JsonReader(argStr);
+            // readLast() 可能在不完整的中间快照（如 {a}）处停止，只解析最终快照，不启用 AutoRepair。
+            JsonReader reader = new JsonReader(argStr.substring(start));
             ONode parsed = reader.readLast();
 
             if (parsed != null && parsed.isObject()) {
@@ -86,13 +86,21 @@ public final class ToolCallJsonSanitizer {
      * 判断文本是否恰好包含一个完整 JSON object 根；允许 Snack4 支持的单双引号字符串。
      */
     public static boolean isSingleJsonObject(String text) {
+        return lastObjectStart(text, false) >= 0;
+    }
+
+    /**
+     * 返回最后一个对象的起点，边界不完整或出现无关根节点时返回 -1。
+     * 流式参数可能连续输出累积快照，例如 {}{a}{a:1}。
+     */
+    private static int lastObjectStart(String text, boolean allowSnapshots) {
         if (Utils.isEmpty(text)) {
-            return false;
+            return -1;
         }
         int length = text.length();
         int start = 0;
         while (start < length && Character.isWhitespace(text.charAt(start))) start++;
-        if (start >= length || text.charAt(start) != '{') return false;
+        if (start >= length || text.charAt(start) != '{') return -1;
 
         int depth = 0;
         char quote = 0;
@@ -115,16 +123,22 @@ public final class ToolCallJsonSanitizer {
                 depth++;
             } else if (ch == '}' || ch == ']') {
                 depth--;
-                if (depth < 0) return false;
                 if (depth == 0) {
-                    for (int j = i + 1; j < length; j++) {
-                        if (!Character.isWhitespace(text.charAt(j))) return false;
+                    if (ch != '}') return -1;
+                    int next = i + 1;
+                    while (next < length && Character.isWhitespace(text.charAt(next))) next++;
+                    if (next == length) return start;
+
+                    // 后一段必须保留前一段除末尾右括号外的全部内容。
+                    if (!allowSnapshots || !text.regionMatches(start, text, next, i - start)) {
+                        return -1;
                     }
-                    return quote == 0;
+                    start = next;
+                    i = next - 1;
                 }
             }
         }
-        return false;
+        return -1;
     }
 
     /**
