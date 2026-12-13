@@ -870,7 +870,8 @@ public class ContextCompressionInterceptorTest {
         goal.addMetadata(AgentTrace.META_FIRST, 1);
         workingMemory.addMessage(goal);
         for (int i = 0; i < 300; i++) {
-            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i));
+            // 每条带一点内容：条数仍是 300，但总量要能越过小窗口的 Token 阈值（缺省比例 0.8）
+            workingMemory.addMessage(ChatMessage.ofAssistant("Step " + i + " " + repeat("filler ", 10)));
         }
 
         // 300 条短消息远低于 128k 窗口的 Token 阈值：不压缩
@@ -1397,7 +1398,7 @@ public class ContextCompressionInterceptorTest {
 
         ContextCompressionInterceptor custom = new ContextCompressionInterceptor();
 
-        assertEquals(96_000, invokeFinalTokenThreshold(custom, model));
+        assertEquals(102_400, invokeFinalTokenThreshold(custom, model));
     }
 
     @Test

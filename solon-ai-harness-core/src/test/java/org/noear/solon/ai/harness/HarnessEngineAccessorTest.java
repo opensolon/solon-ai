@@ -217,7 +217,7 @@ class HarnessEngineAccessorTest {
         HarnessEngine e = bareEngine();
         assertEquals(0, e.getMaxTurns(), "缺省不限");
         assertEquals(12, e.getSessionWindowSize());
-        assertEquals(0.75d, e.getCompressionMaxContextRatio(), 1e-9);
+        assertEquals(0.8d, e.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(128_000L, e.getCompressionDefaultContextLength());
         assertTrue(e.isSandboxEnabled());
         assertFalse(e.isHitlEnabled());

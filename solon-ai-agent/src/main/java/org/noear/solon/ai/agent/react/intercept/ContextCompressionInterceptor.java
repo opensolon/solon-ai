@@ -126,7 +126,7 @@ public class ContextCompressionInterceptor extends AbsReActInterceptor {
     //    默认 0.3（约为窗口的 22%）：
     //    压缩后少留原文、长时间不再压缩，摘要改写少、缓存更稳（gitee IL057J）。收敛阶段仍按完整预算兜底。
     private double tokenTargetRatio = TOKEN_TARGET_RATIO_DEFAULT;
-    // maxContextLengthRatio: 模型上下文窗口比例（默认 75%），用于计算最终 Token 阈值：contextLength × maxContextLengthRatio
+    // maxContextLengthRatio: 模型上下文窗口比例（默认 0.8，即 MAX_CONTEXT_LENGTH_RATIO_DEFAULT），用于计算最终 Token 阈值：contextLength × maxContextLengthRatio
     private double maxContextLengthRatio = MAX_CONTEXT_LENGTH_RATIO_DEFAULT;
     // 重试次数（默认 3）
     private int maxRetries = 3;

@@ -95,6 +95,8 @@ class HarnessOptions implements NonSerializable {
     private volatile HistoryPolicy historyPolicy;
     private volatile double compressionMaxContextRatio = 0.8D;
     private volatile long compressionDefaultContextLength = 128_000L; //128k
+    /** 引擎自建的压缩策略是否启用整段对话模式（沿用推理请求前缀、复用提示词缓存；仅构建期） */
+    private volatile boolean compressionConversationMode = false;
 
     // ========== 安全与模式 ==========
     private volatile boolean sandboxEnabled = true;
@@ -376,6 +378,16 @@ class HarnessOptions implements NonSerializable {
     void setCompressionDefaultContextLength(Long compressionDefaultContextLength) {
         if (compressionDefaultContextLength != null) {
             this.compressionDefaultContextLength = compressionDefaultContextLength;
+        }
+    }
+
+    boolean isCompressionConversationMode() {
+        return compressionConversationMode;
+    }
+
+    void setCompressionConversationMode(Boolean compressionConversationMode) {
+        if (compressionConversationMode != null) {
+            this.compressionConversationMode = compressionConversationMode;
         }
     }
 

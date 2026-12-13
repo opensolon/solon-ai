@@ -145,6 +145,27 @@ class HarnessEngineBuilderTest {
         assertTrue(fieldOf(interceptor, "compressionStrategy") instanceof HierarchicalCompressionStrategy);
     }
 
+    private static boolean conversationModeOf(HarnessEngine e) {
+        // 策略不为此公开 getter（同 compressionStrategy），按字段核对
+        Object strategy = fieldOf(e.getCompressionInterceptor(), "compressionStrategy");
+        return (Boolean) fieldOf(strategy, "conversationMode");
+    }
+
+    @Test
+    void compressionConversationModeReachesDefaultStrategy() {
+        // 缺省关闭：摘要请求不带推理请求前缀
+        assertFalse(conversationModeOf(builder().build()));
+
+        // 开启后下发到引擎自建的策略，仍是引擎自建的拦截器（跟随运行期的模型重试次数）
+        HarnessEngine on = builder().compressionConversationMode(true).build();
+        assertTrue(conversationModeOf(on));
+        on.setModelRetries(6);
+        assertEquals(6, (Integer) fieldOf(on.getCompressionInterceptor(), "maxRetries"));
+
+        // null 不改变缺省值
+        assertFalse(conversationModeOf(builder().compressionConversationMode(null).build()));
+    }
+
     @Test
     void compressionDefaultContextLengthReachesDefaultInterceptor() {
         // 模型未配置 contextLength 时按该值计算 Token 阈值；构建时未下发会退回拦截器自身的 128k

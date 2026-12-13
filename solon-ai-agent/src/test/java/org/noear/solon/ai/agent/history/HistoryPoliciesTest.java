@@ -525,7 +525,7 @@ public class HistoryPoliciesTest {
 
     @Test
     public void simpleMatchesLatestMessagesSafeTruncation() {
-        //与会话的安全截断同口径：窗口落在答复、工具链上都退到用户消息；本轮写入会话前后加载结果一致
+        //与会话的安全截断同口径（窗口先按块对齐）：窗口落在答复、工具链上都退到用户消息；本轮写入会话前后加载结果一致
         InMemoryAgentSession session = InMemoryAgentSession.of("f", 0);
         session.addMessage(ofRun(ChatMessage.ofUser("q0"), "r0"));
         session.addMessage(ofRun(ChatMessage.ofAssistant("a0"), "r0"));
@@ -540,7 +540,7 @@ public class HistoryPoliciesTest {
 
         List<List<String>> before = new ArrayList<>();
         for (int n = 1; n <= 9; n++) {
-            List<String> expected = shape(session.getLatestMessages(n));
+            List<String> expected = shape(session.getLatestMessages(SimpleHistoryPolicy.alignedWindow(8, n)));
             List<String> got = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, n, "NATIVE_TOOL", null, 96000, "r9")));
             assertEquals(expected, got, "window=" + n);
             before.add(got);
@@ -558,6 +558,51 @@ public class HistoryPoliciesTest {
     }
 
     @Test
+    public void simpleAlignedWindowBounds() {
+        //往轮不超过窗口：原样（全带）
+        assertEquals(12, SimpleHistoryPolicy.alignedWindow(0, 12));
+        assertEquals(12, SimpleHistoryPolicy.alignedWindow(12, 12));
+        //窗口 12 块长 6：起点 1..5 都对齐到 0，6 跳到 6
+        assertEquals(13, SimpleHistoryPolicy.alignedWindow(13, 12));
+        assertEquals(17, SimpleHistoryPolicy.alignedWindow(17, 12));
+        assertEquals(12, SimpleHistoryPolicy.alignedWindow(18, 12));
+        //块长夹在 [2, 8]
+        assertEquals(4 + 1, SimpleHistoryPolicy.alignedWindow(4 + 3, 4));
+        assertEquals(100 + 7, SimpleHistoryPolicy.alignedWindow(100 + 15, 100));
+        assertEquals(1 + 1, SimpleHistoryPolicy.alignedWindow(1 + 3, 1));
+        //不溢出
+        assertEquals(Integer.MAX_VALUE, SimpleHistoryPolicy.alignedWindow(5, Integer.MAX_VALUE));
+    }
+
+    @Test
+    public void simpleWindowStartJumpsByBlockForPrefixCache() {
+        //每轮一问一答：未对齐时起点每轮后移、历史前缀每轮都变；对齐后同一块内只追加，窗口 12（块长 6）每 3 轮才跳一次
+        InMemoryAgentSession session = sessionOf(7);
+        List<String> prev = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, "r99")));
+        int jumps = 0;
+        for (int r = 7; r < 19; r++) {
+            session.addMessage(ofRun(ChatMessage.ofUser("q" + r), "r" + r));
+            session.addMessage(ofRun(ChatMessage.ofAssistant("a" + r), "r" + r));
+
+            List<String> cur = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, "r99")));
+            assertTrue(cur.size() >= 12 && cur.size() <= 12 + 6 - 1, "size=" + cur.size() + " round=" + r);
+            if (cur.size() < prev.size() || !cur.subList(0, prev.size()).equals(prev)) {
+                jumps++;
+            }
+
+            //本轮写入会话后加载：与写入前一致
+            session.addMessage(ofRun(ChatMessage.ofUser("now"), "r99"));
+            assertEquals(cur, shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 12, "NATIVE_TOOL", null, 96000, "r99"))),
+                    "after write, round=" + r);
+            session.removeLatestMessage(1);
+
+            prev = cur;
+        }
+        //往轮 16..38 条，起点 4..26 对齐后只在 6/12/18/24 跳动
+        assertEquals(4, jumps);
+    }
+
+    @Test
     public void simpleWithoutPriorUserMessage() {
         //往轮没有用户消息：会话会向后找到本轮的用户消息，不能因此截成空
         InMemoryAgentSession session = InMemoryAgentSession.of("nu", 0);
@@ -566,8 +611,9 @@ public class HistoryPoliciesTest {
         session.addMessage(ChatMessage.ofAssistant("z"));
 
         List<String> before = shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9")));
-        assertEquals(shape(session.getLatestMessages(2)), before);
-        assertEquals(java.util.Arrays.asList("ASSISTANT:y", "ASSISTANT:z"), before);
+        assertEquals(shape(session.getLatestMessages(SimpleHistoryPolicy.alignedWindow(3, 2))), before);
+        //窗口 2（块长 2）：起点 1 对齐到 0
+        assertEquals(Arrays.asList("ASSISTANT:x", "ASSISTANT:y", "ASSISTANT:z"), before);
 
         addCurrentRun(session);
         assertEquals(before, shape(HistoryPolicies.simple().load(new HistoryLoadContext(session, 2, "NATIVE_TOOL", null, 96000, "r9"))));

@@ -32,7 +32,7 @@
 
 ```java
 // 创建拦截器，使用默认配置
-// 默认: maxContextLengthRatio=0.75, 无压缩策略（只按 Token 触发）
+// 默认: maxContextLengthRatio=0.8, 无压缩策略（只按 Token 触发）
 ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor();
 
 // 注册到 ReActAgent
@@ -62,7 +62,7 @@ Solon AI Harness 已内置默认压缩配置，无需手动创建：
 
 ```java
 HarnessEngine engine = HarnessEngine.of(workspace, harnessHome)
-        .compressionThreshold(0.75)  // 上下文占比（只按 Token 触发）
+        .compressionThreshold(0.8)  // 上下文占比（只按 Token 触发）
         .build();
 ```
 
@@ -88,7 +88,7 @@ public ContextCompressionInterceptor()
 
 | 参数 | Setter | 默认值 | 说明 |
 |------|--------|--------|------|
-| `maxContextLengthRatio` | `setMaxContextLengthRatio(double)` | 0.75 | 模型上下文窗口使用比例，范围 (0, 1]，用于计算最终 Token 阈值：`contextLength × maxContextLengthRatio` |
+| `maxContextLengthRatio` | `setMaxContextLengthRatio(double)` | 0.8 | 模型上下文窗口使用比例，范围 (0, 1]，用于计算最终 Token 阈值：`contextLength × maxContextLengthRatio`（4.3.0 前为 0.75，见 DR-8） |
 | `tokenTargetRatio` | `setTokenTargetRatio(double)` | 0.3 | 压缩后总量的目标 = Token 阈值 × 此比例（约为窗口的 22%），范围 (0, 1]。越小压缩后保留的近期原文越少、下次压缩来得越晚（见 DR-5） |
 | `maxMessages` | `setMaxMessages(int)` | / | 已弃用：不再生效（只按 Token 触发），仅为接口兼容保留 |
 | `minReservedMessages` | `setMinReservedMessages(int)` | 动态推导（未显式设置时按 Token 预算现算，clamp 到 [3, 20]） | 保留窗口的绝对下限，防止 Token 维度过度截断。显式设置正数即固定为该值（最低 3）；设 ≤0 恢复动态 |
@@ -106,7 +106,8 @@ finalTokenThreshold = contextLength × maxContextLengthRatio
 
 - 优先使用 `ChatModel.getConfig().getContextLength()`
 - 若模型未提供 contextLength，回退到 `defaultContextWindow`（默认 128,000）
-- 例如：contextLength=128K, ratio=0.75 → 阈值 96,000 tokens
+- 例如：contextLength=128K, ratio=0.8 → 阈值 102,400 tokens
+- **输出预留**：阈值不扣请求的 `max_tokens`（输出上限）。服务端要求「输入 + max_tokens ≤ 窗口」时，比例应满足 `ratio ≤ 1 − max_tokens / contextLength`（如 32K 窗口配 8K 输出，比例不高于 0.75）；否则接近阈值时会先收到超长报错，再经强制压缩重试恢复（多一次失败请求）。常见的 4K ~ 8K 输出在 32K 以上窗口、或不设 `max_tokens` 时不受影响
 
 ---
 
@@ -355,7 +356,7 @@ finalTokenThreshold = contextLength × maxContextLengthRatio
 触发条件: Token > finalTokenThreshold
 ```
 
-**注意**：模型感知阈值用于触发判断和压缩目标预算。`maxContextLengthRatio` 默认 0.75，表示使用模型上下文窗口的 75%。
+**注意**：模型感知阈值用于触发判断和压缩目标预算。`maxContextLengthRatio` 默认 0.8，表示使用模型上下文窗口的 80%。
 
 ### 6.6 PTL (Prompt-Too-Long) 重试
 
@@ -493,10 +494,12 @@ Token 计算结果缓存在消息元数据 `META_TOKEN_SIZE` 中，避免每轮�
 | 场景 | maxContextLengthRatio | 推荐策略 |
 |------|----------------------|----------|
 | 轻量 Agent（快速问答） | 0.75 | `null`（纯裁剪） |
-| 通用 Agent（工具调用） | 0.75 | `LLMCompressionStrategy` |
-| 代码 Agent（长文件操作） | 0.75 | `HierarchicalCompressionStrategy` |
-| 超长对话（客服/陪聊） | 0.75 | `HierarchicalCompressionStrategy` |
-| 冷热记忆分离 | 0.75 | `VectorStoreCompressionStrategy` |
+| 通用 Agent（工具调用） | 0.8 | `LLMCompressionStrategy` |
+| 代码 Agent（长文件操作） | 0.8 | `HierarchicalCompressionStrategy` |
+| 超长对话（客服/陪聊） | 0.8 | `HierarchicalCompressionStrategy` |
+| 冷热记忆分离 | 0.8 | `VectorStoreCompressionStrategy` |
+
+> 上表为推荐值，缺省是 0.8；轻量问答场景可再压低一点（少调模型、阈值触得早）。
 
 ### 10.2 perMessageCap 调优
 
@@ -634,13 +637,41 @@ ContextCompressionInterceptor (implements ReActInterceptor)
 
 ### DR-5：压缩后只留近期一小部分原文（tokenTargetRatio 0.7 → 0.3，4.3.0，gitee IL057J）
 
-**决策**：`tokenTargetRatio` 默认由 0.7 改为 0.3，压缩后总量降到 Token 阈值的 30%（约为窗口的 22%，含固定开销与摘要），参照 deepseek-harness（默认触发 80%、保留约 16% 窗口的近期原文 + 摘要）。触发比例 0.75 不变。
+**决策**：`tokenTargetRatio` 默认由 0.7 改为 0.3，压缩后总量降到 Token 阈值的 30%（约为窗口的 22%，含固定开销与摘要），参照 deepseek-harness（默认触发 80%、保留约 16% 窗口的近期原文 + 摘要）。
 
 **论证**：
 
 1. **压缩次数主要取决于压完后留了多少**——0.7 时 1M 窗口压完只能再长约 22.5 万 Token 就再次触发，0.3 时约 52.5 万，压缩次数约为原来的 2/5。每次压缩都会改写摘要、使之后的缓存失效，并多一次摘要调用。
 2. **按比例而不按固定值**——opencode 固定保留约 15k Token，在 32k 与 1M 窗口上一个太多一个太少；按比例大小窗口都适用，且沿用已有的 `tokenTargetRatio`，不加新机制。
 3. **不牺牲已有的保真规则**——最新一轮只截短不删除、最少保留条数、工具调用与结果不拆开都照旧；固定开销大的小窗口仍有「可变部分至少留可用预算一半」的下限。
-4. **触发比例不跟着提高**——Token 是本地估算，需要余量；且宿主配置里已存了 75%，提高到 0.8 收益很小。
+4. **触发比例不跟着提高**——Token 是本地估算，需要余量；本条只动“压完留多少”，触发比例当时没动（0.75 → 0.8 是同批另做的调整，见 DR-8）。
 
 **代价与待验证**：原样保留的对话变少，更依赖摘要质量。需要在真实长任务上对比缓存命中率与总 Token。
+
+### DR-6：整段对话模式保持缺省关闭，harness 另配开关（4.3.0）
+
+**决策**：`HierarchicalCompressionStrategy.conversationMode` 缺省仍为 false；摘要上限不变（缺省 2500，受拦截器预算约束）。harness 新增 `Builder.compressionConversationMode(Boolean)`，只下发到引擎自建的策略。
+
+**论证**：
+
+1. **缓存收益是实测的**——摘要请求与推理请求同前缀，命中约 0% → 66%~68%（deepseek-harness 的默认做法同此）。
+2. **不改缺省值**——代价同样是实测的：模型看得到未裁剪的工具输出，摘要超长比例按 2000 计约 6% → 40%；不上报或不折价缓存的服务没有收益。超长比例靠 `ContextSizeEvent.isSummaryTruncated()` 在真实会话上观察，确认真的不够用再加专门的摘要上限（暂不引入“显式/隐式两态”的缺省放宽）。
+3. **原来只能整体自行装配**——经 `compressionInterceptor(...)` 自装后，构建期的阈值 / 上下文长度下发与运行期 `setModelRetries` 的同步都不再生效（只有引擎自建的那个会被更新）；开关让它仍是引擎自建的。
+
+### DR-7：阈值不扣输出预留（不做，4.3.0）
+
+**决策**：不读取请求的 `max_tokens` 从窗口中扣除，只在 3.3 节说明比例的取值约束。
+
+**论证**：只有 `max_tokens` 超过窗口约 20% 时才会撞上（小窗口配大输出，如思考型模型）；harness 与 soloncode 缺省不设输出上限；撞上时超长重试会自动恢复。它与已删除的拦截器 `maxTokens`（输入预算，已由比例取代）不是同一个东西。若有用户反馈超长重试频繁，再按 `min(W × ratio, W − max_tokens − 余量)` 读取已有选项实现，不加配置项。
+
+### DR-8：触发比例缺省 0.75 → 0.8（4.3.0，gitee IL057J）
+
+**决策**：`maxContextLengthRatio` / harness `compressionThreshold` 缺省由 0.75 改为 0.8（常量 `MAX_CONTEXT_LENGTH_RATIO_DEFAULT`、`HarnessOptions.compressionMaxContextRatio`）。
+
+**论证**：
+
+1. **和删掉条数维度是一件事**——条数不再提前触发后，唯一的安全阀就是这个比例；0.8 与 deepseek-harness 的缺省口径（80%）一致，比 0.75 少一次无谓压缩；比 opencode 的「窗口 − max(15%, 16k)」（大窗口下约 0.85）更保守。
+2. **余量仍够**——比例决定的是本地 Token 估算的触发线，0.8 之后到窗口边界还有 20%，够吸收估算误差与单轮增长；真撞上服务端超长还有强制压缩兜底（DR-4 的收敛链不变）。
+3. **是“缺省值”不是“固定值”**——阈值本来就按模型上下文现算，宿主仍可用 `compressionThreshold(...)` 按窗口大小调；小窗口配大 `max_tokens` 的模型应压回 0.75 或更低（见 3.3 节的取值约束）。
+
+**代价**：上下文更满才发现超限，逼近窗口时更容易先吃到一次服务端超长报错、再经强制压缩重试恢复（多一次失败请求）。这条记录原本漏了（代码与 DR-5 同批改，文档没跟上），由 DR-5 的第 4 条指到这里。

@@ -96,12 +96,13 @@ HarnessEngine engine = HarnessEngine.of("/data/work", ".solon/")   // 工作区,
 | HTTP | `httpCustomizeAdd(Consumer<HttpUtils>)` | — | 每次 LLM 请求创建 `HttpUtils` 后执行，可覆盖/追加 proxy、header、timeout 等 |
 | HTTP | `httpCustomizeSet(Consumer<HttpUtils>)` | — | 同上，但替换既有钩子 |
 | 推理 | `maxTurns(Integer)` | `0` | 最大推理-行动轮次（0 不限；到上限时停用工具，让模型用文字总结收尾） |
-| 历史 | `sessionWindowSize(Integer)` | `12` | 带最近 N 条历史消息（只对 `simple` 策略有效；`0` 表示所有策略都不带历史） |
+| 历史 | `sessionWindowSize(Integer)` | `12` | 带最近 N 条历史消息（只对 `simple` 策略有效；`0` 表示所有策略都不带历史）。起点按块对齐以便命中提示词缓存，实际为 N 到 N + 块长 − 1 条（块长为 N 的一半，2 ~ 8；缺省 12 ~ 17 条） |
 | 历史 | `historyPolicy(HistoryPolicy)` | `simple` | 引擎缺省的会话历史策略（§1.7） |
 | 历史 | `compressionThreshold(maxContextRatio)` | `0.8` | 触发压缩的上下文占比（只按 Token 估算，不按消息条数；带消息条数的旧重载已弃用、条数不再生效） |
 | 历史 | `compressionDefaultContextLength(Long)` | `128000` | 未知上下文长度时按此估算 |
+| 历史 | `compressionConversationMode(Boolean)` | `false` | 引擎自建的压缩策略启用整段对话模式：摘要请求沿用推理请求前缀（系统提示、工具定义、原始消息）末尾追加指令，可复用提示词缓存（实测摘要请求命中约 0% → 66%）。服务端上报并折价缓存时才划算。只对引擎自建的拦截器生效，构建后不可改 |
 | 历史 | `compressionInterceptor(...)` | 引擎自建 | 替换上下文压缩拦截器；不配时构造期用上述阈值自建 `ContextCompressionInterceptor`：单一 `HierarchicalCompressionStrategy` 滚动摘要（摘要上限 2500 Token），压缩后总量目标为阈值 × `tokenTargetRatio`（默认 `0.3`），单条消息自动上限封顶 32K Token；要组合策略或改这些参数时自行装配 |
-| 历史 | `cacheControl(CacheControl)` | `null` | 提示词缓存控制（如 Anthropic 式缓存） |
+| 历史 | `cacheControl(CacheControl)` | `null` | 提示词缓存控制（如 Anthropic 式缓存）。引擎级设置会整个替换模型的；本轮请求选项优先 |
 | 沙箱 | `sandboxEnabled(Boolean)` | `true` | 文件系统沙箱 |
 | 沙箱 | `sandboxAllowUserHome(Boolean)` | `false` | 允许访问用户主目录 |
 | 沙箱 | `sandboxSystemRestrict(Boolean)` | `true` | 禁止访问系统路径 |

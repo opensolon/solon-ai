@@ -76,11 +76,11 @@ class HarnessOptionsAccessorTest {
         HarnessOptions o = fresh();
         assertEquals(0, o.getMaxTurns(), "缺省不限");
         assertEquals(12, o.getSessionWindowSize());
-        assertEquals(0.75d, o.getCompressionMaxContextRatio(), 1e-9);
+        assertEquals(0.8d, o.getCompressionMaxContextRatio(), 1e-9);
         assertEquals(128_000L, o.getCompressionDefaultContextLength());
         assertTrue(o.isSandboxEnabled());
-        assertTrue(o.isSandboxAllowUserHome());
-        assertFalse(o.isSandboxSystemRestrict());
+        assertFalse(o.isSandboxAllowUserHome(), "缺省不允许访问用户主目录");
+        assertTrue(o.isSandboxSystemRestrict(), "缺省禁止访问系统路径");
         assertFalse(o.isHitlEnabled());
         assertTrue(o.isTaskEnabled());
         assertFalse(o.isBashAsyncEnabled());
@@ -130,6 +130,11 @@ class HarnessOptionsAccessorTest {
         o.setCompressionDefaultContextLength(64_000L);
         o.setCompressionDefaultContextLength(null);
         assertEquals(64_000L, o.getCompressionDefaultContextLength());
+
+        assertFalse(o.isCompressionConversationMode(), "整段对话模式缺省关闭");
+        o.setCompressionConversationMode(true);
+        o.setCompressionConversationMode(null);
+        assertTrue(o.isCompressionConversationMode());
 
         o.setSandboxEnabled(false);
         o.setSandboxEnabled(null);
@@ -457,7 +462,7 @@ class HarnessOptionsAccessorTest {
                 "setMaxTurns", "setAdmissionTimeoutMs", "setSessionWindowSize",
                 "setHistoryPolicy",
                 "setCompressionMaxMessages", "setCompressionMaxContextRatio",
-                "setCompressionDefaultContextLength",
+                "setCompressionDefaultContextLength", "setCompressionConversationMode",
                 "setSandboxEnabled", "setSandboxAllowUserHome",
                 "setSandboxSystemRestrict", "setHitlEnabled", "setPermissionContext", "setIgnoreRules",
                 "setTaskEnabled", "setTaskAsyncEnabled", "setSkillDiscoveryEnabled", "setProjectRulesEnabled", "setProjectRulesMaxBytes",

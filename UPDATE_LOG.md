@@ -22,6 +22,8 @@
 * 调整 solon-ai-agent / solon-ai-harness 上下文压缩只按 Token 比例触发，不再按消息条数；`CompressionStrategy.compress` 增加 `CompressionContext` 参数（**不兼容**）；单条消息自动上限封顶 32,000 Token（显式 `setPerMessageCap` 不受影响）
 * 调整 solon-ai-agent `ContextCompressionInterceptor` 压缩后保留的近期原文减少（`setTokenTargetRatio`，缺省 0.3），压缩次数随之减少；设为 1.0 接近旧行为
 * 调整 solon-ai-harness 默认压缩策略由 `KeyInfoExtraction + Hierarchical` 组合改为单一 `HierarchicalCompressionStrategy`（每次压缩少一次模型调用），摘要长度上限由 500 调为 2500 Token；需要组合策略时用 `Builder.compressionInterceptor(..)` 自行装配
+* 调整 solon-ai-agent `simple` 历史策略的截断起点按块对齐（块长为 `sessionWindowSize` 的一半，2 ~ 8 条），同一块内历史前缀不变、可命中提示词缓存（原来会话超过窗口后每轮都后移、历史整段不命中）；实际带的条数变为 N 到 N + 块长 − 1（harness 缺省 12 ~ 17 条）
+* 调整 solon-ai-agent / solon-ai-harness 上下文压缩触发比例缺省由 0.75 改为 0.8（`maxContextLengthRatio` / `compressionThreshold`，见 docs/ContextCompression.md DR-8）：条数维度删掉后主要靠这个比例作安全阀，0.8 少一次无谓压缩；小窗口配大 `max_tokens` 的模型可用 `compressionThreshold(..)` 压回
 * 调整 solon-ai-harness 子代理开关与并发上限改名为 `task` 系（`subagentEnabled` / `setSubagentEnabled` / `isSubagentEnabled` → `taskEnabled` / `setTaskEnabled` / `isTaskEnabled`；`subagentDefaultConcurrency` 及 `get` / `setSubagentDefaultConcurrency` → `taskDefaultConcurrency` / `getTaskDefaultConcurrency` / `setTaskDefaultConcurrency`，各含 Builder 同名方法），旧名标为弃用仍可调用；子代理总开关在框架层仍是合法配置，是否允许关掉由宿主决定
 * 调整 solon-ai-harness 后台子任务缺省跨轮存活（`taskCrossRound`，缺省 true），完成后缺省自动唤醒父代理再跑一轮（`taskCompletionDelivery`：缺省 `WAKEUP`，`QUIET` 只在下次推理前送达）；连续唤醒上限 `taskMaxConsecutiveWakes`（缺省 0 不限）
 * 调整 solon-ai-harness 后台任务结果以一条 user 角色的自动通知送达父代理（metadata `source=task_notification`，即 `TaskTalent.SOURCE_TASK_NOTICE`），宿主展示历史时请按此区分，不要显示成用户消息
@@ -37,6 +39,8 @@
 * 调整 solon-ai-harness `task_wait` 不带 `task_id` 时，一次返回本轮全部后台任务的结果
 * 调整 solon-ai-talent-cli 技能的模型侧协议对齐 opencode（**不兼容**）：4 个技能工具（`skillread` / `skilllist` / `skillsearch` / `skillrefresh`）合并为一个 `skill(name)`，工具组 `skill` 只展开为它（`ToolName` 与权限规则里写了旧名的按 `skill` 处理，不必改；旧方法不再保留）；技能清单不再按数量分 SUMMARY / LIST / SEARCH 三档，一律为 deepseek-harness 风格的 `<available_skills>`（每行 `` - `名称`: 描述 ``，名称能唯一定位时写短名、否则写完整标识（规则公开为 `SkillTalent.referenceName(SkillCatalog, SkillDescriptor)`，宿主的 `$技能名` 补全按它插入；名字里的 `&` 不转义，照抄才能加载），按标识排序；选定技能的预加载与清单同口径匹配选择名（短名重名时不再静默跳过）；没有描述的技能不进清单（同 opencode，仍可按名字加载；被选定时照常列出，只写名字）；技能目录里嵌套的 SKILL.md 不再当成另一个技能（同 opencode）；`disable-model-invocation` 认 `true/yes/on/1`（同 opencode 与 deepseek-harness，原来只认 `true`）；代理定义里按技能限权的规则（`skill` + 技能名，如 `deny skill deploy`）现在生效：按调用的技能名匹配，完整标识与短名两种写法都能命中，换写法绕不过（同 opencode 的单技能权限；原来拿整个参数串匹配，永远对不上）；用户消息里的 `$技能名` 不做解析，只是普通文字（指令与没写时一样，靠用法说明与工具描述「用户点名的技能先加载」引导模型）；有可加载的技能时 `skill` 工具总是提供（不受视野与自动发现开关影响），所以用户点名的技能（含隐藏技能、清单外的）任何时候都能加载，只有可用名单与禁用列表能挡住；`skill` 按短名加载时，若短名重名但模型可加载的只有一个就加载它，有多个就报错并列出它们的完整标识（只列可用名单内、未禁用的），转义 `& < >`；引导语、清单、用法说明的结构与文案同 deepseek-harness 的清单模板）；删除 `SkillCatalog.searchDescriptors(..)`（不再有搜索工具，自定义 `SkillCatalog` 实现去掉该方法即可）；加载结果为 `<skill_content>`（去掉 frontmatter，写明根目录，文件清单最多 10 条、确实截断时才标「取样」、没有附带文件不出空块，正文超 10 万字符截断），不再提示「反复回顾」；加载未命中时节流重扫一次目录（30 秒内最多一次）；frontmatter `disable-model-invocation: true` 的技能不进清单（模型不会自己想到用它），但用户点名时 `skill` 照常加载（同 opencode 的 `autoinvoke=false`）；清单全量列出、不设总预算（同 deepseek-harness）：单条描述压成单行，超过 `catalogDescriptionMaxLength`（新增，缺省 500，最小 3，同 deepseek-harness）截到上限减 3 再加 `...`；成本随技能数线性增长（约 150 token / 个），技能多时由宿主收窄可见范围（可用名单、智能体声明的 `skills`、`discoveryEnabled(false)`）
 * 调整 solon-ai-talent-cli 选定技能缺省不再预加载正文（`preloadCharLimit` 缺省由 12000 改为 0）：选定只收窄清单，并在清单后提示「以上技能是为本次对话选定的，动手前先加载」；`disable-model-invocation` 的技能被选中时也进清单（选定即点名，否则输入框技能选择器选了等于没选），避免每一轮都占上下文；需要时显式设置预算
+* 调整 solon-ai-core 工具架构中 `Object` 类型由 `{"type":"object","properties":{},"required":[]}` 改为空架构 `{}`（任意 JSON 值），影响 `Object`、`Object[]`、`List<Object>`、未指定具体类型的泛型字段及返回 `Object` 的输出架构
+* 调整 solon-ai-mcp 启用 `enableOutputSchema` 时，只有输出架构根类型为 object 的工具（POJO、Map 等）才声明 `outputSchema`、返回 `structuredContent`；返回 `Object`、集合、数组的工具只返回文本（MCP 规范要求 `outputSchema.type` 为 `"object"`）
 
 新增：
 
@@ -50,6 +54,7 @@
 * 添加 solon-ai-mount `VirtualMountSource`：把任意来源包成纯虚拟视图（隐藏本地路径，不可用 shell）
 * 添加 solon-ai-core 跨模型切换时的历史兼容：`MessageOrigin`、`ProtocolStateReplay`、`ToolCallIdNormalizer`
 * 添加 solon-ai-agent 压缩增强：任务锚点（摘要时附上本轮任务，最多 1000 Token，`taskAnchor(false)` 关闭）、整段对话模式（`conversationMode`，缺省关闭）、压缩指标（`ContextSizeEvent.getTrigger()` 等）
+* 添加 solon-ai-harness `Builder.compressionConversationMode(Boolean)`（缺省 false）：引擎自建的压缩策略启用整段对话模式，摘要请求复用推理请求的提示词缓存；服务端上报并折价缓存时建议开启。只对引擎自建的拦截器生效
 * 添加 solon-ai-agent `StopLoopInterceptor.excludeTools(..)`
 * 添加 其它公开方法：`SessionSelections.effectiveAgentOf(..)`（上一轮实际执行的代理）、`ReActOptions.getSystemPrompt()`、`ReActOptionsAmend.getMaxTurns()`、`ReasonTask.buildRequestMessages(..)` / `applyRequestOptions(..)`、`CompressionUtil.truncateHeadTail(..)` 等；扩展在 `onAttach` 中可调用 `addMount` / `removeMount`
 
@@ -75,6 +80,8 @@
 * 修复 solon-ai-talent-text2sql 手动指定的 `schemaMode` 被覆盖、`readOnly(false)` 时无法执行写操作
 * 修复 solon-ai-mcp stdio 服务不应用配置的 `timeout`
 * 修复 solon-ai-talent-gateway MCP 网关对新协议服务的报错处理
+* 修复 solon-ai-core 工具参数为 `Object[]`、`Map<String, Object[]>` 等时，生成的架构把元素限定为 JSON 对象，严格校验的客户端拒绝字符串、数字等参数（gitee IL23QA）
+* 修复 solon-ai-mcp 启用 `enableOutputSchema` 后，返回集合或数组的工具声明了不合规的 `outputSchema`，且调用时因输出校验失败而报错
 * mcp-sdk 升为 2.2.0
 
 接口变更对照表（相对 v4.2.0，只列需要改代码的）：

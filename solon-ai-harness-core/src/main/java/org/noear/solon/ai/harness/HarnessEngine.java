@@ -1516,7 +1516,7 @@ public class HarnessEngine {
     }
 
     /**
-     * 设置压缩触发的上下文占比（(0, 1]，缺省 0.75；只按 Token 估算触发，不按消息条数）
+     * 设置压缩触发的上下文占比（(0, 1]，缺省 0.8；只按 Token 估算触发，不按消息条数）
      */
     public void setCompressionThreshold(Double maxContextRatio) {
         if (maxContextRatio != null) {
@@ -2051,7 +2051,9 @@ public class HarnessEngine {
             // 单一层级滚动摘要：每次压缩只调用一次模型，上下文里只有一份摘要。
             // 不再默认叠加 KeyInfoExtractionStrategy：两份摘要高度重叠，且会把上一代摘要当历史重复提取（gitee IKZUUD）。
             // 需要组合策略时，通过 Builder.compressionInterceptor(...) 自行装配。
-            CompressionStrategy strategy = new HierarchicalCompressionStrategy();
+            // 整段对话模式：摘要请求沿用推理请求前缀，可复用提示词缓存（缺省关闭，见 Builder.compressionConversationMode）
+            CompressionStrategy strategy = new HierarchicalCompressionStrategy()
+                    .conversationMode(options.isCompressionConversationMode());
 
             // 拦截器只按 Token 估算比例触发；压缩后只留近期一小部分原文（tokenTargetRatio 默认 0.3）
             ContextCompressionInterceptor interceptor = new ContextCompressionInterceptor(strategy);
@@ -2897,7 +2899,7 @@ public class HarnessEngine {
         }
 
         /**
-         * 压缩触发的上下文占比（(0, 1]，缺省 0.75；只按 Token 估算触发，不按消息条数）
+         * 压缩触发的上下文占比（(0, 1]，缺省 0.8；只按 Token 估算触发，不按消息条数）
          */
         public Builder compressionThreshold(Double maxContextRatio) {
             options.setCompressionMaxContextRatio(maxContextRatio);
@@ -2906,6 +2908,20 @@ public class HarnessEngine {
 
         public Builder compressionDefaultContextLength(Long defaultContextLength) {
             options.setCompressionDefaultContextLength(defaultContextLength);
+            return this;
+        }
+
+        /**
+         * 引擎自建的压缩策略是否启用整段对话模式（缺省 false）。
+         *
+         * <p>开启后摘要请求沿用推理请求本身（系统提示、工具定义、原始消息）并在末尾追加摘要指令，可复用提示词缓存。
+         * 服务端上报并折价缓存时才划算，见 {@link HierarchicalCompressionStrategy#conversationMode(boolean)}。只对引擎自建的拦截器生效；
+         * 经 {@link #compressionInterceptor} 自行装配时在策略上设置。构建后不可改。</p>
+         *
+         * @since 4.3.0
+         */
+        public Builder compressionConversationMode(Boolean conversationMode) {
+            options.setCompressionConversationMode(conversationMode);
             return this;
         }
 
