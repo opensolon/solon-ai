@@ -6,7 +6,7 @@
 Solon-AI
 </h1>
 <p align="center">
-	<strong>Java LLM(tool, skill) & RAG & MCP & Agent(ReAct, Team) Application development framework</strong>
+	<strong>Java LLM(tool, talent) & RAG & MCP & Skill & Agent(ReAct, Team) Application development framework</strong>
     <br/>
     <strong>Restraint, efficiency and openness</strong>
     <br/>
@@ -64,6 +64,7 @@ Solon AI is one of the core subprojects of the Solon project. It is a full-scena
 * Full use case support: fits perfectly into the Solon ecosystem and can be seamlessly integrated into frameworks like SpringBoot, Vert.X, Quarkus, etc.
 * Multi-model dialects: Adapt model differences by dialect using ChatModel's unified interface (OpenAI, Gemini, Claude, Ollama, DeepSeek, Dashscope, etc.).
 * Graph-driven orchestration: supports the transformation of Agent reasoning into observable and governable computation flow graphs.
+* MCP, both protocol revisions: the same annotated methods serve legacy (2025-11-25 and earlier) and modern (2026-07-28) at the same time, and the client negotiates the revision automatically.
 
 
 Examples of embeddings (including third-party frameworks) for solon-ai:
@@ -106,7 +107,7 @@ ChatModel chatModel = ChatModel.of("http://127.0.0.1:11434/api/chat")
                 .build();
 
 // Synchronize the call and print the response message
-AssistantMessage result = ChatchatModel.prompt("The weather in Hangzhou today？")
+AssistantMessage result = chatModel.prompt("The weather in Hangzhou today？")
          .options(op->op.toolAdd(new WeatherTools())) //Adding tools
          .call()
          .getMessage();
@@ -168,12 +169,14 @@ chatModel.prompt(message)
 
 * MCP (Model Context Protocol)
 
-Deep integration with MCP protocol (MCP_2025_06_18), supporting cross-platform tool, resource, and prompt sharing.
+Serve and consume MCP tools, resources and prompts. Two protocol revisions are supported side by side (they can coexist in one application, and the same `@ToolMapping` methods can serve both):
 
+* **legacy**: 2025-11-25 and earlier (`initialize` handshake + session) — for existing MCP clients (Claude Desktop, Cursor, ...)
+* **modern**: [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) (stateless, no handshake) — for new services and horizontal scaling
 
 ```java
-//server
-@McpServerEndpoint(channel = McpChannel.STREAMABLE, mcpEndpoint = "/mcp") 
+//server: plain methods, exposed over MCP
+@McpServerEndpoint(channel = McpChannel.STREAMABLE, mcpEndpoint = "/mcp")
 public class MyMcpServer {
     @ToolMapping(description = "Checking the weather")
     public String getWeather(@Param(description = "city") String location) {
@@ -181,12 +184,19 @@ public class MyMcpServer {
     }
 }
 
-//client
-McpClientProvider clientProvider = McpClientProvider.builder()
-        .channel(McpChannel.STREAMABLE)
-        .url("http://localhost:8080/mcp")
+//client: single entry point; the protocol is negotiated on first use (legacy or modern)
+McpClientProvider mcpClient = McpClientProvider.builder()
+        .url("http://localhost:8080/mcp")   //no channel needed: url -> streamable, no url -> stdio process
         .build();
+
+//as a tool source for ChatModel / agents
+ChatModel chatModel = ChatModel.of(apiUrl).provider(provider).model(model).defaultToolAdd(mcpClient).build();
+
+//or call it directly
+mcpClient.callTool("getWeather", Collections.singletonMap("location", "Hangzhou"));
 ```
+
+Add `protocol = McpProtocol.MODERN` to the endpoint to publish the stateless revision; several servers can be merged behind one `McpGatewayTalent` (`addMcpServer(name, ...)`). Protocol comparison, user confirmation (multi-round-trip), security and options: see [solon-ai-mcp](solon-ai-mcp/README.md).
 
 
 * Agent (An Agent Experience with Computational Flow Graphs)
@@ -211,7 +221,7 @@ TeamAgent team = TeamAgent.of(chatModel)
     .agentAdd(illustratorAgent) // Illustrator expert
     .build();
 
-team.prompt("Plan a promotion scheme for deep-sea mineral water").call(); // Supervisor automatically decomposes tasks and assigns them to corresponding experts    .defaultToolAdd(weatherTool) // Inject MCP or local tools
+team.prompt("Plan a promotion scheme for deep-sea mineral water").call(); // Supervisor automatically decomposes tasks and assigns them to corresponding experts
 ```
 
 
@@ -304,7 +314,7 @@ Solon AI is built **specifically for Java developers** with seamless integration
 - **ChatModel**: General-purpose LLM call interface with Tool, Skill, ChatSession support
 - **Skills**: Dynamic admission and instruction injection
 - **RAG**: Full-link support (DocumentLoader, DocumentSplitter, EmbeddingModel, RerankingModel)
-- **MCP**: Deep integration with Model Context Protocol (MCP_2025_06_18)
+- **MCP**: Model Context Protocol server and client, legacy (2025-11-25 and earlier) and modern (2026-07-28) revisions, auto-negotiated
 - **Agent**: ReAct introspective reasoning and Team collaboration
 - **Ai Flow**: YAML-based flow orchestration (Dify-like low-code experience)
 
@@ -360,9 +370,9 @@ chatModel.prompt(message).call();
 
 ### What is MCP integration?
 
-Solon AI provides both MCP server and client:
+Solon AI provides both MCP server and client, over both protocol revisions: legacy (2025-11-25 and earlier, session + `initialize`) and modern (2026-07-28, stateless). The client negotiates automatically, so upgrading a server does not break it.
 
-**Server:**
+**Server** — annotate plain methods:
 ```java
 @McpServerEndpoint(channel = McpChannel.STREAMABLE, mcpEndpoint = "/mcp")
 public class MyMcpServer {
@@ -373,13 +383,25 @@ public class MyMcpServer {
 }
 ```
 
-**Client:**
+**Client** — one entry point for both revisions:
 ```java
 McpClientProvider client = McpClientProvider.builder()
-    .channel(McpChannel.STREAMABLE)
-    .url("http://localhost:8080/mcp")
+    .url("http://localhost:8080/mcp")   //no channel needed: url -> streamable, no url -> stdio process
     .build();
+
+client.getTools();          //tools, usable as a ChatModel / agent tool source
+client.callTool("getWeather", Collections.singletonMap("location", "Hangzhou"));   //direct call
 ```
+
+Publish the stateless revision with `protocol = McpProtocol.MODERN`; pin a client with `.protocol(McpProtocol.LEGACY)` / `McpProtocol.MODERN` when the server is known. Details: [solon-ai-mcp](solon-ai-mcp/README.md).
+
+### Which MCP protocol revision should I use?
+
+- **legacy** — you need existing MCP clients (Claude Desktop, Cursor, ...) to connect to your server, and it is fine to keep a session. This is the server default.
+- **modern** (2026-07-28) — you are writing a new service, want stateless instances behind a load balancer (no session affinity), or need user confirmation / input inside a tool call (multi-round-trip instead of server-to-client requests).
+- **Not sure** — expose both (one endpoint per revision, same `@ToolMapping` methods) and leave clients on `auto`.
+
+`auto` is the client default: building the provider makes no network request, the first use (e.g. the ChatModel builder pulling its tools) probes `server/discover` (limited to `min(5s, timeout / 2)`), then keeps the negotiated revision. Only-legacy servers pay one extra round trip (or one extra stdio process) on first use; pin `.protocol(McpProtocol.LEGACY)` to skip it.
 
 ### What are the Agent patterns?
 

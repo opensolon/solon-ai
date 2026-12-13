@@ -4,7 +4,7 @@
 Solon-AI
 </h1>
 <p align="center">
-	<strong>Java LLM(tool, talent) & RAG & MCP & Agent(ReAct, Team) 应用开发框架</strong>
+	<strong>Java LLM(tool, talent) & RAG & MCP & Skill & Agent(ReAct, Team) 应用开发框架</strong>
     <br/>
     <strong>克制、高效、开放</strong>
     <br/>
@@ -50,7 +50,7 @@ Solon-AI
 </p>
 
 
-##### 语言： 中文 | [English](README_EN.md) 
+##### 语言： 中文 | [English](README.md) 
 
 <hr />
 
@@ -61,6 +61,7 @@ Solon AI 是 Solon 项目核心子项目之一。它是一个全场景的 Java A
 * 全场景支持：完美契合 Solon 生态，亦可无缝嵌入 SpringBoot、Vert.X、Quarkus 等框架。
 * 多模型方言：采用 ChatModel 统一接口，通过方言适配模型差异（OpenAI, Gemini, Claude, Ollama, DeepSeek, Dashscope 等）。
 * 图驱动编排：支持将 Agent 推理转化为可观测、可治理的计算流图。
+* MCP 两代协议：同一套注解方法可同时按旧协议（2025-11-25 及更早）与新协议（2026-07-28）对外提供，客户端自动协商协议版本。
 
 
 其中 solon-ai 的嵌入（包括第三方框架）示例：
@@ -103,7 +104,7 @@ ChatModel chatModel = ChatModel.of("http://127.0.0.1:11434/api/chat")
                 .build();
 
 //同步调用，并打印响应消息
-AssistantMessage result = ChatchatModel.prompt("今天杭州的天气情况？")
+AssistantMessage result = chatModel.prompt("今天杭州的天气情况？")
          .options(op->op.toolAdd(new WeatherTools())) //添加工具
          .call()
          .getMessage();
@@ -165,12 +166,14 @@ chatModel.prompt(message)
 
 * MCP (Model Context Protocol)
 
-深度集成 MCP 协议（MCP_2025_06_18），支持跨平台的工具、资源与提示语共享。
+既提供 MCP 服务端，也能把 MCP 服务当作工具、资源与提示语的来源。支持两代协议（可在同一应用里并存，同一套 `@ToolMapping` 方法也可以同时用两种协议对外提供）：
 
+* **旧协议 legacy**：2025-11-25 及更早（`initialize` 握手与会话）——要被 Claude Desktop、Cursor 等现有 MCP 客户端接入时用
+* **新协议 modern**：[2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28)（无状态、无握手）——新建服务、横向扩展时用
 
 ```java
-//服务端
-@McpServerEndpoint(channel = McpChannel.STREAMABLE, mcpEndpoint = "/mcp") 
+//服务端：普通方法 + 注解，即为 MCP 工具
+@McpServerEndpoint(channel = McpChannel.STREAMABLE, mcpEndpoint = "/mcp")
 public class MyMcpServer {
     @ToolMapping(description = "查询天气")
     public String getWeather(@Param(description = "城市") String location) {
@@ -178,12 +181,20 @@ public class MyMcpServer {
     }
 }
 
-//客户端
-McpClientProvider clientProvider = McpClientProvider.builder()
+//客户端：唯一入口，协议在第一次使用时自动协商（legacy 或 modern）
+McpClientProvider mcpClient = McpClientProvider.builder()
         .channel(McpChannel.STREAMABLE)
         .url("http://localhost:8080/mcp")
         .build();
+
+//作为 ChatModel / 智能体的工具源
+ChatModel chatModel = ChatModel.of(apiUrl).provider(provider).model(model).defaultToolAdd(mcpClient).build();
+
+//也可以直接调用
+mcpClient.callTool("getWeather", Collections.singletonMap("location", "杭州"));
 ```
+
+服务端加 `protocol = McpProtocol.MODERN` 即按新协议发布（不确定时新旧两个端点都开，客户端保持 `auto` 即可）；已知服务端只说某代协议时，用 `.protocol(McpProtocol.LEGACY)` / `McpProtocol.MODERN` 固定下来，可省掉首次多出的一次探测。多个服务可以用 `McpGatewayTalent`（`addMcpServer(name, ...)`）合并成一个工具源。协议对比、用户确认（多轮往返）、安全与配置项见 [solon-ai-mcp](solon-ai-mcp/README.md)。
 
 
 * Agent (基于计算流图的智能体体验)
@@ -209,7 +220,7 @@ TeamAgent team = TeamAgent.of(chatModel)
     .agentAdd(illustratorAgent) // 视觉专家
     .build();
 
-team.prompt("策划一个深海矿泉水的推广方案").call(); // Supervisor 自动拆解任务并分发给对应专家    .defaultToolAdd(weatherTool) // 注入 MCP 或本地工具
+team.prompt("策划一个深海矿泉水的推广方案").call(); // Supervisor 自动拆解任务并分发给对应专家
 ```
 
 
