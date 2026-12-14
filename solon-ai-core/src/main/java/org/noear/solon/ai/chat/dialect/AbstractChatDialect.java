@@ -957,7 +957,10 @@ public abstract class AbstractChatDialect implements ChatDialect {
 
     @Override
     public ONode buildRequestJson(ChatConfig config, ChatOptions options, List<ChatMessage> messages, boolean isStream) {
-        return new ONode().then(n -> {
+        //保留显式 null 键：OpenAI 规范要求 assistant 带 tool_calls 时 content 字段必须存在（可为 null）。
+        //snack4 默认序列化会丢掉 null 键，
+        //不开启这个特征，set("content", (String) null) 出站时会变成无 content 键的空消息。
+        return new ONode(Options.of(Feature.Write_Nulls)).then(n -> {
             if (Utils.isNotEmpty(config.getModel())) {
                 n.set("model", config.getModel());
             }

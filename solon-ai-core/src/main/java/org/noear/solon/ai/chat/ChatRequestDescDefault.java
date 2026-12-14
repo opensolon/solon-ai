@@ -35,6 +35,7 @@ import org.noear.solon.core.util.Assert;
 import org.noear.solon.core.util.MimeType;
 import org.noear.solon.core.util.RankEntity;
 import org.noear.solon.net.http.HttpResponse;
+import org.noear.solon.net.http.HttpResponseException;
 import org.noear.solon.net.http.HttpUtils;
 import org.noear.solon.net.http.textstream.ServerSentEvent;
 import org.noear.solon.net.http.textstream.TextStreamUtil;
@@ -47,6 +48,7 @@ import reactor.core.publisher.FluxSink;
 import reactor.core.publisher.Mono;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -517,6 +519,21 @@ public class ChatRequestDescDefault implements ChatRequestDesc {
         return s.length() > 200 ? s.substring(0, 200) + "..." : s;
     }
 
+    /**
+     * 截断失败响应体（供 400 日志用），避免网关回整个 HTML 页把日志冲爆。
+     */
+    private static String abbreviateErrorBody(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return "";
+        }
+
+        String text = new String(bytes, StandardCharsets.UTF_8).trim();
+        return text.length() > MAX_ERROR_BODY_LOG ? text.substring(0, MAX_ERROR_BODY_LOG) + "..." : text;
+    }
+
+    /** 失败响应体日志上限 */
+    private static final int MAX_ERROR_BODY_LOG = 1000;
+
     private Flux<ChatEvent> internalStream(ChatStreamSession streamSession,
                                            AtomicReference<ChatResponse> lastRespRef,
                                            AtomicReference<ChatAccumulator> currentAccRef) {
@@ -566,7 +583,19 @@ public class ChatRequestDescDefault implements ChatRequestDesc {
                         if (resp.code() < 400) {
                             return parseResp(req, resp, streamSession, lastRespRef, currentAccRef);
                         } else {
-                            return Flux.error(resp.createError());
+                            HttpResponseException err = resp.createError();
+
+                            //仅 400 记录失败响应体：400 的原因几乎只存在于响应体里（如网关回
+                            //invalid JSON request body），而 HttpResponseException 的消息只带状态行，
+                            //不记就等于永久丢失证据；其它 4xx 多为鉴权/限流/额度，语义已在状态行里。
+                            //注意：此处使用 err.bodyBytes()——createError 已把 body 读进异常，
+                            //不再重复读流，也不影响原有错误传递。
+                            if (log.isWarnEnabled() && err.code() == 400) {
+                                log.warn("llm-error-body[{}]: status=400, contentType={}, body={}",
+                                        req.getAgentAndModel(), resp.contentType(), abbreviateErrorBody(err.bodyBytes()));
+                            }
+
+                            return Flux.error(err);
                         }
                     } catch (Throwable e) {
                         return Flux.error(e);
