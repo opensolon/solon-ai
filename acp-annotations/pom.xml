@@ -15,14 +15,14 @@
     <name>ACP Annotations</name>
     <description>Zero-dependency annotations for ACP agent development</description>
 
-    <!--
-    IMPORTANT: This module has ZERO dependencies by design.
-    It contains only annotation definitions that can be used
-    without pulling in the full ACP runtime.
-    -->
+    <!-- acp-sdk v0.84 for java8 -->
 
     <dependencies>
-        <!-- No dependencies - by design -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+        </dependency>
     </dependencies>
 
 </project>

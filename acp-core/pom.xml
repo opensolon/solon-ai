@@ -17,7 +17,26 @@
     <name>ACP Core</name>
     <description>Core ACP implementation with stdio transport - zero external dependencies beyond Reactor</description>
 
+    <!-- acp-sdk v0.84 for java8 -->
+
+    <properties>
+        <animal-sniffer-annotations.version>1.24</animal-sniffer-annotations.version>
+    </properties>
+
     <dependencies>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>animal-sniffer-annotations</artifactId>
+            <version>${animal-sniffer-annotations.version}</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- ACP annotations (@UnstableAcpApi, etc.) - zero-dependency module -->
         <dependency>
             <groupId>org.noear</groupId>
@@ -50,38 +69,17 @@
             <version>${jackson-annotations.version}</version>
         </dependency>
 
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+        </dependency>
+
         <!-- Logging -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
             <version>${slf4j.version}</version>
-        </dependency>
-
-        <!-- Test dependencies -->
-        <dependency>
-            <groupId>org.noear</groupId>
-            <artifactId>solon-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>org.assertj</groupId>
-            <artifactId>assertj-core</artifactId>
-            <version>3.27.7</version>
-            <scope>test</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>org.noear</groupId>
-            <artifactId>solon-logging-logback</artifactId>
-            <scope>test</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>io.projectreactor</groupId>
-            <artifactId>reactor-test</artifactId>
-            <version>${reactor-core.version}</version>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 

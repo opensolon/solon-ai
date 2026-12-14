@@ -15,8 +15,15 @@
     <name>ACP Agent Support</name>
     <description>Reflection-based runtime for annotation-driven ACP agents</description>
 
+    <!-- acp-sdk v0.84 for java8 -->
 
     <dependencies>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+        </dependency>
+
         <!-- ACP dependencies -->
         <dependency>
             <groupId>org.noear</groupId>
@@ -26,6 +33,11 @@
         <dependency>
             <groupId>org.noear</groupId>
             <artifactId>acp-core</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.noear</groupId>
+            <artifactId>acp-json-jackson2</artifactId>
         </dependency>
 
         <!-- Logging -->

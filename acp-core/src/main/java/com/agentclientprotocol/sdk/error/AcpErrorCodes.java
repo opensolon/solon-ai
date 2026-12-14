@@ -4,16 +4,25 @@
 
 package com.agentclientprotocol.sdk.error;
 
+import com.agentclientprotocol.sdk.util.Tables;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
- * Standard JSON-RPC 2.0 error codes used by ACP.
+ * The JSON-RPC error codes ACP defines, as constants: use them to answer a request with an error by
+ * throwing an {@link AcpProtocolException} from a handler, and to compare with
+ * {@link com.agentclientprotocol.sdk.spec.AcpError#getCode()} when a request you sent failed.
+ * {@link #getDescription(int)} gives a code's short name for messages and logs.
  *
- * <p>
- * The error codes follow the JSON-RPC 2.0 specification:
- * <ul>
- * <li>-32700 to -32600: Parse/transport errors</li>
- * <li>-32603 to -32600: Request errors</li>
- * <li>-32099 to -32000: Server/implementation errors (reserved for ACP)</li>
- * </ul>
+ * <p>Every constant is a code from the ACP v1 schema ({@code $defs.ErrorCode}): the JSON-RPC 2.0
+ * standard codes, {@code -32800} (request cancelled), and the two codes ACP defines in its reserved
+ * range {@code -32000..-32099}: {@code -32000} (authentication required) and {@code -32002}
+ * (resource not found). The SDK uses no other code in the reserved range, because a peer reads any
+ * code there as the meaning ACP gives it, or will give it. Each constant says when the SDK answers
+ * with it by itself; {@code -32000} it never sends on its own, and {@code -32002} only to refuse a
+ * request on a session its sender may not use.
  *
  * @author Mark Pollack
  * @see <a href="https://www.jsonrpc.org/specification#error_object">JSON-RPC Error Object</a>
@@ -29,86 +38,89 @@ public final class AcpErrorCodes {
 	// --------------------------
 
 	/**
-	 * Parse error: Invalid JSON was received by the server. An error occurred on the
-	 * server while parsing the JSON text.
+	 * Parse error ({@code -32700}): the message was not valid JSON. The SDK's transports answer a
+	 * message they cannot parse with it, with a {@code null} id, and keep reading.
 	 */
 	public static final int PARSE_ERROR = -32700;
 
 	/**
-	 * Invalid Request: The JSON sent is not a valid Request object.
+	 * Invalid request ({@code -32600}): the message is JSON but not a valid JSON-RPC request, or
+	 * the request is not valid in the current state. The SDK answers with it a JSON message it
+	 * cannot read as a JSON-RPC message, and a second {@code session/prompt} on a session whose
+	 * prompt turn is still running, with data {@code {"sessionId": ...}}.
 	 */
 	public static final int INVALID_REQUEST = -32600;
 
 	/**
-	 * Method not found: The method does not exist or is not available.
+	 * Method not found ({@code -32601}): the peer has no handler for the method. Both sides answer
+	 * with it a request for which no handler is registered, extension methods included.
 	 */
 	public static final int METHOD_NOT_FOUND = -32601;
 
 	/**
-	 * Invalid params: Invalid method parameter(s).
+	 * Invalid params ({@code -32602}): the params do not fit the method. Both sides answer with it
+	 * a request whose params cannot be read as the handler's params type, or lack a field the ACP
+	 * schema requires; handlers use it for params they read but do not accept.
 	 */
 	public static final int INVALID_PARAMS = -32602;
 
 	/**
-	 * Internal error: Internal JSON-RPC error.
+	 * Internal error ({@code -32603}): the handler failed. Both sides answer with it a request
+	 * whose handler threw an exception other than {@link AcpProtocolException}, or produced no
+	 * response. It is also the code of the {@link com.agentclientprotocol.sdk.spec.AcpError} that
+	 * fails a request whose response the SDK rejected.
 	 */
 	public static final int INTERNAL_ERROR = -32603;
+
+	/**
+	 * Request cancelled ({@code -32800}): the method's work was stopped, because the caller
+	 * cancelled the request ({@code $/cancel_request}) or because of resource constraints or
+	 * shutdown. ACP answers an internally cancelled request (an internal timeout, for one) with
+	 * this code too. The SDK answers with it a request whose handler it cancelled for a
+	 * {@code $/cancel_request}, a handler that failed with a
+	 * {@link java.util.concurrent.CancellationException} or an interrupt, and a prompt that ran
+	 * past the agent's maximum prompt duration.
+	 */
+	public static final int REQUEST_CANCELLED = -32800;
 
 	// --------------------------
 	// ACP-Specific Errors
 	// --------------------------
 
 	/**
-	 * Concurrent prompt: There is already an active prompt execution on this session.
-	 * ACP enforces single-turn semantics - only one prompt can be active at a time.
+	 * Authentication required ({@code -32000}): the agent requires {@code authenticate} before this
+	 * request. An agent's handler answers with it; the SDK never does by itself.
 	 */
-	public static final int CONCURRENT_PROMPT = -32000;
+	public static final int AUTHENTICATION_REQUIRED = -32000;
 
 	/**
-	 * Capability not supported: The peer does not support the requested capability.
+	 * Resource not found ({@code -32002}): a resource the request names, such as a file or a
+	 * session, does not exist. A handler answers with it. The SDK answers with it, data
+	 * {@code {"sessionId": ...}}, a request on a session the agent's
+	 * {@link com.agentclientprotocol.sdk.identity.AcpSessionAccess} check denies its sender, so that
+	 * such a session reads as one that does not exist.
 	 */
-	public static final int CAPABILITY_NOT_SUPPORTED = -32001;
+	public static final int RESOURCE_NOT_FOUND = -32002;
+
+	private static final Map<Integer, String> DESCRIPTIONS = Tables.of(
+			PARSE_ERROR, "Parse error",
+			INVALID_REQUEST, "Invalid request",
+			METHOD_NOT_FOUND, "Method not found",
+			INVALID_PARAMS, "Invalid params",
+			INTERNAL_ERROR, "Internal error",
+			REQUEST_CANCELLED, "Request cancelled",
+			AUTHENTICATION_REQUIRED, "Authentication required",
+			RESOURCE_NOT_FOUND, "Resource not found");
+
 
 	/**
-	 * Session not found: The specified session ID does not exist.
-	 */
-	public static final int SESSION_NOT_FOUND = -32002;
-
-	/**
-	 * Not initialized: A method was called before the connection was initialized.
-	 */
-	public static final int NOT_INITIALIZED = -32003;
-
-	/**
-	 * Authentication required: The operation requires authentication.
-	 */
-	public static final int AUTHENTICATION_REQUIRED = -32004;
-
-	/**
-	 * Permission denied: The user denied permission for the requested operation.
-	 */
-	public static final int PERMISSION_DENIED = -32005;
-
-	/**
-	 * Returns a human-readable description for the given error code.
+	 * Returns the short name of an error code as JSON-RPC and ACP spell it, such as
+	 * {@code "Method not found"} for {@code -32601}.
 	 * @param code the error code
-	 * @return a description of the error code
+	 * @return the code's name, or {@code "Unknown error"} for a code not defined here
 	 */
 	public static String getDescription(int code) {
-		switch (code) {
-			case PARSE_ERROR: return "Parse error";
-			case INVALID_REQUEST: return "Invalid request";
-			case METHOD_NOT_FOUND: return "Method not found";
-			case INVALID_PARAMS: return "Invalid params";
-			case INTERNAL_ERROR: return "Internal error";
-			case CONCURRENT_PROMPT: return "Concurrent prompt";
-			case CAPABILITY_NOT_SUPPORTED: return "Capability not supported";
-			case SESSION_NOT_FOUND: return "Session not found";
-			case NOT_INITIALIZED: return "Not initialized";
-			case AUTHENTICATION_REQUIRED: return "Authentication required";
-			case PERMISSION_DENIED: return "Permission denied";
-			default: return "Unknown error";
-		}
+		return DESCRIPTIONS.getOrDefault(code, "Unknown error");
 	}
 
 }

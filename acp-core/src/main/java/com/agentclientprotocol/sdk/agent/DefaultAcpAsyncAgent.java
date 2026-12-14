@@ -6,15 +6,25 @@ package com.agentclientprotocol.sdk.agent;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
+import java.util.ArrayList;
+import java.util.Collections;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
 import com.agentclientprotocol.sdk.error.AcpCapabilityException;
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.spec.AcpAgentSession;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import com.agentclientprotocol.sdk.spec.ExtensionMethods;
+import com.agentclientprotocol.sdk.spec.PromptTimeouts;
+import com.agentclientprotocol.sdk.util.Assert;
 import com.agentclientprotocol.sdk.json.TypeRef;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -25,7 +35,8 @@ import reactor.core.publisher.Mono;
  *
  * <p>
  * This implementation creates an {@link AcpAgentSession} to manage the JSON-RPC
- * communication and registers handlers for all ACP protocol methods.
+ * communication and installs in it the handlers its builder registered
+ * ({@link AgentHandlers}).
  * </p>
  *
  * @author Mark Pollack
@@ -38,290 +49,236 @@ class DefaultAcpAsyncAgent implements AcpAsyncAgent {
 
 	private final Duration requestTimeout;
 
-	private final AcpAgent.InitializeHandler initializeHandler;
+	/**
+	 * How long a request that waits for the user ({@code session/request_permission},
+	 * {@code elicitation/create}) waits for its answer; null for no limit.
+	 */
+	private final @Nullable Duration userResponseTimeout;
 
-	private final AcpAgent.AuthenticateHandler authenticateHandler;
+	private final PromptTimeouts promptTimeouts;
 
-	private final AcpAgent.LogoutHandler logoutHandler;
+	private final List<AgentHandlers.Request<?>> requestHandlers;
 
-	private final AcpAgent.NewSessionHandler newSessionHandler;
+	private final List<AgentHandlers.Notification<?>> notificationHandlers;
 
-	private final AcpAgent.LoadSessionHandler loadSessionHandler;
-
-	private final AcpAgent.PromptHandler promptHandler;
-
-	private final AcpAgent.SetSessionModeHandler setSessionModeHandler;
-
-	@SuppressWarnings("removal")
-	private final AcpAgent.SetSessionModelHandler setSessionModelHandler;
-
-	private final AcpAgent.ListSessionsHandler listSessionsHandler;
-
-	private final AcpAgent.CloseSessionHandler closeSessionHandler;
-
-	private final AcpAgent.DeleteSessionHandler deleteSessionHandler;
-
-	private final AcpAgent.ResumeSessionHandler resumeSessionHandler;
-
-	private final AcpAgent.ForkSessionHandler forkSessionHandler;
-
-	private final AcpAgent.SetSessionConfigOptionHandler setSessionConfigOptionHandler;
-
-	private final AcpAgent.ListProvidersHandler listProvidersHandler;
-
-	private final AcpAgent.SetProviderHandler setProviderHandler;
-
-	private final AcpAgent.DisableProviderHandler disableProviderHandler;
-
-	private final AcpAgent.CancelHandler cancelHandler;
-
-	private volatile AcpAgentSession session;
+	/**
+	 * The session serving this agent; null until {@link #start()}, then never null again.
+	 * Each method reads it once into a local, so its null check and its call see one value.
+	 */
+	private volatile @Nullable AcpAgentSession session;
 
 	/**
 	 * Capabilities negotiated with the client during initialization.
 	 */
-	private final AtomicReference<NegotiatedCapabilities> clientCapabilities = new AtomicReference<>();
+	private final AtomicReference<@Nullable NegotiatedCapabilities> clientCapabilities = new AtomicReference<>();
 
-	@SuppressWarnings("removal") // accepts the deprecated-for-removal SetSessionModelHandler
-	DefaultAcpAsyncAgent(AcpAgentTransport transport, Duration requestTimeout,
-			AcpAgent.InitializeHandler initializeHandler, AcpAgent.AuthenticateHandler authenticateHandler,
-			AcpAgent.LogoutHandler logoutHandler, AcpAgent.NewSessionHandler newSessionHandler,
-			AcpAgent.LoadSessionHandler loadSessionHandler,
-			AcpAgent.PromptHandler promptHandler, AcpAgent.SetSessionModeHandler setSessionModeHandler,
-			AcpAgent.SetSessionModelHandler setSessionModelHandler,
-			AcpAgent.ListSessionsHandler listSessionsHandler, AcpAgent.CloseSessionHandler closeSessionHandler,
-			AcpAgent.DeleteSessionHandler deleteSessionHandler,
-			AcpAgent.ResumeSessionHandler resumeSessionHandler, AcpAgent.ForkSessionHandler forkSessionHandler,
-			AcpAgent.SetSessionConfigOptionHandler setSessionConfigOptionHandler,
-			AcpAgent.ListProvidersHandler listProvidersHandler, AcpAgent.SetProviderHandler setProviderHandler,
-			AcpAgent.DisableProviderHandler disableProviderHandler,
-			AcpAgent.CancelHandler cancelHandler) {
+	/** The cancellation signals of the prompts running, which their contexts read. */
+	private final PromptCancellations promptCancellations = new PromptCancellations();
+
+	/** The framework scope, the session check and the owners record. */
+	private final IdentitySettings identity;
+
+	DefaultAcpAsyncAgent(AcpAgentTransport transport, RequestTimeouts requestTimeouts, PromptTimeouts promptTimeouts,
+			AgentHandlers handlers) {
+		this(transport, requestTimeouts, promptTimeouts, handlers, IdentitySettings.DEFAULTS);
+	}
+
+	DefaultAcpAsyncAgent(AcpAgentTransport transport, RequestTimeouts requestTimeouts, PromptTimeouts promptTimeouts,
+			AgentHandlers handlers, IdentitySettings identity) {
+		this.identity = identity;
 		this.transport = transport;
-		this.requestTimeout = requestTimeout;
-		this.initializeHandler = initializeHandler;
-		this.authenticateHandler = authenticateHandler;
-		this.logoutHandler = logoutHandler;
-		this.newSessionHandler = newSessionHandler;
-		this.loadSessionHandler = loadSessionHandler;
-		this.promptHandler = promptHandler;
-		this.setSessionModeHandler = setSessionModeHandler;
-		this.setSessionModelHandler = setSessionModelHandler;
-		this.listSessionsHandler = listSessionsHandler;
-		this.closeSessionHandler = closeSessionHandler;
-		this.deleteSessionHandler = deleteSessionHandler;
-		this.resumeSessionHandler = resumeSessionHandler;
-		this.forkSessionHandler = forkSessionHandler;
-		this.setSessionConfigOptionHandler = setSessionConfigOptionHandler;
-		this.listProvidersHandler = listProvidersHandler;
-		this.setProviderHandler = setProviderHandler;
-		this.disableProviderHandler = disableProviderHandler;
-		this.cancelHandler = cancelHandler;
+		this.requestTimeout = requestTimeouts.requestTimeout();
+		this.userResponseTimeout = requestTimeouts.userWait();
+		this.promptTimeouts = promptTimeouts;
+		this.requestHandlers = handlers.requests();
+		this.notificationHandlers = handlers.notifications();
 	}
 
 	@Override
-	@SuppressWarnings("removal") // registers the deprecated-for-removal session/set_model handler
 	public Mono<Void> start() {
 		return Mono.fromRunnable(() -> {
 			logger.info("Starting ACP async agent");
-
-			// Build request handlers
-			Map<String, AcpAgentSession.RequestHandler<?>> requestHandlers = new HashMap<>();
-
-			// Initialize handler - also captures client capabilities
-			if (initializeHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_INITIALIZE, params -> {
-					AcpSchema.InitializeRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.InitializeRequest>() {
-							});
-					// Capture the client capabilities
-					NegotiatedCapabilities caps = NegotiatedCapabilities.fromClient(request.clientCapabilities());
-					clientCapabilities.set(caps);
-					logger.debug("Negotiated client capabilities: {}", caps);
-					return initializeHandler.handle(request).cast(Object.class);
-				});
+			Map<String, AcpAgentSession.RequestHandler<?>> requests = new HashMap<>();
+			for (AgentHandlers.Request<?> registration : requestHandlers) {
+				requests.put(registration.method(), sessionHandler(registration));
 			}
-
-			// Authenticate handler
-			if (authenticateHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_AUTHENTICATE, params -> {
-					AcpSchema.AuthenticateRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.AuthenticateRequest>() {
-							});
-					return authenticateHandler.handle(request).cast(Object.class);
-				});
+			Map<String, AcpAgentSession.NotificationHandler> notifications = new HashMap<>();
+			for (AgentHandlers.Notification<?> registration : notificationHandlers) {
+				notifications.put(registration.method(), sessionHandler(registration));
 			}
-
-			// Logout handler
-			if (logoutHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_LOGOUT, params -> {
-					AcpSchema.LogoutRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.LogoutRequest>() {
-							});
-					return logoutHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// New session handler
-			if (newSessionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_NEW, params -> {
-					AcpSchema.NewSessionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.NewSessionRequest>() {
-							});
-					return newSessionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Load session handler
-			if (loadSessionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_LOAD, params -> {
-					AcpSchema.LoadSessionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.LoadSessionRequest>() {
-							});
-					return loadSessionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Prompt handler - provides full PromptContext with all agent capabilities
-			if (promptHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_PROMPT, params -> {
-					AcpSchema.PromptRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.PromptRequest>() {
-							});
-					// Create PromptContext that wraps this agent, giving handler access to all capabilities
-					PromptContext context = new DefaultPromptContext(this, request.sessionId());
-					return promptHandler.handle(request, context)
-						.cast(Object.class);
-				});
-			}
-
-			// Set session mode handler
-			if (setSessionModeHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_SET_MODE, params -> {
-					AcpSchema.SetSessionModeRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.SetSessionModeRequest>() {
-							});
-					return setSessionModeHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Set session model handler
-			if (setSessionModelHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_SET_MODEL, params -> {
-					AcpSchema.SetSessionModelRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.SetSessionModelRequest>() {
-							});
-					return setSessionModelHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// List sessions handler
-			if (listSessionsHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_LIST, params -> {
-					AcpSchema.ListSessionsRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.ListSessionsRequest>() {
-							});
-					return listSessionsHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Close session handler
-			if (closeSessionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_CLOSE, params -> {
-					AcpSchema.CloseSessionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.CloseSessionRequest>() {
-							});
-					return closeSessionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Delete session handler
-			if (deleteSessionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_DELETE, params -> {
-					AcpSchema.DeleteSessionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.DeleteSessionRequest>() {
-							});
-					return deleteSessionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Resume session handler
-			if (resumeSessionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_RESUME, params -> {
-					AcpSchema.ResumeSessionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.ResumeSessionRequest>() {
-							});
-					return resumeSessionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Fork session handler
-			if (forkSessionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_FORK, params -> {
-					AcpSchema.ForkSessionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.ForkSessionRequest>() {
-							});
-					return forkSessionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Set config option handler
-			if (setSessionConfigOptionHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_SESSION_SET_CONFIG_OPTION, params -> {
-					AcpSchema.SetSessionConfigOptionRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.SetSessionConfigOptionRequest>() {
-							});
-					return setSessionConfigOptionHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// List providers handler (unstable)
-			if (listProvidersHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_PROVIDERS_LIST, params -> {
-					AcpSchema.ListProvidersRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.ListProvidersRequest>() {
-							});
-					return listProvidersHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Set provider handler (unstable)
-			if (setProviderHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_PROVIDERS_SET, params -> {
-					AcpSchema.SetProviderRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.SetProviderRequest>() {
-							});
-					return setProviderHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Disable provider handler (unstable)
-			if (disableProviderHandler != null) {
-				requestHandlers.put(AcpSchema.METHOD_PROVIDERS_DISABLE, params -> {
-					AcpSchema.DisableProviderRequest request = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.DisableProviderRequest>() {
-							});
-					return disableProviderHandler.handle(request).cast(Object.class);
-				});
-			}
-
-			// Build notification handlers
-			Map<String, AcpAgentSession.NotificationHandler> notificationHandlers = new HashMap<>();
-
-			// Cancel handler
-			if (cancelHandler != null) {
-				notificationHandlers.put(AcpSchema.METHOD_SESSION_CANCEL, params -> {
-					AcpSchema.CancelNotification notification = transport.unmarshalFrom(params,
-							new TypeRef<AcpSchema.CancelNotification>() {
-							});
-					return cancelHandler.handle(notification);
-				});
-			}
-
-			// Create and start the session
-			this.session = new AcpAgentSession(requestTimeout, transport, requestHandlers, notificationHandlers);
-
+			notifications.put(AcpSchema.METHOD_SESSION_CANCEL,
+					signalCancel(notifications.get(AcpSchema.METHOD_SESSION_CANCEL)));
+			this.session = new AcpAgentSession(requestTimeout, transport, requests, notifications, promptTimeouts,
+					identity.owners());
 			logger.info("ACP async agent started");
 		});
+	}
+
+	/** Reads the params as the registered request type, then calls the registered handler. */
+	private <T> AcpAgentSession.RequestHandler<Object> sessionHandler(AgentHandlers.Request<T> registration) {
+		return params -> {
+			T request = transport.unmarshalParams(params, registration.requestType());
+			recordClientCapabilities(request);
+			if (request instanceof AcpSchema.PromptRequest) {
+				AcpSchema.PromptRequest prompt = (AcpSchema.PromptRequest) request;
+				return handlePrompt(registration, request, prompt.sessionId());
+			}
+			return identity.scoped(registration.handler().handle(request, this))
+				.cast(Object.class)
+				.map(this::withoutBooleanOptionsUnlessAdvertised);
+		};
+	}
+
+	/**
+	 * ACP v1, session config options: "Agents MUST NOT include type: "boolean" options in
+	 * configOptions payloads unless the Client advertised support." A boolean option the handler
+	 * returned to any other client is omitted, with a warning naming it; the agent keeps using its
+	 * default, which the protocol requires it to have.
+	 */
+	private Object withoutBooleanOptionsUnlessAdvertised(Object result) {
+		NegotiatedCapabilities caps = clientCapabilities.get();
+		if (caps != null && caps.supportsBooleanConfigOptions()) {
+			return result;
+		}
+		Object gated = withoutBooleansInSessionAnswer(result);
+		return (gated != null) ? gated : withoutBooleansInConfigAnswer(result);
+	}
+
+	/** The session lifecycle answers that carry config options, or null when {@code result} is none. */
+	private static @Nullable Object withoutBooleansInSessionAnswer(Object result) {
+		if (result instanceof AcpSchema.NewSessionResponse) {
+			AcpSchema.NewSessionResponse r = (AcpSchema.NewSessionResponse) result;
+			return hasBoolean(r.configOptions()) ? new AcpSchema.NewSessionResponse(r.sessionId(), r.modes(),
+					withoutBooleans(r.configOptions()), r.meta()) : r;
+		}
+		if (result instanceof AcpSchema.LoadSessionResponse) {
+			AcpSchema.LoadSessionResponse r = (AcpSchema.LoadSessionResponse) result;
+			return hasBoolean(r.configOptions())
+					? new AcpSchema.LoadSessionResponse(r.modes(), withoutBooleans(r.configOptions()), r.meta()) : r;
+		}
+		if (result instanceof AcpSchema.ResumeSessionResponse) {
+			AcpSchema.ResumeSessionResponse r = (AcpSchema.ResumeSessionResponse) result;
+			return hasBoolean(r.configOptions())
+					? new AcpSchema.ResumeSessionResponse(r.modes(), withoutBooleans(r.configOptions()), r.meta()) : r;
+		}
+		if (result instanceof AcpSchema.ForkSessionResponse) {
+			AcpSchema.ForkSessionResponse r = (AcpSchema.ForkSessionResponse) result;
+			return hasBoolean(r.configOptions()) ? new AcpSchema.ForkSessionResponse(r.sessionId(), r.modes(),
+					withoutBooleans(r.configOptions()), r.meta()) : r;
+		}
+		return null;
+	}
+
+	/** The config option answer and update, or {@code result} unchanged when it is neither. */
+	private static Object withoutBooleansInConfigAnswer(Object result) {
+		if (result instanceof AcpSchema.SetSessionConfigOptionResponse) {
+			AcpSchema.SetSessionConfigOptionResponse r = (AcpSchema.SetSessionConfigOptionResponse) result;
+			if (hasBoolean(r.configOptions())) {
+				return new AcpSchema.SetSessionConfigOptionResponse(withoutBooleans(r.configOptions()), r.meta());
+			}
+		}
+		else if (result instanceof AcpSchema.ConfigOptionUpdate) {
+			AcpSchema.ConfigOptionUpdate u = (AcpSchema.ConfigOptionUpdate) result;
+			if (hasBoolean(u.configOptions())) {
+				return new AcpSchema.ConfigOptionUpdate(u.sessionUpdate(), withoutBooleans(u.configOptions()),
+						u.meta());
+			}
+		}
+		return result;
+	}
+
+	private static boolean hasBoolean(@Nullable List<AcpSchema.SessionConfigOption> options) {
+		return options != null && options.stream().anyMatch(AcpSchema.SessionConfigBoolean.class::isInstance);
+	}
+
+	private static List<AcpSchema.SessionConfigOption> withoutBooleans(
+			@Nullable List<AcpSchema.SessionConfigOption> options) {
+		if (options == null) {
+			return Collections.emptyList();
+		}
+		List<AcpSchema.SessionConfigOption> kept = new java.util.ArrayList<>(options.size());
+		for (AcpSchema.SessionConfigOption option : options) {
+			if (option instanceof AcpSchema.SessionConfigBoolean) {
+				AcpSchema.SessionConfigBoolean bool = (AcpSchema.SessionConfigBoolean) option;
+				logger.warn("Omitting boolean session config option '{}': the client did not advertise "
+						+ "session.configOptions.boolean (ACP v1, session config options)", bool.id());
+			}
+			else {
+				kept.add(option);
+			}
+		}
+		return Collections.unmodifiableList(new ArrayList<>(kept));
+	}
+
+	/**
+	 * Calls a prompt handler with its cancellation signal started, so its context sees it,
+	 * and signals it when the handler's subscription is cancelled: by {@code $/cancel_request},
+	 * a prompt deadline, or the session closing. {@code session/cancel} signals it through
+	 * {@link #signalCancel}.
+	 */
+	private <T> Mono<Object> handlePrompt(AgentHandlers.Request<T> registration, T request, String sessionId) {
+		PromptCancellations.Signal signal = promptCancellations.start(sessionId);
+		Mono<?> handled;
+		try {
+			handled = identity.scoped(registration.handler().handle(request, this));
+		}
+		catch (RuntimeException | Error ex) {
+			promptCancellations.end(sessionId, signal);
+			throw ex;
+		}
+		return handled.cast(Object.class)
+			.doOnCancel(signal::cancel)
+			.doFinally(ignored -> promptCancellations.end(sessionId, signal));
+	}
+
+	/**
+	 * Handles {@code session/cancel}: signals the session's running prompt, then calls the
+	 * registered cancel handler, if any.
+	 */
+	private AcpAgentSession.NotificationHandler signalCancel(AcpAgentSession.@Nullable NotificationHandler registered) {
+		return params -> {
+			AcpSchema.CancelNotification cancel = transport.unmarshalParams(params,
+					new TypeRef<AcpSchema.CancelNotification>() {
+					});
+			promptCancellations.cancel(cancel.sessionId());
+			return (registered != null) ? registered.handle(params) : Mono.empty();
+		};
+	}
+
+	/**
+	 * The cancellation signal of the prompt running on {@code sessionId}; one that never
+	 * fires when there is none (a context built outside a running prompt).
+	 */
+	PromptCancellations.Signal promptSignal(String sessionId) {
+		PromptCancellations.Signal signal = promptCancellations.current(sessionId);
+		return (signal != null) ? signal : new PromptCancellations.Signal();
+	}
+
+	/**
+	 * Whether the prompt running on {@code sessionId} has been answered; always false when no
+	 * prompt is running (a context built outside a running prompt).
+	 */
+	BooleanSupplier promptAnswered(String sessionId) {
+		AcpAgentSession current = this.session;
+		return (current != null) ? current.promptAnswered(sessionId) : () -> false;
+	}
+
+	private <T> AcpAgentSession.NotificationHandler sessionHandler(AgentHandlers.Notification<T> registration) {
+		return params -> identity.scoped(registration.handler()
+			.handle(transport.unmarshalParams(params, registration.notificationType()), this));
+	}
+
+	/**
+	 * Captures what the client offered in its initialize request, before the initialize
+	 * handler runs, so the capability checks below see it.
+	 */
+	private void recordClientCapabilities(Object request) {
+		if (request instanceof AcpSchema.InitializeRequest) {
+			AcpSchema.InitializeRequest initialize = (AcpSchema.InitializeRequest) request;
+			NegotiatedCapabilities caps = NegotiatedCapabilities.fromClient(initialize.clientCapabilities());
+			clientCapabilities.set(caps);
+			logger.debug("Negotiated client capabilities: {}", caps);
+		}
 	}
 
 	@Override
@@ -330,144 +287,201 @@ class DefaultAcpAsyncAgent implements AcpAsyncAgent {
 	}
 
 	@Override
-	public NegotiatedCapabilities getClientCapabilities() {
+	public @Nullable NegotiatedCapabilities getClientCapabilities() {
 		return clientCapabilities.get();
 	}
 
 	@Override
 	public Mono<Void> sendSessionUpdate(String sessionId, AcpSchema.SessionUpdate update) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		AcpSchema.SessionNotification notification = new AcpSchema.SessionNotification(sessionId, update);
-		return session.sendNotification(AcpSchema.METHOD_SESSION_UPDATE, notification);
+		AcpSchema.SessionUpdate sent = (AcpSchema.SessionUpdate) withoutBooleanOptionsUnlessAdvertised(update);
+		return sendNotification(AcpSchema.METHOD_SESSION_UPDATE, new AcpSchema.SessionNotification(sessionId, sent));
 	}
 
 	@Override
 	public Mono<AcpSchema.RequestPermissionResponse> requestPermission(AcpSchema.RequestPermissionRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_SESSION_REQUEST_PERMISSION, request,
+		return sendRequest(AcpSchema.METHOD_SESSION_REQUEST_PERMISSION, request,
 				new TypeRef<AcpSchema.RequestPermissionResponse>() {
-				});
+				}, caps -> true, AcpSchema.METHOD_SESSION_REQUEST_PERMISSION, this.userResponseTimeout);
+	}
+
+	@Override
+	public Mono<Attributed<AcpSchema.RequestPermissionResponse>> requestPermissionAttributed(
+			AcpSchema.RequestPermissionRequest request) {
+		return sendRequestAttributed(AcpSchema.METHOD_SESSION_REQUEST_PERMISSION, request,
+				new TypeRef<AcpSchema.RequestPermissionResponse>() {
+				}, caps -> true, AcpSchema.METHOD_SESSION_REQUEST_PERMISSION);
 	}
 
 	@Override
 	public Mono<AcpSchema.ReadTextFileResponse> readTextFile(AcpSchema.ReadTextFileRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		// Validate client supports file reading
-		NegotiatedCapabilities caps = clientCapabilities.get();
-		if (caps != null && !caps.supportsReadTextFile()) {
-			return Mono.error(new AcpCapabilityException("fs.readTextFile"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_FS_READ_TEXT_FILE, request,
-				new TypeRef<AcpSchema.ReadTextFileResponse>() {
-				});
+		return sendRequest(AcpSchema.METHOD_FS_READ_TEXT_FILE, request, new TypeRef<AcpSchema.ReadTextFileResponse>() {
+		}, NegotiatedCapabilities::supportsReadTextFile, "fs.readTextFile");
 	}
 
 	@Override
 	public Mono<AcpSchema.WriteTextFileResponse> writeTextFile(AcpSchema.WriteTextFileRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		// Validate client supports file writing
-		NegotiatedCapabilities caps = clientCapabilities.get();
-		if (caps != null && !caps.supportsWriteTextFile()) {
-			return Mono.error(new AcpCapabilityException("fs.writeTextFile"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_FS_WRITE_TEXT_FILE, request,
+		return sendRequest(AcpSchema.METHOD_FS_WRITE_TEXT_FILE, request,
 				new TypeRef<AcpSchema.WriteTextFileResponse>() {
-				});
+				}, NegotiatedCapabilities::supportsWriteTextFile, "fs.writeTextFile");
 	}
 
 	@Override
 	public Mono<AcpSchema.CreateTerminalResponse> createTerminal(AcpSchema.CreateTerminalRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		// Validate client supports terminal
-		NegotiatedCapabilities caps = clientCapabilities.get();
-		if (caps != null && !caps.supportsTerminal()) {
-			return Mono.error(new AcpCapabilityException("terminal"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_TERMINAL_CREATE, request,
-				new TypeRef<AcpSchema.CreateTerminalResponse>() {
-				});
+		return sendRequest(AcpSchema.METHOD_TERMINAL_CREATE, request, new TypeRef<AcpSchema.CreateTerminalResponse>() {
+		}, NegotiatedCapabilities::supportsTerminal, "terminal");
 	}
 
 	@Override
 	public Mono<AcpSchema.TerminalOutputResponse> getTerminalOutput(AcpSchema.TerminalOutputRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_TERMINAL_OUTPUT, request,
-				new TypeRef<AcpSchema.TerminalOutputResponse>() {
-				});
+		return sendRequest(AcpSchema.METHOD_TERMINAL_OUTPUT, request, new TypeRef<AcpSchema.TerminalOutputResponse>() {
+		}, NegotiatedCapabilities::supportsTerminal, "terminal");
 	}
 
 	@Override
 	public Mono<AcpSchema.ReleaseTerminalResponse> releaseTerminal(AcpSchema.ReleaseTerminalRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_TERMINAL_RELEASE, request,
+		return sendRequest(AcpSchema.METHOD_TERMINAL_RELEASE, request,
 				new TypeRef<AcpSchema.ReleaseTerminalResponse>() {
-				});
+				}, NegotiatedCapabilities::supportsTerminal, "terminal");
 	}
 
 	@Override
 	public Mono<AcpSchema.WaitForTerminalExitResponse> waitForTerminalExit(
 			AcpSchema.WaitForTerminalExitRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_TERMINAL_WAIT_FOR_EXIT, request,
+		return sendRequest(AcpSchema.METHOD_TERMINAL_WAIT_FOR_EXIT, request,
 				new TypeRef<AcpSchema.WaitForTerminalExitResponse>() {
-				});
+				}, NegotiatedCapabilities::supportsTerminal, "terminal");
 	}
 
 	@Override
 	public Mono<AcpSchema.KillTerminalCommandResponse> killTerminal(AcpSchema.KillTerminalCommandRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
-		}
-		return session.sendRequest(AcpSchema.METHOD_TERMINAL_KILL, request,
+		return sendRequest(AcpSchema.METHOD_TERMINAL_KILL, request,
 				new TypeRef<AcpSchema.KillTerminalCommandResponse>() {
-				});
+				}, NegotiatedCapabilities::supportsTerminal, "terminal");
 	}
 
 	@Override
 	public Mono<AcpSchema.CreateElicitationResponse> createElicitation(
 			AcpSchema.CreateElicitationRequest request) {
-		if (session == null) {
-			return Mono.error(new IllegalStateException("Agent not started"));
+		switch (request.mode()) {
+			case AcpSchema.CreateElicitationRequest.MODE_FORM:
+				return sendRequest(AcpSchema.METHOD_ELICITATION_CREATE, request, ELICITATION_RESPONSE,
+						NegotiatedCapabilities::supportsElicitationForm, "elicitation.form", this.userResponseTimeout);
+			case AcpSchema.CreateElicitationRequest.MODE_URL:
+				return sendRequest(AcpSchema.METHOD_ELICITATION_CREATE, request, ELICITATION_RESPONSE,
+						NegotiatedCapabilities::supportsElicitationUrl, "elicitation.url", this.userResponseTimeout);
+			// A mode this SDK does not know: the client can only have advertised it in a
+			// capability this SDK does not model, so only elicitation itself is checked.
+			default:
+				return sendRequest(AcpSchema.METHOD_ELICITATION_CREATE, request, ELICITATION_RESPONSE,
+						NegotiatedCapabilities::supportsElicitation, "elicitation", this.userResponseTimeout);
 		}
-		NegotiatedCapabilities caps = clientCapabilities.get();
-		if (caps != null && !caps.supportsElicitation()) {
-			return Mono.error(new AcpCapabilityException("elicitation"));
+	}
+
+	private static final TypeRef<AcpSchema.CreateElicitationResponse> ELICITATION_RESPONSE = new TypeRef<AcpSchema.CreateElicitationResponse>() {
+	};
+
+	@Override
+	public Mono<Attributed<AcpSchema.CreateElicitationResponse>> createElicitationAttributed(
+			AcpSchema.CreateElicitationRequest request) {
+		switch (request.mode()) {
+			case AcpSchema.CreateElicitationRequest.MODE_FORM:
+				return sendRequestAttributed(AcpSchema.METHOD_ELICITATION_CREATE, request, ELICITATION_RESPONSE,
+						NegotiatedCapabilities::supportsElicitationForm, "elicitation.form");
+			case AcpSchema.CreateElicitationRequest.MODE_URL:
+				return sendRequestAttributed(AcpSchema.METHOD_ELICITATION_CREATE, request, ELICITATION_RESPONSE,
+						NegotiatedCapabilities::supportsElicitationUrl, "elicitation.url");
+			default:
+				return sendRequestAttributed(AcpSchema.METHOD_ELICITATION_CREATE, request, ELICITATION_RESPONSE,
+						NegotiatedCapabilities::supportsElicitation, "elicitation");
 		}
-		return session.sendRequest(AcpSchema.METHOD_ELICITATION_CREATE, request,
-				new TypeRef<AcpSchema.CreateElicitationResponse>() {
-				});
 	}
 
 	@Override
 	public Mono<Void> completeElicitation(AcpSchema.CompleteElicitationNotification notification) {
-		if (session == null) {
+		return sendNotification(AcpSchema.METHOD_ELICITATION_COMPLETE, notification);
+	}
+
+	@Override
+	public <T> Mono<T> sendExtRequest(String method, Object params, TypeRef<T> resultType) {
+		ExtensionMethods.requireExtension(method);
+		Assert.notNull(params, "Params must not be null");
+		Assert.notNull(resultType, "Result type must not be null");
+		return sendRequest(method, params, resultType);
+	}
+
+	@Override
+	public Mono<Object> sendExtRequest(String method, Object params) {
+		return sendExtRequest(method, params, AgentHandlers.RAW_PARAMS);
+	}
+
+	@Override
+	public Mono<Void> sendExtNotification(String method, Object params) {
+		ExtensionMethods.requireExtension(method);
+		Assert.notNull(params, "Params must not be null");
+		return sendNotification(method, params);
+	}
+
+	private <T> Mono<T> sendRequest(String method, Object request, TypeRef<T> responseType) {
+		return sendRequest(method, request, responseType, caps -> true, method);
+	}
+
+	/** As below, waiting at most the request timeout: a request a machine answers. */
+	private <T> Mono<T> sendRequest(String method, Object request, TypeRef<T> responseType,
+			Predicate<NegotiatedCapabilities> clientSupports, String capability) {
+		return sendRequest(method, request, responseType, clientSupports, capability, this.requestTimeout);
+	}
+
+	/**
+	 * Sends a request to the client, unless the agent is not started or the client said
+	 * during initialization that it does not support the capability the request needs.
+	 * Before initialization nothing is known, and the request is sent. The answer is awaited
+	 * at most {@code timeout}, or without a limit when it is null.
+	 */
+	private <T> Mono<T> sendRequest(String method, Object request, TypeRef<T> responseType,
+			Predicate<NegotiatedCapabilities> clientSupports, String capability, @Nullable Duration timeout) {
+		AcpAgentSession current = this.session;
+		if (current == null) {
 			return Mono.error(new IllegalStateException("Agent not started"));
 		}
-		return session.sendNotification(AcpSchema.METHOD_ELICITATION_COMPLETE, notification);
+		NegotiatedCapabilities caps = clientCapabilities.get();
+		if (caps != null && !clientSupports.test(caps)) {
+			return Mono.error(new AcpCapabilityException(capability));
+		}
+		return current.sendRequest(method, request, responseType, timeout);
+	}
+
+	/**
+	 * Sends a request that waits for the user, with the user response timeout, and emits the answer
+	 * with who gave it.
+	 */
+	private <T> Mono<Attributed<T>> sendRequestAttributed(String method, Object request, TypeRef<T> responseType,
+			Predicate<NegotiatedCapabilities> clientSupports, String capability) {
+		AcpAgentSession current = this.session;
+		if (current == null) {
+			return Mono.error(new IllegalStateException("Agent not started"));
+		}
+		NegotiatedCapabilities caps = clientCapabilities.get();
+		if (caps != null && !clientSupports.test(caps)) {
+			return Mono.error(new AcpCapabilityException(capability));
+		}
+		return current.sendRequestAttributed(method, request, responseType, this.userResponseTimeout);
+	}
+
+	private Mono<Void> sendNotification(String method, Object notification) {
+		AcpAgentSession current = this.session;
+		if (current == null) {
+			return Mono.error(new IllegalStateException("Agent not started"));
+		}
+		return current.sendNotification(method, notification);
 	}
 
 	@Override
 	public Mono<Void> closeGracefully() {
 		return Mono.defer(() -> {
 			logger.info("Closing ACP async agent gracefully");
-			if (session != null) {
-				return session.closeGracefully();
+			AcpAgentSession current = this.session;
+			if (current != null) {
+				return current.closeGracefully();
 			}
 			return Mono.empty();
 		});
@@ -476,8 +490,9 @@ class DefaultAcpAsyncAgent implements AcpAsyncAgent {
 	@Override
 	public void close() {
 		logger.info("Closing ACP async agent");
-		if (session != null) {
-			session.close();
+		AcpAgentSession current = this.session;
+		if (current != null) {
+			current.close();
 		}
 	}
 

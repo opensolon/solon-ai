@@ -4,8 +4,9 @@
 
 package com.agentclientprotocol.sdk.agent.support.resolver;
 
-import com.agentclientprotocol.sdk.agent.support.AcpInvocationContext;
-import com.agentclientprotocol.sdk.agent.support.AcpMethodParameter;
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
+import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ListProvidersRequest;
 
 /**
@@ -14,6 +15,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ListProvidersRequest;
  * @author Mark Pollack
  * @since 0.13.0
  */
+@UnstableAcpApi
 public class ListProvidersRequestResolver implements ArgumentResolver {
 
 	@Override
@@ -28,7 +30,7 @@ public class ListProvidersRequestResolver implements ArgumentResolver {
 			return request;
 		}
 		throw new ArgumentResolutionException(
-				"Expected ListProvidersRequest but got: " + (request != null ? request.getClass().getName() : "null"));
+				"Expected ListProvidersRequest but got: " + request.getClass().getName());
 	}
 
 }

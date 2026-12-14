@@ -33,13 +33,16 @@
         <module>../../solon-ai-talents/solon-ai-talent-gateway</module>
         <module>../../solon-ai-talents/solon-ai-talent-text2sql</module>
 
-        <!-- 稳定 -->
-        <module>../../acp-agent-support</module>
+
         <module>../../acp-annotations</module>
         <module>../../acp-core</module>
+        <module>../../acp-json-jackson2</module>
+        <module>../../acp-agent-support</module>
 
         <module>../../mcp-core</module>
         <module>../../mcp-json-jackson2</module>
+
+        <!-- 稳定 -->
 
         <module>../../solon-ai</module>
         <module>../../solon-ai-testkit</module>

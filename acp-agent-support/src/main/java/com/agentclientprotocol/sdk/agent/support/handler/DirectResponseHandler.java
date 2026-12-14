@@ -4,8 +4,13 @@
 
 package com.agentclientprotocol.sdk.agent.support.handler;
 
-import com.agentclientprotocol.sdk.agent.support.AcpInvocationContext;
-import com.agentclientprotocol.sdk.agent.support.AcpMethodParameter;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
+import com.agentclientprotocol.sdk.spec.AcpSchema.AuthenticateResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.CloseSessionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.DeleteSessionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.DisableProviderResponse;
@@ -21,44 +26,45 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ResumeSessionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.SetProviderResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.SetSessionConfigOptionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.SetSessionModeResponse;
-import com.agentclientprotocol.sdk.spec.AcpSchema.SetSessionModelResponse;
+import org.jspecify.annotations.Nullable;
 
 /**
- * Handles direct protocol response types that need no conversion.
+ * Handles a return value that is already an ACP response, such as an {@link InitializeResponse},
+ * {@link NewSessionResponse}, {@link LoadSessionResponse}, {@link PromptResponse} or
+ * {@link SetSessionModeResponse}: it passes the value through unchanged, as the response sent to
+ * the client. It applies when the declared return type is the response type of any ACP method that
+ * a handler annotation serves, the other session, auth and provider responses included. It is one
+ * of the built-in {@link ReturnValueHandler}s that
+ * {@link com.agentclientprotocol.sdk.agent.support.AcpAgentSupport AcpAgentSupport} registers by
+ * default, so an application never creates or registers it: the method declares the return type.
  *
- * <p>Supports {@link InitializeResponse}, {@link NewSessionResponse},
- * {@link LoadSessionResponse}, {@link PromptResponse}, {@link SetSessionModeResponse},
- * and {@link SetSessionModelResponse}.
+ * <p>It works as {@link AsyncValueHandler} does, for a value that needs no waiting, and is asked
+ * first. Building the agent rejects a method declared to return the response of another method,
+ * such as a {@code NewSessionResponse} from a {@code @Prompt} method, and a {@code null} value
+ * produces no response, which is answered with an internal error ({@code -32603}). An
+ * {@code @ExtRequest} method that returns one of these types has it sent as its result.
  *
  * @author Mark Pollack
- * @since 1.0.0
  */
 public class DirectResponseHandler implements ReturnValueHandler {
 
+	/** The response types of the ACP methods an annotated handler can serve. */
+	private static final List<Class<?>> RESPONSE_TYPES = Collections.unmodifiableList(Arrays.asList(
+			InitializeResponse.class, AuthenticateResponse.class, LogoutResponse.class, NewSessionResponse.class,
+			LoadSessionResponse.class, PromptResponse.class, SetSessionModeResponse.class, ListSessionsResponse.class,
+			CloseSessionResponse.class, DeleteSessionResponse.class, ResumeSessionResponse.class,
+			ForkSessionResponse.class, SetSessionConfigOptionResponse.class, ListProvidersResponse.class,
+			SetProviderResponse.class, DisableProviderResponse.class));
+
 	@Override
-	@SuppressWarnings("removal") // recognizes the deprecated-for-removal SetSessionModelResponse
 	public boolean supportsReturnType(AcpMethodParameter returnType) {
 		Class<?> type = returnType.getParameterType();
-		return InitializeResponse.class.isAssignableFrom(type)
-				|| LogoutResponse.class.isAssignableFrom(type)
-				|| NewSessionResponse.class.isAssignableFrom(type)
-				|| LoadSessionResponse.class.isAssignableFrom(type)
-				|| PromptResponse.class.isAssignableFrom(type)
-				|| SetSessionModeResponse.class.isAssignableFrom(type)
-				|| SetSessionModelResponse.class.isAssignableFrom(type)
-				|| ListSessionsResponse.class.isAssignableFrom(type)
-				|| CloseSessionResponse.class.isAssignableFrom(type)
-				|| DeleteSessionResponse.class.isAssignableFrom(type)
-				|| ResumeSessionResponse.class.isAssignableFrom(type)
-				|| ForkSessionResponse.class.isAssignableFrom(type)
-				|| SetSessionConfigOptionResponse.class.isAssignableFrom(type)
-				|| ListProvidersResponse.class.isAssignableFrom(type)
-				|| SetProviderResponse.class.isAssignableFrom(type)
-				|| DisableProviderResponse.class.isAssignableFrom(type);
+		return RESPONSE_TYPES.stream().anyMatch(responseType -> responseType.isAssignableFrom(type));
 	}
 
 	@Override
-	public Object handleReturnValue(Object returnValue, AcpMethodParameter returnType, AcpInvocationContext context) {
+	public @Nullable Object handleReturnValue(@Nullable Object returnValue, AcpMethodParameter returnType,
+			AcpInvocationContext context) {
 		// Direct passthrough - no conversion needed
 		return returnValue;
 	}

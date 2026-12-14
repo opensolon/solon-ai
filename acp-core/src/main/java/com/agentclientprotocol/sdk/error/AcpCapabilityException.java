@@ -5,39 +5,59 @@
 package com.agentclientprotocol.sdk.error;
 
 /**
- * Exception thrown when attempting to use a capability that the peer does not support.
+ * Thrown when a call needs a capability the peer did not advertise in the {@code initialize}
+ * exchange, so the SDK refuses it without sending anything. ACP lets a side call an optional method
+ * only when the other side advertised it; check
+ * {@link com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities} first to avoid it.
+ * {@link #getCapability()} names the missing capability.
  *
- * <p>
- * This exception is thrown during capability negotiation when:
+ * <p>Where the SDK raises it:
  * <ul>
- * <li>An agent tries to call {@code fs/read_text_file} but the client didn't advertise
- * {@code fs.readTextFile} capability</li>
- * <li>An agent tries to use terminal features but the client didn't advertise
- * {@code terminal} capability</li>
- * <li>A client tries to send image content but the agent didn't advertise
- * {@code promptCapabilities.image} capability</li>
+ * <li>On a client, the calls the agent must advertise: {@code loadSession}, {@code listSessions},
+ * {@code closeSession}, {@code deleteSession}, {@code resumeSession}, {@code logout} and the
+ * unstable fork and provider calls. The capabilities are {@code loadSession},
+ * {@code sessionCapabilities.list} and its siblings, and {@code auth.logout}. Also a
+ * {@code session/new}, {@code session/load}, {@code session/resume} or {@code session/fork} that
+ * names additional directories, which needs {@code sessionCapabilities.additionalDirectories}.</li>
+ * <li>On an agent, the requests to the client the client must advertise: reading and writing files
+ * ({@code fs.readTextFile}, {@code fs.writeTextFile}), terminals ({@code terminal}) and elicitation
+ * ({@code elicitation.form} or {@code elicitation.url} for the mode asked). Before the client's
+ * {@code initialize} has arrived nothing is known, and the agent sends the request.</li>
+ * <li>The {@code requireX()} methods of {@code NegotiatedCapabilities}.</li>
  * </ul>
  *
- * <p>
- * Example usage:
+ * <p>On the asynchronous API the call's {@code Mono} fails with it; the sync API throws it. The SDK
+ * does not check prompt content against {@code promptCapabilities}.
+ *
+ * <p>It is the caller's failure and is never sent. The one case where a peer must answer a request
+ * for a capability that was not advertised is ACP's: a client asked for an elicitation in a mode
+ * it did not declare answers {@code -32602} (invalid params), which the SDK's client does. A
+ * handler with a similar case throws an {@link AcpProtocolException} with
+ * {@link AcpErrorCodes#INVALID_PARAMS}.
+ *
+ * <p>Example:
  * <pre>{@code
  * try {
- *     agent.readTextFile(request);
- * } catch (AcpCapabilityException e) {
- *     logger.warn("Client doesn't support file reading: {}", e.getCapability());
+ *     client.loadSession(new AcpSchema.LoadSessionRequest(sessionId, "/workspace", List.of()));
+ * }
+ * catch (AcpCapabilityException e) {
+ *     client.newSession(new AcpSchema.NewSessionRequest("/workspace", List.of()));
  * }
  * }</pre>
  *
  * @author Mark Pollack
- * @see AcpErrorCodes#CAPABILITY_NOT_SUPPORTED
+ * @see com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities
  */
 public class AcpCapabilityException extends AcpException {
 
+	/** The missing capability, as its path in the ACP capabilities. */
 	private final String capability;
 
 	/**
-	 * Constructs a new capability exception for the specified capability.
-	 * @param capability the capability that is not supported (e.g., "fs.readTextFile")
+	 * Creates the exception for a capability, with the message
+	 * {@code "Capability not supported by peer: <capability>"}.
+	 * @param capability the missing capability, as its path in the ACP capabilities, such as
+	 * {@code "fs.readTextFile"}
 	 */
 	public AcpCapabilityException(String capability) {
 		super(formatMessage(capability));
@@ -45,9 +65,9 @@ public class AcpCapabilityException extends AcpException {
 	}
 
 	/**
-	 * Constructs a new capability exception with a custom message.
-	 * @param capability the capability that is not supported
-	 * @param message a custom error message
+	 * Creates the exception for a capability, with a message of your own.
+	 * @param capability the missing capability, as its path in the ACP capabilities
+	 * @param message the message
 	 */
 	public AcpCapabilityException(String capability, String message) {
 		super(message);
@@ -55,19 +75,12 @@ public class AcpCapabilityException extends AcpException {
 	}
 
 	/**
-	 * Returns the name of the unsupported capability.
-	 * @return the capability name (e.g., "fs.readTextFile", "terminal")
+	 * Returns the missing capability, as its path in the ACP capabilities.
+	 * @return the capability, such as {@code "fs.readTextFile"}, {@code "sessionCapabilities.list"}
+	 * or {@code "elicitation.form"}
 	 */
 	public String getCapability() {
 		return capability;
-	}
-
-	/**
-	 * Converts this exception to a JSON-RPC protocol exception.
-	 * @return an AcpProtocolException with the appropriate error code
-	 */
-	public AcpProtocolException toProtocolException() {
-		return new AcpProtocolException(AcpErrorCodes.CAPABILITY_NOT_SUPPORTED, getMessage(), capability);
 	}
 
 	private static String formatMessage(String capability) {

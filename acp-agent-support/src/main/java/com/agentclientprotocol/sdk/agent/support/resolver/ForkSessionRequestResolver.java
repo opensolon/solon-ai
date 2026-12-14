@@ -4,8 +4,9 @@
 
 package com.agentclientprotocol.sdk.agent.support.resolver;
 
-import com.agentclientprotocol.sdk.agent.support.AcpInvocationContext;
-import com.agentclientprotocol.sdk.agent.support.AcpMethodParameter;
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
+import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ForkSessionRequest;
 
 /**
@@ -14,6 +15,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ForkSessionRequest;
  * @author Mark Pollack
  * @since 0.12.0
  */
+@UnstableAcpApi
 public class ForkSessionRequestResolver implements ArgumentResolver {
 
 	@Override
@@ -28,7 +30,7 @@ public class ForkSessionRequestResolver implements ArgumentResolver {
 			return request;
 		}
 		throw new ArgumentResolutionException(
-				"Expected ForkSessionRequest but got: " + (request != null ? request.getClass().getName() : "null"));
+				"Expected ForkSessionRequest but got: " + request.getClass().getName());
 	}
 
 }

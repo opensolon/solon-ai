@@ -5,45 +5,67 @@
 package com.agentclientprotocol.sdk.agent;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
 /**
- * Context provided to prompt handlers for accessing agent capabilities.
+ * A prompt handler's way back to the client during one prompt turn: the session ID, session
+ * updates, and the requests an agent sends the client (files, terminals, permission and
+ * elicitation). Every {@link AcpAgent.PromptHandler} receives one with each {@code session/prompt},
+ * and every call returns a Reactor {@code Mono}. Handlers on the synchronous builder receive a
+ * {@link SyncPromptContext} instead, whose calls block.
  *
- * <p>
- * This interface provides prompt handlers with everything they need to:
- * <ul>
- * <li>Send session updates back to the client</li>
- * <li>Request file operations from the client</li>
- * <li>Request permissions from the client</li>
- * <li>Create and manage terminals</li>
- * <li>Query client capabilities</li>
- * </ul>
+ * <p>It has two levels. The context itself holds the convenience calls, which fill in the
+ * session ID for you: {@link #sendMessage(String)} and {@link #sendThought(String)} send text
+ * chunks and {@link #sendSessionUpdate} any session update, {@link #readFile(String)} and
+ * {@link #writeFile(String, String)} wrap the file requests, {@link #askPermission(String)} and
+ * {@link #askChoice(String, String...)} wrap a permission request, and {@link #execute(Command)}
+ * runs a command in a client terminal from creation to release. One step down,
+ * {@link #client()} holds the protocol calls ({@code readTextFile}, {@code createTerminal},
+ * {@code requestPermission}, {@code createElicitation} and the rest), which take ACP request
+ * records and return the client's answers.
  *
- * <p>
- * This follows the MCP SDK's "Exchange" pattern where handlers receive
- * a context object with all necessary capabilities, eliminating the need
- * for external references to the agent instance.
- *
- * <p>
- * Example usage:
  * <pre>{@code
- * agent.promptHandler((request, context) -> {
- *     // Send an update
- *     context.sendUpdate(sessionId, update);
- *
- *     // Read a file (if client supports it)
- *     if (context.getClientCapabilities().supportsReadTextFile()) {
- *         var content = context.readTextFile(new ReadTextFileRequest(...)).block();
- *     }
- *
- *     // Request permission
- *     var permission = context.requestPermission(new RequestPermissionRequest(...));
- *
- *     return Mono.just(new PromptResponse(StopReason.END_TURN));
- * });
+ * AcpAgent.async(transport)
+ *     .promptHandler((request, context) -> context.sendThought("Reading the build file")
+ *         .then(context.readFile("/workspace/pom.xml"))
+ *         .flatMap(pom -> context.sendMessage("The build file has " + pom.length() + " chars"))
+ *         .thenReturn(AcpSchema.PromptResponse.endTurn()))
+ *     .build();
  * }</pre>
+ *
+ * <p>Calls go through the agent ({@link AcpAsyncAgent}) and behave as its calls do. Nothing is sent
+ * until the {@code Mono} is subscribed. Once the client has initialized, a call that needs a
+ * capability the client did not advertise (reading or writing files, any terminal method, an
+ * elicitation mode) fails with {@link com.agentclientprotocol.sdk.error.AcpCapabilityException}
+ * without being sent; check {@link #getClientCapabilities()} first. An error answer fails the
+ * {@code Mono} with {@link com.agentclientprotocol.sdk.spec.AcpError}, and no answer within the
+ * agent's request timeout (for a permission or elicitation request, its
+ * {@code userResponseTimeout} when set) fails it with a {@link java.util.concurrent.TimeoutException} (the
+ * blocking {@link SyncPromptContext} throws an
+ * {@link com.agentclientprotocol.sdk.error.AcpTimeoutException} wrapping it instead). When the
+ * SDK cancels the handler (after the cancel grace period, or for a {@code $/cancel_request}), it
+ * disposes the handler's {@code Mono}: requests still waiting inside it are cancelled, and the
+ * client is sent a {@code $/cancel_request} for each. Once the prompt has been answered, its
+ * updates are dropped (see {@link #sendSessionUpdate}); its other calls are not checked against the
+ * turn. Its methods may be called from several threads at once.
+ *
+ * <p><b>The turn's caller.</b> When the prompt request names its caller in {@code _meta} (an
+ * {@link com.agentclientprotocol.sdk.spec.AcpCaller}, read with
+ * {@code AcpCaller.fromMeta(request.meta())}), the requests of the turn that wait for a person
+ * carry that caller on to the client: every permission request ({@link #askPermission(String)},
+ * {@link #askChoice(String, String...)} and {@code client().requestPermission}) and every
+ * elicitation ({@code client().createElicitation}) gets it in its {@code _meta}, unless the request
+ * already has an entry under {@link com.agentclientprotocol.sdk.spec.AcpCaller#META_KEY}. The other
+ * requests (files, terminals, extension methods) are sent as given. The person who answers may be
+ * someone else: read the answerer from the response's own {@code _meta}
+ * ({@code AcpCaller.fromMeta(response.meta())}), which the SDK never fills in.
+ *
+ * <p>Implementations: the SDK supplies the context handlers receive; implement this interface only
+ * for test doubles.
  *
  * @author Mark Pollack
  * @since 0.9.1
@@ -57,229 +79,255 @@ public interface PromptContext {
 	// ========================================================================
 
 	/**
-	 * Sends a session update notification to the client.
-	 * Used for streaming updates during prompt processing.
-	 * @param sessionId The session ID
-	 * @param update The session update to send
-	 * @return A Mono that completes when the notification is sent
+	 * Sends a {@code session/update} notification to the client, carrying one
+	 * {@link AcpSchema.SessionUpdate}: a message or thought chunk, a tool call or its update, a
+	 * plan, and so on, for this prompt's session ({@link #getSessionId()}). The Java client hands a
+	 * turn's updates to its update handlers in order, before the prompt's answer. Once the prompt has
+	 * been answered, by the handler or by the SDK when a prompt deadline passed, the SDK's context
+	 * drops further updates (logged at DEBUG) and the {@code Mono} completes empty: ACP requires a
+	 * prompt's updates to precede its answer. To update another
+	 * session, use {@link AcpAsyncAgent#sendSessionUpdate(String, AcpSchema.SessionUpdate)}.
+	 * @param update the update
+	 * @return a {@code Mono} that completes when the notification has been handed to the transport
 	 */
-	Mono<Void> sendUpdate(String sessionId, AcpSchema.SessionUpdate update);
+	Mono<Void> sendSessionUpdate(AcpSchema.SessionUpdate update);
 
 	// ========================================================================
-	// File System Operations
-	// ========================================================================
-
-	/**
-	 * Requests the client to read a text file.
-	 * @param request The read file request
-	 * @return A Mono containing the file content
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support file reading
-	 */
-	Mono<AcpSchema.ReadTextFileResponse> readTextFile(AcpSchema.ReadTextFileRequest request);
-
-	/**
-	 * Requests the client to write a text file.
-	 * @param request The write file request
-	 * @return A Mono that completes when the file is written
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support file writing
-	 */
-	Mono<AcpSchema.WriteTextFileResponse> writeTextFile(AcpSchema.WriteTextFileRequest request);
-
-	// ========================================================================
-	// Permission Requests
+	// Protocol Layer
 	// ========================================================================
 
 	/**
-	 * Requests permission from the client for a sensitive operation.
-	 * @param request The permission request
-	 * @return A Mono containing the permission response
+	 * Returns the raw ACP requests to the client, for what the convenience calls on this context
+	 * do not cover: {@code fs/read_text_file} and {@code fs/write_text_file} with the request
+	 * records, {@code session/request_permission} for a tool call the agent announced itself, the
+	 * five {@code terminal/*} methods one by one, and elicitation. The calls behave as this
+	 * context's do, and are cancelled with the prompt handler.
+	 * @return the client's protocol calls for this prompt
 	 */
-	Mono<AcpSchema.RequestPermissionResponse> requestPermission(AcpSchema.RequestPermissionRequest request);
-
-	// ========================================================================
-	// Terminal Operations
-	// ========================================================================
-
-	/**
-	 * Requests the client to create a terminal.
-	 * @param request The create terminal request
-	 * @return A Mono containing the terminal ID
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support terminals
-	 */
-	Mono<AcpSchema.CreateTerminalResponse> createTerminal(AcpSchema.CreateTerminalRequest request);
-
-	/**
-	 * Requests terminal output from the client.
-	 * @param request The terminal output request
-	 * @return A Mono containing the terminal output
-	 */
-	Mono<AcpSchema.TerminalOutputResponse> getTerminalOutput(AcpSchema.TerminalOutputRequest request);
-
-	/**
-	 * Requests the client to release a terminal.
-	 * @param request The release terminal request
-	 * @return A Mono that completes when the terminal is released
-	 */
-	Mono<AcpSchema.ReleaseTerminalResponse> releaseTerminal(AcpSchema.ReleaseTerminalRequest request);
-
-	/**
-	 * Waits for a terminal to exit.
-	 * @param request The wait for exit request
-	 * @return A Mono containing the exit status
-	 */
-	Mono<AcpSchema.WaitForTerminalExitResponse> waitForTerminalExit(AcpSchema.WaitForTerminalExitRequest request);
-
-	/**
-	 * Requests the client to kill a terminal.
-	 * @param request The kill terminal request
-	 * @return A Mono that completes when the terminal is killed
-	 */
-	Mono<AcpSchema.KillTerminalCommandResponse> killTerminal(AcpSchema.KillTerminalCommandRequest request);
-
-	// ========================================================================
-	// Elicitation
-	// ========================================================================
-
-	/**
-	 * Requests structured user input from the client via a form or URL.
-	 * @param request The elicitation request
-	 * @return A Mono containing the user's response
-	 */
-	Mono<AcpSchema.CreateElicitationResponse> createElicitation(AcpSchema.CreateElicitationRequest request);
-
-	/**
-	 * Notifies the client that a URL-mode elicitation has completed.
-	 * @param notification The completion notification
-	 * @return A Mono that completes when the notification is sent
-	 */
-	Mono<Void> completeElicitation(AcpSchema.CompleteElicitationNotification notification);
+	SessionClient client();
 
 	// ========================================================================
 	// Client Capabilities
 	// ========================================================================
 
 	/**
-	 * Returns the capabilities negotiated with the client during initialization.
+	 * Returns what the client advertised in its {@code initialize} request. Check it before a call
+	 * that needs a capability, for example {@code supportsReadTextFile()} before
+	 * {@link #readFile(String)}.
+	 * @return the client's capabilities, or {@code null} if the client has not initialized
+	 */
+	@Nullable NegotiatedCapabilities getClientCapabilities();
+
+	// ========================================================================
+	// Cancellation
+	// ========================================================================
+
+	/**
+	 * Whether this prompt has been cancelled: by {@code session/cancel} or {@code session/close}
+	 * for its session, by {@code $/cancel_request} for its request, or by the agent itself (the cancel grace
+	 * period or the maximum prompt duration passed, or the connection closed). Once true, it
+	 * stays true.
 	 *
 	 * <p>
-	 * Use this to check what features the client supports before calling
-	 * methods like {@link #readTextFile} or {@link #createTerminal}.
-	 *
-	 * @return the negotiated client capabilities, or null if not yet initialized
+	 * After {@code session/cancel}, stop the prompt's work, send any last updates, and answer
+	 * with stop reason {@code cancelled} ({@link AcpSchema.PromptResponse#cancelled()}), within
+	 * the cancel grace period ({@code cancelGracePeriod}, 60 seconds by default); once it passes
+	 * the agent answers {@code cancelled} itself and cancels the handler. After
+	 * {@code $/cancel_request} the agent has already answered (error {@code -32800}, or
+	 * {@code cancelled} if the session was cancelled too), so what the handler returns is
+	 * discarded: just stop.
+	 * </p>
+	 * @return whether the prompt has been cancelled
+	 * @see #whenCancelled()
 	 */
-	NegotiatedCapabilities getClientCapabilities();
+	boolean isCancelled();
+
+	/**
+	 * Completes, empty, when this prompt is cancelled (see {@link #isCancelled()}), at once if
+	 * it already has been; it never errors, and never completes for a prompt that is not
+	 * cancelled. Compose it into the handler's {@code Mono}, for example
+	 * {@code work.takeUntilOther(context.whenCancelled())}, to stop on a cancel.
+	 * @return a Mono completing when the prompt is cancelled
+	 */
+	Mono<Void> whenCancelled();
 
 	// ========================================================================
 	// Convenience API
 	// ========================================================================
 
 	/**
-	 * Returns the session ID for this prompt invocation.
-	 * @return the session ID
+	 * Returns the ID of the ACP session this prompt belongs to.
+	 * @return the session ID from the prompt request
 	 */
 	String getSessionId();
 
 	/**
-	 * Sends a message to the client as an agent message chunk.
-	 * This is a convenience method that wraps the text in the appropriate
-	 * session update structure.
-	 * @param text The message text to send
-	 * @return A Mono that completes when the message is sent
+	 * Returns the caller of this turn: the person the prompt request names in its {@code _meta}
+	 * ({@code AcpCaller.fromMeta(request.meta())}), whom the turn's permission and elicitation
+	 * requests carry to the client. An agent that is itself the client of another agent passes it
+	 * on in the {@code _meta} of the prompt it sends there, as
+	 * {@link com.agentclientprotocol.sdk.forward.AcpForwarder} does.
+	 * @return the turn's caller, or {@code null} when the prompt request names none
+	 * @since 0.83.0
+	 */
+	@Nullable AcpCaller getCaller();
+
+	/**
+	 * Returns the user this turn is for, as the host's security authenticated them: in process, the
+	 * user of the application request that sent the prompt; over HTTP, the user of the request that
+	 * delivered it. It is not on the wire and not the declared {@link #getCaller() caller}. Use it to
+	 * choose per-user resources for the turn, such as the downstream client, credentials or
+	 * workspace of an agentic CLI, which the identity itself cannot enter. The interface's default
+	 * returns null.
+	 * @return the turn's identity, or {@code null} over stdio and for an unauthenticated request
+	 * @since 0.83.0
+	 */
+	default @Nullable AcpIdentity getIdentity() {
+		return null;
+	}
+
+	/**
+	 * Sends text to the client as an agent message chunk, the visible reply of this prompt's
+	 * session. Call it as often as needed: the client shows the chunks as one growing message.
+	 * @param text the text
+	 * @return a {@code Mono} that completes when the update has been handed to the transport
 	 */
 	Mono<Void> sendMessage(String text);
 
 	/**
-	 * Sends a message to the client as an agent message chunk, tagged with a message ID.
-	 * Chunks sharing the same {@code messageId} belong to the same logical message; a change
-	 * in {@code messageId} signals a new message.
-	 * @param text The message text to send
-	 * @param messageId The message identifier, or {@code null} for none
-	 * @return A Mono that completes when the message is sent
+	 * Sends text to the client as an agent message chunk that belongs to the given message. Chunks
+	 * with the same {@code messageId} make up one message; a new {@code messageId} starts a new
+	 * message.
+	 *
+	 * <p>Implementations get a default that calls {@link #sendSessionUpdate} with an
+	 * {@link AcpSchema.AgentMessageChunk} holding the text.
+	 * @param text the text
+	 * @param messageId the message ID, or {@code null} for none
+	 * @return a {@code Mono} that completes when the update has been handed to the transport
 	 */
-	default Mono<Void> sendMessage(String text, String messageId) {
-		return sendUpdate(getSessionId(),
-				new AcpSchema.AgentMessageChunk("agent_message_chunk", new AcpSchema.TextContent(text), messageId));
+	default Mono<Void> sendMessage(String text, @Nullable String messageId) {
+		return sendSessionUpdate(new AcpSchema.AgentMessageChunk(new AcpSchema.TextContent(text), messageId));
 	}
 
 	/**
-	 * Sends a thought to the client as an agent thought chunk.
-	 * Thoughts are typically displayed differently than messages,
-	 * showing the agent's reasoning process.
-	 * @param text The thought text to send
-	 * @return A Mono that completes when the thought is sent
+	 * Sends text to the client as an agent thought chunk: the agent's reasoning, which clients
+	 * usually show apart from the reply.
+	 * @param text the text
+	 * @return a {@code Mono} that completes when the update has been handed to the transport
 	 */
 	Mono<Void> sendThought(String text);
 
 	/**
-	 * Sends a thought to the client as an agent thought chunk, tagged with a message ID.
-	 * Chunks sharing the same {@code messageId} belong to the same logical message.
-	 * @param text The thought text to send
-	 * @param messageId The message identifier, or {@code null} for none
-	 * @return A Mono that completes when the thought is sent
+	 * Sends text to the client as an agent thought chunk that belongs to the given message. Chunks
+	 * with the same {@code messageId} make up one message.
+	 *
+	 * <p>Implementations get a default that calls {@link #sendSessionUpdate} with an {@link AcpSchema.AgentThoughtChunk} holding the text.
+	 * @param text the text
+	 * @param messageId the message ID, or {@code null} for none
+	 * @return a {@code Mono} that completes when the update has been handed to the transport
 	 */
-	default Mono<Void> sendThought(String text, String messageId) {
-		return sendUpdate(getSessionId(),
-				new AcpSchema.AgentThoughtChunk("agent_thought_chunk", new AcpSchema.TextContent(text), messageId));
+	default Mono<Void> sendThought(String text, @Nullable String messageId) {
+		return sendSessionUpdate(new AcpSchema.AgentThoughtChunk(new AcpSchema.TextContent(text), messageId));
 	}
 
 	/**
-	 * Reads a text file from the client's file system.
-	 * @param path The path to the file
-	 * @return A Mono containing the file content
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support file reading
+	 * Reads a whole text file through the client ({@code fs/read_text_file}) for this session.
+	 * @param path the absolute path of the file
+	 * @return a {@code Mono} emitting the file content; it fails with
+	 * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} if the client did not
+	 * advertise {@code fs.readTextFile}
 	 */
 	Mono<String> readFile(String path);
 
 	/**
-	 * Reads a portion of a text file from the client's file system.
-	 * @param path The path to the file
-	 * @param startLine The line number to start reading from (0-indexed, null for beginning)
-	 * @param lineCount The number of lines to read (null for all remaining)
-	 * @return A Mono containing the file content
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support file reading
+	 * Reads part of a text file through the client ({@code fs/read_text_file}) for this session.
+	 * The line numbers go to the client unchanged; ACP counts lines from 1.
+	 * @param path the absolute path of the file
+	 * @param startLine the first line to read, counting from 1, or {@code null} for the first line
+	 * @param lineCount the most lines to read, or {@code null} for the rest of the file
+	 * @return a {@code Mono} emitting the content read; it fails with
+	 * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} if the client did not
+	 * advertise {@code fs.readTextFile}
 	 */
-	Mono<String> readFile(String path, Integer startLine, Integer lineCount);
+	Mono<String> readFile(String path, @Nullable Integer startLine, @Nullable Integer lineCount);
 
 	/**
-	 * Writes content to a text file on the client's file system.
-	 * @param path The path to the file
-	 * @param content The content to write
-	 * @return A Mono that completes when the file is written
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support file writing
+	 * Writes a text file through the client ({@code fs/write_text_file}) for this session.
+	 * @param path the absolute path of the file
+	 * @param content the new content of the whole file
+	 * @return a {@code Mono} that completes once the client has written the file; it fails with
+	 * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} if the client did not
+	 * advertise {@code fs.writeTextFile}
 	 */
 	Mono<Void> writeFile(String path, String content);
 
 	/**
-	 * Asks the client for permission to perform an action.
-	 * Presents a simple Allow/Deny choice.
-	 * @param action A description of the action to request permission for
-	 * @return A Mono containing true if allowed, false otherwise
+	 * Asks the user to allow or deny an action, with a permission request of two options: "Allow"
+	 * (allow once) and "Deny" (reject once), as {@link #askPermission(String, AcpSchema.ToolKind)}
+	 * does with the kind {@code other}.
+	 * @param action what the agent wants to do, shown to the user as the tool call's title
+	 * @return a {@code Mono} emitting {@code true} only if the user chose "Allow"; {@code false} if
+	 * the user denied, or the client answered without a selected option (it cancelled the
+	 * request, or sent an outcome this SDK does not know)
 	 */
 	Mono<Boolean> askPermission(String action);
 
 	/**
-	 * Asks the client to choose from multiple options.
-	 * @param question The question to ask
-	 * @param options The available options (at least 2)
-	 * @return A Mono containing the selected option text, or null if cancelled
+	 * Asks the user to allow or deny an action of the given kind, with a permission request of two
+	 * options: "Allow" (allow once) and "Deny" (reject once). ACP asks permission for a tool call,
+	 * so the context first announces one: a {@code tool_call} session update with a new random ID,
+	 * the action as its title, the kind, and status {@code pending}. The permission request names
+	 * that tool call, and once the user answered, a {@code tool_call_update} sets its status to
+	 * {@code completed} (an option was selected, either way) or {@code failed} (any other
+	 * outcome: the client cancelled the request, or sent an outcome this SDK does not know). For a
+	 * tool call the agent announced itself, send {@link SessionClient#requestPermission} through
+	 * {@link #client()} instead.
+	 * @param action what the agent wants to do, shown to the user as the tool call's title
+	 * @param kind the kind of tool call, which clients use to pick an icon, for example
+	 * {@code execute} for a command
+	 * @return a {@code Mono} emitting {@code true} only if the user chose "Allow"; {@code false} if
+	 * the user denied, or the client answered without a selected option (it cancelled the
+	 * request, or sent an outcome this SDK does not know)
+	 */
+	Mono<Boolean> askPermission(String action, AcpSchema.ToolKind kind);
+
+	/**
+	 * Asks the user to pick one of several options, with a permission request whose options are the
+	 * given texts. Like {@link #askPermission(String, AcpSchema.ToolKind)}, it announces a pending
+	 * tool call with a new random ID, the question as its title and the kind {@code other}, and
+	 * settles it once the user answered; every option has the kind "allow once", and its ID is its
+	 * position in {@code options}.
+	 * @param question the question, shown to the user as the tool call's title
+	 * @param options the texts to choose from, at least two
+	 * @return a {@code Mono} emitting the text of the chosen option, or completing empty if the
+	 * client answered without a selected option (it cancelled the request, or sent an outcome
+	 * this SDK does not know); it fails with {@link IllegalArgumentException} if fewer than
+	 * two options are given, and with an
+	 * {@link com.agentclientprotocol.sdk.spec.AcpError} ({@code -32603}) if the client
+	 * answers with an option ID it was not offered
 	 */
 	Mono<String> askChoice(String question, String... options);
 
 	/**
-	 * Executes a command in a terminal and waits for completion.
-	 * The terminal is automatically released after execution.
-	 * @param commandAndArgs The command and arguments to execute
-	 * @return A Mono containing the command result
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support terminals
+	 * Runs a command in a client terminal and returns its output and exit status, as
+	 * {@link #execute(Command)} does with {@code Command.of(commandAndArgs)}.
+	 * @param commandAndArgs the executable, then its arguments
+	 * @return a {@code Mono} emitting the result; see {@link #execute(Command)}
 	 */
 	Mono<CommandResult> execute(String... commandAndArgs);
 
 	/**
-	 * Executes a command with options and waits for completion.
-	 * The terminal is automatically released after execution.
-	 * @param command The command configuration
-	 * @return A Mono containing the command result
-	 * @throws com.agentclientprotocol.sdk.error.AcpCapabilityException if client doesn't support terminals
+	 * Runs a command in a client terminal and returns its output and exit status. It creates a
+	 * terminal, waits for the command to end, reads the output, then releases the terminal: always,
+	 * also when a step fails or the returned {@code Mono} is cancelled (for example because the
+	 * prompt was cancelled), as ACP requires of an agent. Waiting counts against the agent's
+	 * request timeout, so a command that runs longer fails with a
+	 * {@link java.util.concurrent.TimeoutException}, and the terminal is still released; raise the
+	 * builder's {@code requestTimeout} for long commands.
+	 * @param command the command and its options
+	 * @return a {@code Mono} emitting the result; it fails with
+	 * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} if the client did not
+	 * advertise {@code terminal}, and with the error of the first step that failed
 	 */
 	Mono<CommandResult> execute(Command command);
 

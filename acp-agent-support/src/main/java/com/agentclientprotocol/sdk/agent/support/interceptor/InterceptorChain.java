@@ -8,20 +8,24 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-import com.agentclientprotocol.sdk.agent.support.AcpInvocationContext;
+import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
+import com.agentclientprotocol.sdk.error.AcpProtocolException;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Manages interceptor execution with proper lifecycle tracking.
- * Ensures afterCompletion is only called for interceptors that started.
+ * Runs a list of {@link AcpInterceptor}s around one handler method call, in their order, and
+ * records which ones started so that each gets its {@code afterCompletion} exactly once. The
+ * annotation runtime creates one for every call; applications do not need it. Its methods carry out
+ * the order that {@link AcpInterceptor} describes, which is where an interceptor's author reads the
+ * contract.
  *
- * <p>Tracks the index of the last successfully invoked interceptor,
- * ensuring proper cleanup even when exceptions occur.
+ * <p>A chain records how far {@code preInvoke} got, so it serves one call only: create a new one
+ * for each call. It is not thread-safe.
  *
  * @author Mark Pollack
- * @since 1.0.0
  */
 public class InterceptorChain {
 
@@ -32,9 +36,10 @@ public class InterceptorChain {
 	private int interceptorIndex = -1;
 
 	/**
-	 * Create an interceptor chain with the given interceptors.
-	 * Interceptors are sorted by order (lower values first).
-	 * @param interceptors the interceptors
+	 * Creates a chain over a copy of {@code interceptors}, sorted by
+	 * {@link AcpInterceptor#getOrder()}, lowest first; interceptors with the same order keep their
+	 * order in the list.
+	 * @param interceptors the interceptors, in the order they were added
 	 */
 	public InterceptorChain(List<AcpInterceptor> interceptors) {
 		this.interceptors = new ArrayList<>(interceptors);
@@ -42,36 +47,33 @@ public class InterceptorChain {
 	}
 
 	/**
-	 * Apply preInvoke to all interceptors.
-	 * @param context the invocation context
-	 * @return true to continue, false to abort
+	 * Calls {@code preInvoke} on each interceptor in order, stopping at the first that returns
+	 * {@code false}. An exception from {@code preInvoke} reaches the caller. However the call then
+	 * ends, the caller must call {@link #triggerAfterCompletion} once, which covers the
+	 * interceptors whose {@code preInvoke} returned {@code true}.
+	 * @param context the call's context
+	 * @return {@code true} if every interceptor returned {@code true}, {@code false} if one stopped
+	 * the call
 	 */
 	public boolean applyPreInvoke(AcpInvocationContext context) {
 		for (int i = 0; i < interceptors.size(); i++) {
-			AcpInterceptor interceptor = interceptors.get(i);
-			try {
-				if (!interceptor.preInvoke(context)) {
-					// Short-circuit: trigger cleanup for completed interceptors
-					triggerAfterCompletion(context, null);
-					return false;
-				}
-				this.interceptorIndex = i;
+			if (!interceptors.get(i).preInvoke(context)) {
+				return false;
 			}
-			catch (Exception e) {
-				triggerAfterCompletion(context, e);
-				throw e;
-			}
+			this.interceptorIndex = i;
 		}
 		return true;
 	}
 
 	/**
-	 * Apply postInvoke in reverse order.
-	 * @param context the invocation context
-	 * @param result the handler result
-	 * @return the (possibly modified) result
+	 * Calls {@code postInvoke} on each interceptor in reverse order, passing each the value the
+	 * previous one returned. An exception from an interceptor is logged, and the value goes on
+	 * unchanged.
+	 * @param context the call's context
+	 * @param result what the handler method returned
+	 * @return the value the last interceptor returned
 	 */
-	public Object applyPostInvoke(AcpInvocationContext context, Object result) {
+	public @Nullable Object applyPostInvoke(AcpInvocationContext context, @Nullable Object result) {
 		for (int i = interceptors.size() - 1; i >= 0; i--) {
 			try {
 				result = interceptors.get(i).postInvoke(context, result);
@@ -85,37 +87,59 @@ public class InterceptorChain {
 	}
 
 	/**
-	 * Apply onError in reverse order until one handles it.
-	 * @param context the invocation context
-	 * @param ex the exception
-	 * @return replacement result, or null to propagate exception
+	 * Calls {@code onError}, in reverse order, on each interceptor whose {@code preInvoke}
+	 * returned {@code true}, the same interceptors {@link #triggerAfterCompletion} reaches, until
+	 * one returns a replacement. What an interceptor throws ends the walk (see
+	 * {@link AcpInterceptor#onError}): an {@code AcpProtocolException} is rethrown as the call's
+	 * answer, and anything else as an {@link IllegalStateException} whose cause it is, a fault in
+	 * the interceptor; either carries {@code ex} as suppressed.
+	 * @param context the call's context
+	 * @param ex what the call threw
+	 * @return the first replacement, or null if no interceptor gave one
+	 * @throws AcpProtocolException if an interceptor threw one
+	 * @throws IllegalStateException if an interceptor threw anything else
 	 */
-	public Object applyOnError(AcpInvocationContext context, Throwable ex) {
-		for (int i = interceptors.size() - 1; i >= 0; i--) {
+	public @Nullable Object applyOnError(AcpInvocationContext context, Throwable ex) {
+		for (int i = this.interceptorIndex; i >= 0; i--) {
+			Object replacement;
 			try {
-				Object replacement = interceptors.get(i).onError(context, ex);
-				if (replacement != null) {
-					return replacement;
-				}
+				replacement = interceptors.get(i).onError(context, ex);
 			}
-			catch (Exception e) {
-				log.warn("Interceptor onError threw exception", e);
-				// Continue with other interceptors
+			catch (AcpProtocolException answer) {
+				throw withSuppressed(answer, ex);
+			}
+			catch (RuntimeException fault) {
+				throw withSuppressed(new IllegalStateException(
+						"An interceptor's onError failed for " + context.getAcpMethod(), fault), ex);
+			}
+			if (replacement != null) {
+				return replacement;
 			}
 		}
 		return null;
 	}
 
+	@SuppressWarnings("ReferenceEquality") // the same exception instance, rethrown, cannot suppress itself
+	private static RuntimeException withSuppressed(RuntimeException thrown, Throwable failure) {
+		if (thrown != failure) {
+			thrown.addSuppressed(failure);
+		}
+		return thrown;
+	}
+
 	/**
-	 * Trigger afterCompletion for all started interceptors.
-	 * Called in finally block - must not throw.
-	 * @param context the invocation context
-	 * @param ex the exception (may be null)
+	 * Calls {@code afterCompletion}, in reverse order, on each interceptor whose {@code preInvoke}
+	 * returned {@code true}, and resets the chain, so a second call does nothing. Never throws:
+	 * what an interceptor throws is logged.
+	 * @param context the call's context
+	 * @param ex the exception the call failed with, or null; it is passed to each interceptor
 	 */
-	public void triggerAfterCompletion(AcpInvocationContext context, Throwable ex) {
-		for (int i = this.interceptorIndex; i >= 0; i--) {
+	public void triggerAfterCompletion(AcpInvocationContext context, @Nullable Throwable ex) {
+		int started = this.interceptorIndex;
+		this.interceptorIndex = -1;
+		for (int i = started; i >= 0; i--) {
 			try {
-				interceptors.get(i).afterCompletion(context);
+				interceptors.get(i).afterCompletion(context, ex);
 			}
 			catch (Throwable t) {
 				log.warn("Interceptor afterCompletion threw exception", t);

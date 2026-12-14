@@ -5,9 +5,15 @@
 package com.agentclientprotocol.sdk.agent;
 
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import com.agentclientprotocol.sdk.util.Assert;
+import com.agentclientprotocol.sdk.spec.SyncCalls;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Default implementation of {@link SyncPromptContext} that wraps an async {@link PromptContext}
@@ -36,64 +42,38 @@ class DefaultSyncPromptContext implements SyncPromptContext {
 	// ========================================================================
 
 	@Override
-	public void sendUpdate(String sessionId, AcpSchema.SessionUpdate update) {
-		asyncContext.sendUpdate(sessionId, update).block();
+	public void sendSessionUpdate(AcpSchema.SessionUpdate update) {
+		SyncCalls.block(asyncContext.sendSessionUpdate(update));
 	}
 
 	@Override
-	public AcpSchema.ReadTextFileResponse readTextFile(AcpSchema.ReadTextFileRequest request) {
-		return asyncContext.readTextFile(request).block();
+	public SyncSessionClient client() {
+		return new DefaultSyncSessionClient(asyncContext.client());
 	}
 
 	@Override
-	public AcpSchema.WriteTextFileResponse writeTextFile(AcpSchema.WriteTextFileRequest request) {
-		return asyncContext.writeTextFile(request).block();
-	}
-
-	@Override
-	public AcpSchema.RequestPermissionResponse requestPermission(AcpSchema.RequestPermissionRequest request) {
-		return asyncContext.requestPermission(request).block();
-	}
-
-	@Override
-	public AcpSchema.CreateTerminalResponse createTerminal(AcpSchema.CreateTerminalRequest request) {
-		return asyncContext.createTerminal(request).block();
-	}
-
-	@Override
-	public AcpSchema.TerminalOutputResponse getTerminalOutput(AcpSchema.TerminalOutputRequest request) {
-		return asyncContext.getTerminalOutput(request).block();
-	}
-
-	@Override
-	public AcpSchema.ReleaseTerminalResponse releaseTerminal(AcpSchema.ReleaseTerminalRequest request) {
-		return asyncContext.releaseTerminal(request).block();
-	}
-
-	@Override
-	public AcpSchema.WaitForTerminalExitResponse waitForTerminalExit(AcpSchema.WaitForTerminalExitRequest request) {
-		return asyncContext.waitForTerminalExit(request).block();
-	}
-
-	@Override
-	public AcpSchema.KillTerminalCommandResponse killTerminal(AcpSchema.KillTerminalCommandRequest request) {
-		return asyncContext.killTerminal(request).block();
-	}
-
-	@Override
-	public AcpSchema.CreateElicitationResponse createElicitation(
-			AcpSchema.CreateElicitationRequest request) {
-		return asyncContext.createElicitation(request).block();
-	}
-
-	@Override
-	public void completeElicitation(AcpSchema.CompleteElicitationNotification notification) {
-		asyncContext.completeElicitation(notification).block();
-	}
-
-	@Override
-	public NegotiatedCapabilities getClientCapabilities() {
+	public @Nullable NegotiatedCapabilities getClientCapabilities() {
 		return asyncContext.getClientCapabilities();
+	}
+
+	@Override
+	public PromptContext async() {
+		return asyncContext;
+	}
+
+	// ========================================================================
+	// Cancellation
+	// ========================================================================
+
+	@Override
+	public boolean isCancelled() {
+		return asyncContext.isCancelled();
+	}
+
+	@Override
+	public void onCancel(Runnable action) {
+		Assert.notNull(action, "The action must not be null");
+		asyncContext.whenCancelled().subscribe(null, null, action);
 	}
 
 	// ========================================================================
@@ -106,60 +86,79 @@ class DefaultSyncPromptContext implements SyncPromptContext {
 	}
 
 	@Override
+	public @Nullable AcpCaller getCaller() {
+		return asyncContext.getCaller();
+	}
+
+	@Override
+	public @Nullable AcpIdentity getIdentity() {
+		return asyncContext.getIdentity();
+	}
+
+	@Override
 	public void sendMessage(String text) {
-		asyncContext.sendMessage(text).block();
+		SyncCalls.block(asyncContext.sendMessage(text));
 	}
 
 	@Override
 	public void sendThought(String text) {
-		asyncContext.sendThought(text).block();
+		SyncCalls.block(asyncContext.sendThought(text));
 	}
 
 	@Override
 	public String readFile(String path) {
-		return asyncContext.readFile(path).block();
+		return SyncBlocking.awaitResponse(asyncContext.readFile(path));
 	}
 
 	@Override
-	public String readFile(String path, Integer startLine, Integer lineCount) {
-		return asyncContext.readFile(path, startLine, lineCount).block();
+	public String readFile(String path, @Nullable Integer startLine, @Nullable Integer lineCount) {
+		return SyncBlocking.awaitResponse(asyncContext.readFile(path, startLine, lineCount));
 	}
 
 	@Override
 	public Optional<String> tryReadFile(String path) {
 		try {
-			String content = readFile(path);
-			return Optional.ofNullable(content);
+			return Optional.of(readFile(path));
 		}
-		catch (Exception e) {
+		catch (CancellationException e) {
+			// The SDK cancels the handler by interrupting it: that is not a missing file.
+			throw e;
+		}
+		catch (RuntimeException e) {
 			return Optional.empty();
 		}
 	}
 
 	@Override
 	public void writeFile(String path, String content) {
-		asyncContext.writeFile(path, content).block();
+		SyncCalls.block(asyncContext.writeFile(path, content));
 	}
 
 	@Override
 	public boolean askPermission(String action) {
-		Boolean result = asyncContext.askPermission(action).block();
+		Boolean result = SyncCalls.block(asyncContext.askPermission(action));
 		return result != null && result;
 	}
 
 	@Override
-	public String askChoice(String question, String... options) {
-		return asyncContext.askChoice(question, options).block();
+	public boolean askPermission(String action, AcpSchema.ToolKind kind) {
+		Boolean result = SyncCalls.block(asyncContext.askPermission(action, kind));
+		return result != null && result;
+	}
+
+	@Override
+	public Optional<String> askChoice(String question, String... options) {
+		return Optional.ofNullable(SyncCalls.block(asyncContext.askChoice(question, options)));
 	}
 
 	@Override
 	public CommandResult execute(String... commandAndArgs) {
-		return asyncContext.execute(commandAndArgs).block();
+		return SyncBlocking.awaitResponse(asyncContext.execute(commandAndArgs));
 	}
 
 	@Override
 	public CommandResult execute(Command command) {
-		return asyncContext.execute(command).block();
+		return SyncBlocking.awaitResponse(asyncContext.execute(command));
 	}
 
 }
