@@ -22,15 +22,23 @@ import org.noear.solon.ai.agent.Agent;
 import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.AgentSession;
 import org.noear.solon.ai.agent.react.*;
+import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.task.ReasonTask;
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
+import org.noear.solon.ai.chat.event.ChatEvent;
+import org.noear.solon.ai.chat.event.ChatEventDefault;
+import org.noear.solon.ai.chat.event.ChatEventType;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.prompt.PromptImpl;
 import org.noear.solon.flow.FlowContext;
+import org.noear.solon.net.http.HttpResponseException;
+import reactor.core.publisher.Flux;
+
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.*;
 
@@ -198,6 +206,68 @@ public class ReasonTaskTest {
         reasonTask.run(trace, context);
 
         verify(reqDesc, times(2)).call();
+    }
+
+    private HttpResponseException badRequest(String body) {
+        HttpResponseException error = mock(HttpResponseException.class);
+        when(error.code()).thenReturn(400);
+        when(error.getMessage()).thenReturn("400 Bad Request from POST /v1/responses");
+        when(error.bodyBytes()).thenReturn(body.getBytes(StandardCharsets.UTF_8));
+        return error;
+    }
+
+    @Test
+    public void streamingHttp400RebuildsOnlyAfterContextCompression() throws Throwable {
+        when(trace.hasStreamSink()).thenReturn(true);
+        trace.getOptions().getModelOptions().interceptorAdd(new ContextCompressionInterceptor(100000, 0.8D, null));
+        workingMemory.addMessage(ChatMessage.ofUser("goal").addMetadata(AgentTrace.META_FIRST, 1));
+        for (int i = 0; i < 30; i++) {
+            workingMemory.addMessage(ChatMessage.ofAssistant("history-" + i));
+        }
+        List<Integer> sizes = new ArrayList<>();
+        when(chatModel.prompt(anyList())).thenAnswer(invocation -> {
+            sizes.add(((List<?>) invocation.getArgument(0)).size());
+            return reqDesc;
+        });
+        ChatResponse done = mockResponse(ChatMessage.ofAssistant("done"));
+        HttpResponseException error = badRequest("{\"error\":{\"code\":\"context_length_exceeded\"}}");
+        when(reqDesc.stream()).thenReturn(Flux.error(error))
+                .thenReturn(Flux.just(ChatEventDefault.of(ChatEventType.RESPONSE_END).response(done).build()));
+        reasonTask.run(trace, context);
+        assertEquals(2, sizes.size());
+        assertTrue(sizes.get(1) < sizes.get(0));
+    }
+
+    @Test
+    public void http400WithoutContextRebuildIsNotReplayed() throws Throwable {
+        when(trace.hasStreamSink()).thenReturn(true);
+        HttpResponseException error = badRequest("{\"error\":{\"code\":\"context_length_exceeded\"}}");
+        when(reqDesc.stream()).thenReturn(Flux.error(error));
+        reasonTask.run(trace, context);
+        verify(reqDesc).stream();
+    }
+
+    @Test
+    public void unrelatedHttp400DoesNotTriggerCompression() throws Throwable {
+        when(trace.hasStreamSink()).thenReturn(true);
+        ReActInterceptor hook = mock(ReActInterceptor.class);
+        when(hook.isEnabled()).thenReturn(true);
+        trace.getOptions().getModelOptions().interceptorAdd(hook);
+        HttpResponseException error = badRequest("{\"error\":{\"code\":\"invalid_request_error\",\"message\":\"model paused\"}}");
+        when(reqDesc.stream()).thenReturn(Flux.error(error));
+        reasonTask.run(trace, context);
+        verify(reqDesc).stream();
+        verify(hook, never()).onReasonRetry(any(), any(), anyInt(), any());
+    }
+
+    @Test
+    public void contextErrorAfterVisibleOutputDoesNotReplay() throws Throwable {
+        when(trace.hasStreamSink()).thenReturn(true);
+        ChatEvent text = ChatEventDefault.of(ChatEventType.TEXT_DELTA).text("partial").build();
+        HttpResponseException error = badRequest("{\"error\":{\"code\":\"context_length_exceeded\"}}");
+        when(reqDesc.stream()).thenReturn(Flux.just(text).concatWith(Flux.error(error)));
+        reasonTask.run(trace, context);
+        verify(reqDesc).stream();
     }
 
     @Test

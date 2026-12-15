@@ -9,12 +9,16 @@ import org.noear.solon.ai.agent.react.intercept.compress.HierarchicalCompression
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
+import org.noear.solon.ai.chat.event.ChatEventDefault;
+import org.noear.solon.ai.chat.event.ChatEventType;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.message.ToolMessage;
 import org.noear.solon.ai.chat.tool.ToolCall;
+import reactor.core.publisher.Flux;
 
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,6 +28,25 @@ import static org.mockito.Mockito.*;
 
 public class HierarchicalCompressionStrategyTest {
     private static final String SUMMARY_KEY = "agent:summary:hierarchical";
+
+    @Test
+    public void streamingRunUsesOnlyAggregatedResponseForSummary() throws Exception {
+        ReActTrace trace = mock(ReActTrace.class);
+        when(trace.hasStreamSink()).thenReturn(true);
+        ChatModel model = mock(ChatModel.class);
+        ChatRequestDesc request = mock(ChatRequestDesc.class);
+        when(model.prompt(anyString())).thenReturn(request);
+        when(request.options(any(Consumer.class))).thenReturn(request);
+        ChatResponse summary = response("S1");
+        when(request.stream()).thenReturn(Flux.just(
+                ChatEventDefault.of(ChatEventType.TEXT_DELTA).text("partial").build(),
+                ChatEventDefault.of(ChatEventType.RESPONSE_END).response(summary).build()));
+        ChatMessage result = new HierarchicalCompressionStrategy().compress(
+                model, 1, trace, Arrays.asList(ChatMessage.ofAssistant("A")), null);
+        assertNotNull(result);
+        verify(trace).setExtra(SUMMARY_KEY, "S1");
+        verify(request, never()).call();
+    }
 
     @Test
     public void normalPathCallsModelOnceAndCommits() throws Exception {

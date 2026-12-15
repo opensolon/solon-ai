@@ -22,12 +22,15 @@ import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatOptions;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
+import org.noear.solon.ai.chat.event.ChatEventDefault;
+import org.noear.solon.ai.chat.event.ChatEventType;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.message.SystemMessage;
 import org.noear.solon.ai.chat.message.ToolMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
 import org.noear.solon.ai.chat.tool.ToolCall;
+import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -103,7 +106,7 @@ public class CompressionUsageMetricsTest {
         when(resp.hasContent()).thenReturn(reply != null && !reply.isEmpty());
         when(resp.getContent()).thenReturn(reply);
         when(resp.getUsage()).thenReturn(reported);
-        when(req.call()).thenReturn(resp);
+        when(req.stream()).thenReturn(Flux.just(ChatEventDefault.of(ChatEventType.RESPONSE_END).response(resp).build()));
         return req;
     }
 

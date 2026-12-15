@@ -15,6 +15,7 @@
  */
 package org.noear.solon.ai.agent.react.intercept.compress;
 
+import org.noear.snack4.ONode;
 import org.noear.solon.ai.agent.AgentTrace;
 import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
@@ -23,7 +24,9 @@ import org.noear.solon.ai.AiUsage;
 import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.trace.Metrics;
 import org.noear.solon.ai.chat.ChatModel;
+import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
+import org.noear.solon.ai.chat.event.ChatEventType;
 import org.noear.solon.ai.chat.content.AbsMedia;
 import org.noear.solon.ai.chat.content.ContentBlock;
 import org.noear.solon.ai.chat.message.AssistantMessage;
@@ -33,9 +36,12 @@ import org.noear.solon.ai.chat.message.UserMessage;
 import org.noear.solon.ai.chat.tool.ToolCall;
 import org.noear.solon.ai.util.RetryTask;
 import org.noear.solon.core.util.Assert;
+import org.noear.solon.net.http.HttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -352,6 +358,14 @@ public class CompressionUtil {
         if (e == null) return false;
         Throwable current = e;
         while (current != null) {
+            // 流式 HTTP 400 的异常消息只有状态行，错误码在已缓存的响应体中。
+            if (current instanceof HttpResponseException) {
+                HttpResponseException http = (HttpResponseException) current;
+                if (http.code() == 400) {
+                    return isContextLimitBody(http.bodyBytes());
+                }
+            }
+
             String msg = current.getMessage();
             if (msg != null) {
                 String lower = msg.toLowerCase();
@@ -370,6 +384,35 @@ public class CompressionUtil {
             current = current.getCause();
         }
         return false;
+    }
+
+    private static boolean isContextLimitBody(byte[] body) {
+        // 只认明确的结构化错误码，不能因提示文字或回显的请求含关键词就重放普通 400。
+        if (body == null || body.length == 0 || body.length > 65536) {
+            return false;
+        }
+
+        try {
+            ONode error = ONode.ofJson(new String(body, StandardCharsets.UTF_8)).get("error");
+            String code = error.get("code").getString();
+            return "context_length_exceeded".equals(code) || "input_too_long".equals(code)
+                    || "context_length_exceeded".equals(error.get("type").getString());
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** 压缩请求沿用本轮的传输方式；仅取终态，不向用户转发摘要片段。 */
+    static ChatResponse callSummary(ReActTrace trace, ChatRequestDesc request) throws IOException {
+        if (trace == null || !trace.hasStreamSink()) {
+            return request.call();
+        }
+
+        return request.stream()
+                .takeUntil(event -> trace.isStreamCancelled() || trace.isCancelled())
+                .filter(event -> event.is(ChatEventType.RESPONSE_END))
+                .map(event -> event.getResponse())
+                .blockLast();
     }
 
     /**
@@ -932,16 +975,16 @@ public class CompressionUtil {
                                 || e instanceof InterruptedException
                                 || e.getCause() instanceof InterruptedException))
                         .callWithRetry(() -> {
-                            ChatResponse resp = chatModel.prompt(userData)
+                            ChatRequestDesc request = chatModel.prompt(userData)
                                     .options(o -> {
                                         o.httpCustomizeAdd(trace.getOptions().getModelOptions().httpCustomize());
                                         o.agentName(agentName);
                                         o.systemPrompt(systemInstruction);
-                                    })
-                                    .call();
+                                    });
+                            ChatResponse resp = callSummary(trace, request);
 
                             CompressionUtil.addCompressionUsage(trace, resp);
-                            if (resp.hasContent()) {
+                            if (resp != null && resp.hasContent()) {
                                 return resp.getContent();
                             } else {
                                 throw new IllegalStateException("The LLM did not return");

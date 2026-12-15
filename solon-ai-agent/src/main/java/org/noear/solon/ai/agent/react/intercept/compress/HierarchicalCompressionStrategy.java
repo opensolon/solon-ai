@@ -26,6 +26,7 @@ import org.noear.solon.ai.agent.react.intercept.ContextCompressionInterceptor;
 import org.noear.solon.ai.agent.react.intercept.ContextSizeEvent;
 import org.noear.solon.ai.agent.react.task.ReasonTask;
 import org.noear.solon.ai.chat.ChatModel;
+import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
 import org.noear.solon.ai.chat.content.ContentBlock;
 import org.noear.solon.ai.chat.content.TextBlock;
@@ -436,15 +437,15 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
 
     private String callConversation(ChatModel chatModel, ReActTrace trace, List<ChatMessage> messages,
                                     String level) throws Throwable {
-        ChatResponse resp = chatModel.prompt(messages)
+        ChatRequestDesc request = chatModel.prompt(messages)
                 .options(o -> {
                     // 与推理请求相同的工具定义、模型选项与缓存控制（请求前缀一致才能命中提示词缓存）；
                     // 不加拦截器（避免触发审批、计数等副作用），不自动执行工具
                     ReasonTask.applyRequestOptions(trace, o);
                     o.agentName(HierarchicalCompressionStrategy.class.getSimpleName());
                     o.autoToolCall(false);
-                })
-                .call();
+                });
+        ChatResponse resp = CompressionUtil.callSummary(trace, request);
 
         if (resp == null) {
             return null;
@@ -590,16 +591,16 @@ public class HierarchicalCompressionStrategy implements CompressionStrategy {
         String systemPrompt = getSystemInstruction(locale);
 
         callBudget.acquire();
-        ChatResponse resp = chatModel.prompt(userData)
+        ChatRequestDesc request = chatModel.prompt(userData)
                 .options(o -> {
                     o.httpCustomizeAdd(trace.getOptions().getModelOptions().httpCustomize());
                     o.agentName(HierarchicalCompressionStrategy.class.getSimpleName());
                     o.systemPrompt(systemPrompt);
-                })
-                .call();
+                });
+        ChatResponse resp = CompressionUtil.callSummary(trace, request);
 
         CompressionUtil.addCompressionUsage(trace, resp);
-        if (!resp.hasContent()) {
+        if (resp == null || !resp.hasContent()) {
             throw new IllegalStateException("The LLM did not return");
         }
 

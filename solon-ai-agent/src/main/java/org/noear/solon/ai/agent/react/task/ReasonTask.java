@@ -22,6 +22,7 @@ import org.noear.solon.ai.agent.i18n.AgentI18n;
 import org.noear.solon.ai.agent.i18n.AgentI18nKeys;
 import org.noear.solon.ai.agent.history.HistoryRecorder;
 import org.noear.solon.ai.agent.react.*;
+import org.noear.solon.ai.agent.react.intercept.compress.CompressionUtil;
 import org.noear.solon.ai.chat.ChatOptions;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
@@ -41,6 +42,7 @@ import org.noear.solon.lang.Preview;
 import org.noear.solon.net.http.HttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.Exceptions;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -399,6 +401,11 @@ public class ReasonTask {
                         if (rebuilt) {
                             LOG.info("ReActAgent [{}] context rebuilt before retry {}/{}", config.getName(), attempt, maxRetries);
                         } else {
+                            // 400 仅因上下文超限才走到这里；没有收紧上下文就不能原样重发。
+                            HttpResponseException http = findCause(e, HttpResponseException.class);
+                            if (http != null && http.code() == 400) {
+                                throw Exceptions.propagate(e);
+                            }
                             LOG.warn("ReActAgent [{}] retry {}/{} due to: {}",
                                     config.getName(), attempt, maxRetries, e.toString());
                         }
@@ -628,7 +635,8 @@ public class ReasonTask {
 
         HttpResponseException httpRespEx = findCause(e, HttpResponseException.class);
         if (httpRespEx != null) {
-            return isRetryableHttpStatus(httpRespEx.code());
+            return isRetryableHttpStatus(httpRespEx.code())
+                    || (httpRespEx.code() == 400 && CompressionUtil.isPromptTooLongError(httpRespEx));
         }
 
         LlmErrorEvent.Type type = LlmErrorClassifier.classify(e);

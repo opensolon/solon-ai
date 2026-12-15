@@ -16,8 +16,11 @@ import org.noear.solon.ai.agent.react.intercept.compress.HierarchicalCompression
 import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatRequestDesc;
 import org.noear.solon.ai.chat.ChatResponse;
+import org.noear.solon.ai.chat.event.ChatEventDefault;
+import org.noear.solon.ai.chat.event.ChatEventType;
 import org.noear.solon.ai.chat.message.ChatMessage;
 import org.noear.solon.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
 
 import java.util.HashMap;
 import java.util.List;
@@ -64,7 +67,7 @@ public class CompressionMetricsTest {
             ChatResponse resp = mock(ChatResponse.class);
             when(resp.hasContent()).thenReturn(true);
             when(resp.getContent()).thenReturn(reply);
-            when(req.call()).thenReturn(resp);
+            when(req.stream()).thenReturn(Flux.just(ChatEventDefault.of(ChatEventType.RESPONSE_END).response(resp).build()));
             return req;
         });
 
