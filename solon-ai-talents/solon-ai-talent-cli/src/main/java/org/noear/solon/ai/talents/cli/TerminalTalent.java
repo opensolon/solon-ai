@@ -933,6 +933,7 @@ public class TerminalTalent extends AbsTalent {
         sb.append(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_INSTRUCTION_TOOLS_FIRST, toolsFirst)).append("\n");
         // 让模型信任 read 首行的 Encoding、不自己转换编码：否则它常会把非 UTF-8 文件“顺手”整份重写
         sb.append(CliI18n.fmt(locale, CliI18nKeys.TERMINAL_INSTRUCTION_FILE_ENCODING, "write", TOOL_WRITE)).append("\n");
+        sb.append(CliI18n.get(locale, CliI18nKeys.TERMINAL_INSTRUCTION_FILE_LINK)).append("\n");
 
         if (bashAsyncEnabled) {
             sb.append(CliI18n.get(locale, CliI18nKeys.TERMINAL_INSTRUCTION_ASYNC)).append("\n");

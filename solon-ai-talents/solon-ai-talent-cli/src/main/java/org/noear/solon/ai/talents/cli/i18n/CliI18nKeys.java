@@ -76,6 +76,7 @@ public final class CliI18nKeys {
     public static final String TERMINAL_INSTRUCTION_CMD_OPEN = "terminal.instruction.cmd_open";
     public static final String TERMINAL_INSTRUCTION_TOOLS_FIRST = "terminal.instruction.tools_first";
     public static final String TERMINAL_INSTRUCTION_FILE_ENCODING = "terminal.instruction.file_encoding";
+    public static final String TERMINAL_INSTRUCTION_FILE_LINK = "terminal.instruction.file_link";
     public static final String TERMINAL_INSTRUCTION_FILE_CMDS_POWERSHELL = "terminal.instruction.file_cmds_powershell";
     public static final String TERMINAL_INSTRUCTION_FILE_CMDS_CMD = "terminal.instruction.file_cmds_cmd";
     public static final String TERMINAL_INSTRUCTION_FILE_CMDS_UNIX = "terminal.instruction.file_cmds_unix";
