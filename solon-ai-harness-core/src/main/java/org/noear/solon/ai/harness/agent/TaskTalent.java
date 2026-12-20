@@ -39,6 +39,7 @@ import org.noear.solon.ai.agent.react.task.ToolExchanger;
 import org.noear.solon.ai.annotation.ToolMapping;
 import org.noear.solon.ai.chat.CacheControl;
 import org.noear.solon.ai.chat.ChatConfig;
+import org.noear.solon.ai.chat.ChatModel;
 import org.noear.solon.ai.chat.ChatSession;
 import org.noear.solon.ai.chat.message.AssistantMessage;
 import org.noear.solon.ai.chat.message.ChatMessage;
@@ -77,6 +78,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
@@ -238,6 +240,9 @@ public class TaskTalent extends AbsTalent {
 
     /** 任务 ID（即子会话 ID）= 前缀 + {@code Utils.guid()}；判断请用 {@link #isTaskId(String)}，不要只比对前缀 */
     private static final String TASK_ID_PREFIX = "task-";
+    /** 模型选项里的思考开关与推理强度（与 ModelOptionsAmend#thinking / #reasoning_effort 写入的键一致） */
+    static final String OPTION_THINKING = "thinking";
+    static final String OPTION_REASONING_EFFORT = "reasoning_effort";
 
     /**
      * 是否子代理任务 ID（即子会话 ID）：{@code task-} 加 32 位小写十六进制，与生成和续跑校验同一口径。
@@ -1520,6 +1525,8 @@ public class TaskTalent extends AbsTalent {
         /** 子代理自己声明的技能 / MCP（null = 未声明，继承父代理的选择；见 {@link AgentSelections}） */
         final List<String> ownSkills;
         final List<String> ownMcps;
+        /** 子代理定义的推理强度（null = 未配；见 {@link CallContext#applyReasoning}） */
+        final String ownEffort;
         /** 任务 ID：贯穿流事件、子会话 ID、落盘目录与结果里的 {@code <task_id>}；续跑时沿用原 ID */
         final String taskId;
         /** 非空表示续跑：已取回的子会话 */
@@ -1528,17 +1535,18 @@ public class TaskTalent extends AbsTalent {
         final TaskRunState run = new TaskRunState();
 
         TaskPlan(SingleTaskOp op, ReActAgent.Builder agentBuilder, String invalidReason) {
-            this(op, agentBuilder, invalidReason, null, null, null);
+            this(op, agentBuilder, invalidReason, null, null, null, null);
         }
 
         TaskPlan(SingleTaskOp op, ReActAgent.Builder agentBuilder, String invalidReason,
-                 @Nullable List<String> ownSkills, @Nullable List<String> ownMcps,
+                 @Nullable List<String> ownSkills, @Nullable List<String> ownMcps, @Nullable String ownEffort,
                  @Nullable AgentSession resumeSession) {
             this.op = op;
             this.agentBuilder = agentBuilder;
             this.invalidReason = invalidReason;
             this.ownSkills = ownSkills;
             this.ownMcps = ownMcps;
+            this.ownEffort = ownEffort;
             this.resumeSession = resumeSession;
             this.taskId = resumeSession != null ? resumeSession.getSessionId() : TASK_ID_PREFIX + Utils.guid();
         }
@@ -1576,7 +1584,7 @@ public class TaskTalent extends AbsTalent {
             return new TaskPlan(op, null, unknownAgentReason(op, locale));
         }
 
-        return new TaskPlan(op, agentBuilder, null, ownSkills, ownMcps, resumeSession);
+        return new TaskPlan(op, agentBuilder, null, ownSkills, ownMcps, definition.getEffort(), resumeSession);
     }
 
     /**
@@ -1802,6 +1810,10 @@ public class TaskTalent extends AbsTalent {
         private final InputScope scope;
         /** 父代理的语言：子代理继承它，结果文案也按它输出 */
         private final Locale locale;
+        /** 父代理本轮的模型与推理设置（思考开关 / 推理强度，未设为 null）：子代理与它同一模型才继承 */
+        private final ChatModel parentModel;
+        private final Object parentThinking;
+        private final Object parentEffort;
         /**
          * 成功的子任务数（决定工具的失败标记）。只在 runTask 唯一的成功出口计数：
          * 失败出口有多处（未启动、定义无效、找不到代理、执行异常），以后新增失败分支也不用管计数。
@@ -1831,6 +1843,9 @@ public class TaskTalent extends AbsTalent {
             this.mcpsSelected = McpGatewayTalent.getSelected(parentTrace.getOptions().getToolContext());
             this.scope = InputScope.of(parentTrace);
             this.locale = parentTrace.getOptions().getLocale();
+            this.parentModel = parentTrace.getOptions().getChatModel();
+            this.parentThinking = parentTrace.getOptions().getModelOptions().option(OPTION_THINKING);
+            this.parentEffort = parentTrace.getOptions().getModelOptions().option(OPTION_REASONING_EFFORT);
         }
 
         /** 记下父会话与入口处取的取消代数：之后推进过即父代理已被停止 */
@@ -1899,6 +1914,50 @@ public class TaskTalent extends AbsTalent {
                 scope.applyTo(options);
             }
         }
+
+        /**
+         * 把思考开关与推理强度写进子代理的选项（每次启动都「写入或清除」，续跑从上次复制的选项不会带着旧值）：
+         * <ul>
+         *   <li>推理强度：子代理定义了就用它的；否则与父代理同一模型才继承父代理的，换了模型用模型默认；</li>
+         *   <li>思考开关：同一模型才继承（不同模型的开关语义不同，有的关不掉、有的不支持）。继承来的「关闭」
+         *       与子代理自己的推理强度同时存在时，由方言按「关闭优先」处理。</li>
+         * </ul>
+         * 与 Claude Code、pi、deepseek-harness 同一口径：父代理的档位只对同一个模型有意义。
+         * 档位是否在模型能力范围内由宿主负责（可在 {@link HarnessExtension#onRequestAssemble} 里收敛）。
+         *
+         * @param ownEffort  子代理定义的推理强度（null = 未配）
+         * @param childModel 子代理实际使用的模型
+         */
+        private void applyReasoning(ReActOptionsAmend options, @Nullable String ownEffort, @Nullable ChatModel childModel) {
+            final boolean sameModel = isSameModel(parentModel, childModel);
+
+            if (sameModel && parentThinking != null) {
+                options.optionSet(OPTION_THINKING, parentThinking);
+            } else {
+                options.optionRemove(OPTION_THINKING);
+            }
+
+            final Object effort = ownEffort != null ? ownEffort : (sameModel ? parentEffort : null);
+            if (effort != null) {
+                options.optionSet(OPTION_REASONING_EFFORT, effort);
+            } else {
+                options.optionRemove(OPTION_REASONING_EFFORT);
+            }
+        }
+    }
+
+    /** 两个模型是否同一个：同一实例，或配置名相同（模型实例可能按名字重建） */
+    static boolean isSameModel(@Nullable ChatModel a, @Nullable ChatModel b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+        if (a == b) {
+            return true;
+        }
+        if (a.getConfig() == null || b.getConfig() == null) {
+            return false;
+        }
+        return Objects.equals(a.getConfig().getNameOrModel(), b.getConfig().getNameOrModel());
     }
 
     /** 未启动的任务结果（父代理已停止、排队中被摘下、执行器不可用） */
@@ -2178,6 +2237,7 @@ public class TaskTalent extends AbsTalent {
                 o.toolContextPut(CacheControl.ATTR_CACHE_AFFINITY, ctx.cacheAffinity);
             }
             ctx.applyScope(o, plan.ownSkills, plan.ownMcps);
+            ctx.applyReasoning(o, plan.ownEffort, agent.getModel());
 
             for (HarnessExtension extension : engine.getExtensions()) {
                 if (extension.isEnabled()) {

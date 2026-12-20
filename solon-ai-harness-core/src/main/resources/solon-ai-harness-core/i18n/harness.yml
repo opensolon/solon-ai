@@ -110,10 +110,10 @@ hitl.web.ask: |-
 # ---- Agent permission rules (checked before a subagent runs a tool; subagents cannot ask for approval, so ask counts as deny) ----
 permission.agent.deny: |-
   {tool} is denied by this agent's permission rules: {target}
-  Use an approach the rules allow; if it is really needed, state in your result what needs to be done and leave it to the main agent.
+  Use an approach the rules allow; if it is really needed, state in your result what needs to be done so that an actor with the required permissions can handle it.
 permission.agent.ask: |-
   This {tool} call needs user confirmation, which a subagent cannot request: {target}
-  (It is outside what this agent is allowed to run, or it contains constructs that cannot be verified, such as redirecting output into files, variable expansion, command substitution, or subshells.) Use a form the rules allow; if it is really needed, state in your result what needs to be done and leave it to the main agent.
+  (It is outside what this agent is allowed to run, or it contains constructs that cannot be verified, such as redirecting output into files, variable expansion, command substitution, or subshells.) Use a form the rules allow; if it is really needed, state in your result what needs to be done so that an actor with the required permissions can handle it.
 permission.agent.wait_input: |-
   This agent's shell is restricted by permission rules and cannot send input to a running command.
 

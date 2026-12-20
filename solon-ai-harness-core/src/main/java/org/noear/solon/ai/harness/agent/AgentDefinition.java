@@ -95,6 +95,37 @@ public class AgentDefinition {
         return metadata.getModel();
     }
 
+    /**
+     * 推理强度（归一后）：low / medium / high / max；未配、auto 或无法识别时为 null（用模型默认）。
+     * <p>兼容常见代理定义里的 xhigh：本引擎没有这一档，就近降为 high。</p>
+     *
+     * @since 4.0.4
+     */
+    public String getEffort() {
+        return normalizeEffort(metadata.getEffort());
+    }
+
+    /**
+     * 推理强度归一：空、auto 与无法识别的值都为 null
+     */
+    public static String normalizeEffort(String effort) {
+        if (effort == null) {
+            return null;
+        }
+        String v = effort.trim().toLowerCase(Locale.ROOT);
+        switch (v) {
+            case "low":
+            case "medium":
+            case "high":
+            case "max":
+                return v;
+            case "xhigh":
+                return "high";
+            default:
+                return null;
+        }
+    }
+
     public void setMetadata(Metadata metadata) {
         if (metadata == null) {
             this.metadata = new Metadata();
@@ -194,6 +225,11 @@ public class AgentDefinition {
 
         // 模型配置
         private String model;
+
+        // 推理强度：low / medium / high / max（取值见 AgentDefinition#getEffort）。用到该智能体时作为它的缺省档位：
+        // 直接对话时本轮显式选的档位优先；被委派时优先于发起方的档位（见 TaskTalent 的推理设置传递）。
+        // 不配则：直接对话按本轮选择，被委派时与发起方同一模型才继承发起方的档位，否则用模型默认
+        private String effort;
 
         // 最大推理回合数：正数生效，不配或 ≤ 0 时沿用引擎的值（缺省不限）。
         // 到上限后停用工具、让模型用文字收尾，子代理结果标 failure_kind=max_turns，可续跑
@@ -295,6 +331,10 @@ public class AgentDefinition {
 
         public boolean hasModel() {
             return model != null && !model.isEmpty();
+        }
+
+        public boolean hasEffort() {
+            return normalizeEffort(effort) != null;
         }
 
         public boolean hasPermissionRules() {

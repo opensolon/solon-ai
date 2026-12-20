@@ -513,6 +513,13 @@ final class InputPipeline {
             }
         }
 
+        // 智能体定义的推理强度：新消息上每轮重写一次。请求选项从上一轮复制（见上方视野的说明），
+        // 只靠代理的缺省选项的话，改了定义不会生效。宿主随后写的显式档位（如 Web 工具栏）覆盖它。
+        final String agentEffort = targetDef == null ? null : targetDef.getEffort();
+        if (agentEffort != null && newTurn) {
+            request.options(o -> o.reasoning_effort(agentEffort));
+        }
+
         final String realModelName = resolveSessionModelName(session, input.getSelectedModel());
         if (realModelName != null) {
             final ChatModel chatModel = engine.getChatModelOrDefault(realModelName);

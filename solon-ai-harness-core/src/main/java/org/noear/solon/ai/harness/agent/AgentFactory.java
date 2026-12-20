@@ -145,7 +145,14 @@ public class AgentFactory {
             }
         }
 
+        // 定义里的推理强度作为代理的缺省档位：请求显式写的档位仍会覆盖它（委派时的取舍见 TaskTalent）
+        final String effort = agentDefinition.getEffort();
+
         builder.modelOptions(o -> {
+            if (effort != null) {
+                o.reasoning_effort(effort);
+            }
+
             if (engine.getCacheControl() != null && chatModel.getConfig().getCacheControl() == null) {
                 o.cacheControl(engine.getCacheControl());
             }
