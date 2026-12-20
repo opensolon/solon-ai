@@ -124,12 +124,12 @@ public final class SessionSelections {
         return listOf(session, HarnessAttrs.SESSION_MCPS);
     }
 
-    /** 设置会话级技能视野；{@code null}/空 表示清除（回退目标智能体的声明，再回退不限制）。 */
+    /** 设置会话级技能视野；{@code null}/空 表示清除（只剩目标智能体的声明，没有声明则不限制）。 */
     public static void setSkills(@Nullable AgentSession session, @Nullable Collection<String> names) {
         putList(session, HarnessAttrs.SESSION_SKILLS, names);
     }
 
-    /** 设置会话级 MCP 视野；{@code null}/空 表示清除（回退目标智能体的声明，再回退不限制）。 */
+    /** 设置会话级 MCP 视野；{@code null}/空 表示清除（只剩目标智能体的声明，没有声明则不限制）。 */
     public static void setMcps(@Nullable AgentSession session, @Nullable Collection<String> names) {
         putList(session, HarnessAttrs.SESSION_MCPS, names);
     }

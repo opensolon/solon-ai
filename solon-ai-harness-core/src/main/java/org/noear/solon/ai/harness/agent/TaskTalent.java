@@ -1874,8 +1874,10 @@ public class TaskTalent extends AbsTalent {
         }
 
         /**
-         * 把视野与语言写进子代理的选项：子代理自己声明了技能 / MCP 就用自己的，没有才继承父代理的
-         * （不取交集：交集可能为空，MCP 视野为空就一个服务都用不了）；作用域（强制边界）照旧继承，最后写入。
+         * 把视野与语言写进子代理的选项：子代理声明的技能 / MCP 与发起方本轮的视野<b>累加</b>
+         * （{@link AgentSelections#merge}）。与直接选中该代理对话同一口径：发起方是主代理（子代理不能再委派），
+         * 它的视野就是用户的选择。不取交集：交集可能为空，MCP 视野为空就一个服务都用不了。
+         * 作用域（强制边界）照旧继承，最后写入。
          *
          * @param ownSkills     子代理声明的技能（null = 未声明）
          * @param ownMcps       子代理声明的 MCP 服务（null = 未声明）
@@ -1883,13 +1885,13 @@ public class TaskTalent extends AbsTalent {
         private void applyScope(ReActOptionsAmend options, @Nullable List<String> ownSkills, @Nullable List<String> ownMcps) {
             options.locale(locale);
 
-            final List<String> skills = ownSkills != null ? ownSkills : skillsSelected;
-            if (skills.isEmpty() == false) {
+            final List<String> skills = AgentSelections.merge(ownSkills, skillsSelected);
+            if (skills != null) {
                 options.toolContextPut(SkillTalent.CTX_SKILLS_SELECTED, skills);
             }
 
-            final List<String> mcps = ownMcps != null ? ownMcps : mcpsSelected;
-            if (mcps.isEmpty() == false) {
+            final List<String> mcps = AgentSelections.merge(ownMcps, mcpsSelected);
+            if (mcps != null) {
                 options.toolContextPut(McpGatewayTalent.CTX_MCPS_SELECTED, mcps);
             }
 

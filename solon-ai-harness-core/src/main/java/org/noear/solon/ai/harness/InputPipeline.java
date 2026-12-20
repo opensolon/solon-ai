@@ -378,48 +378,44 @@ final class InputPipeline {
     }
 
     /**
-     * 技能 / MCP 视野转给本轮输入：只在输入没有显式选择时补。
+     * 技能 / MCP 视野写到本轮输入上：<b>目标智能体的声明 + 用户选择</b>（累加，见 {@link AgentSelections#merge}）。
      *
-     * <p>优先级：<b>输入显式选择 → 会话级选择 → 目标智能体的声明 → 不限制</b>。
-     * 会话级选择长期生效（随快照持久化），是「像选模型一样固定住」的实现层；
-     * 显式选择含宿主传入的、扩展在 {@code onInput} 里设置的、积压还原的。</p>
+     * <p>用户选择：输入里有显式选择就用它（含宿主传入的、扩展在 {@code onInput} 里设置的、积压还原的），
+     * 否则用会话级选择（长期生效、随快照持久化）。声明是智能体的固定能力，用户选择是本次的补充，
+     * 所以取并集：选了智能体就一定带着它的声明，不会因为会话里手选过而被悄悄覆盖。
+     * 两侧都没有时不限制。委派走同一口径（{@code TaskTalent}）。</p>
      *
      * <p>只在新消息上调用：续流沿用被中断那一轮的选择。积压在受理时就已保存输入（早于这里），
-     * 只存显式选择；命令派生的输入也在这之前生成，各自按自己的会话与目标代理再补。
-     * 失效名的处理见 {@link AgentSelections}。</p>
+     * 只存显式选择；命令派生的输入也在这之前生成，各自按自己的会话与目标代理再补。同一个输入重复进来时
+     * （已累加的结果被当成显式选择）再合并一次仍是同一结果。失效名的处理见 {@link AgentSelections}。</p>
      */
     private void applySelections(HarnessInput input, @Nullable AgentDefinition targetDef, @Nullable AgentSession session) {
-        if (input.hasSkillSelection() == false) {
-            List<String> skills = skillSelectionOf(session, targetDef);
-            if (skills != null) {
-                input.selectedSkill(skills.toArray(new String[0]));
-            }
+        final List<String> skills = AgentSelections.merge(AgentSelections.skillsOf(engine, targetDef),
+                input.hasSkillSelection() ? input.getSelectedSkills() : sessionSkillsOf(session));
+        if (skills != null) {
+            input.selectedSkill(skills.toArray(new String[0]));
         }
 
-        if (input.hasMcpSelection() == false) {
-            List<String> mcps = mcpSelectionOf(session, targetDef);
-            if (mcps != null) {
-                input.selectedMcp(mcps.toArray(new String[0]));
-            }
+        final List<String> mcps = AgentSelections.merge(AgentSelections.mcpsOf(engine, targetDef),
+                input.hasMcpSelection() ? input.getSelectedMcps() : sessionMcpsOf(session));
+        if (mcps != null) {
+            input.selectedMcp(mcps.toArray(new String[0]));
         }
     }
 
     /**
-     * 本轮的技能视野：会话选择优先（已失效的剔除）；会话没设才看目标智能体的声明。
-     *
-     * <p>会话选择全部失效时按「不限制」处理，<b>不再回退声明</b>：会话选择是用户的显式意图，
-     * 回退会在用户不知情时把视野换成另一套（与「失效即视为未发生」相比，不限制更不会被误读成权限变更）。</p>
+     * 会话级技能选择（已剔除失效名）；未设置或全部失效时返回 null（没有补充，不是「全部」）。
      */
     @Nullable
-    private List<String> skillSelectionOf(@Nullable AgentSession session, @Nullable AgentDefinition targetDef) {
+    private List<String> sessionSkillsOf(@Nullable AgentSession session) {
         final List<String> sessionNames = session == null ? null : engine.getSessionSkills(session);
         if (sessionNames == null) {
-            return AgentSelections.skillsOf(engine, targetDef);
+            return null;
         }
 
         final List<String> valid = AgentSelections.filterSkills(engine, sessionNames);
         if (valid.isEmpty()) {
-            LOG.debug("Session {} selects skills {}, but none is available; no restriction",
+            LOG.debug("Session {} selects skills {}, but none is available; ignored",
                     session.getSessionId(), sessionNames);
             return null;
         }
@@ -428,18 +424,18 @@ final class InputPipeline {
     }
 
     /**
-     * 本轮的 MCP 视野（口径同 {@link #skillSelectionOf}）。
+     * 会话级 MCP 选择（口径同 {@link #sessionSkillsOf}）。
      */
     @Nullable
-    private List<String> mcpSelectionOf(@Nullable AgentSession session, @Nullable AgentDefinition targetDef) {
+    private List<String> sessionMcpsOf(@Nullable AgentSession session) {
         final List<String> sessionNames = session == null ? null : engine.getSessionMcps(session);
         if (sessionNames == null) {
-            return AgentSelections.mcpsOf(engine, targetDef);
+            return null;
         }
 
         final List<String> valid = AgentSelections.filterMcps(engine, sessionNames);
         if (valid.isEmpty()) {
-            LOG.debug("Session {} selects MCP servers {}, but none is available; no restriction",
+            LOG.debug("Session {} selects MCP servers {}, but none is available; ignored",
                     session.getSessionId(), sessionNames);
             return null;
         }

@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 会话级技能 / MCP 视野：随会话固定（像模型选择一样），每轮新消息自动回退到这里。
  *
- * <p>优先级：输入显式选择 → 会话选择 → 目标智能体的声明 → 不限制。</p>
+ * <p>口径：本轮视野 = 目标智能体的声明 + 用户选择（输入显式选择，没有则用会话选择）；都没有才不限制。</p>
  */
 class SessionSelectionTest {
     @TempDir
@@ -76,7 +76,7 @@ class SessionSelectionTest {
     }
 
     @Test
-    void sessionSelectionWinsOverAgentDeclaration() throws Exception {
+    void sessionSelectionAccumulatesWithAgentDeclaration() throws Exception {
         HarnessEngine engine = engine();
         engine.getAgentManager().addAgent(agent("helper", Arrays.asList("skill", "mcp"),
                 Arrays.asList("beta"), Arrays.asList("m1")));
@@ -86,8 +86,9 @@ class SessionSelectionTest {
         InputOutcome outcome = engine.handle(HarnessInput.of(session, "hi").selectedAgent("helper"));
         try {
             Map<String, Object> ctx = optionsOf(outcome).getToolContext();
-            assertEquals(Arrays.asList("alpha"), SkillTalent.getSelected(ctx));
-            // 会话没选 MCP：回退声明
+            // 声明在前、会话选择在后：手选过技能不会让声明失效
+            assertEquals(Arrays.asList("beta", "alpha"), SkillTalent.getSelected(ctx));
+            // 会话没选 MCP：只有声明
             assertEquals(Arrays.asList("m1"), McpGatewayTalent.getSelected(ctx));
         } finally {
             outcome.discard();
@@ -128,13 +129,17 @@ class SessionSelectionTest {
         AgentSession mixed = engine.getSession("mixed");
         engine.setSessionSkills(mixed, Arrays.asList("ghost", "alpha"));
         engine.setSessionMcps(mixed, Arrays.asList("nope", "m1"));
-        assertSelection(engine, mixed, "helper", Arrays.asList("alpha"), Arrays.asList("m1"));
+        // 失效项剔除后与声明累加（m1 重复，去重）
+        assertSelection(engine, mixed, "helper", Arrays.asList("beta", "alpha"), Arrays.asList("m1"));
 
-        // 全部失效：不限制（也不能收窄成空），且不回退智能体声明
+        // 会话选择全部失效：视为没有补充，只剩声明
         AgentSession ghosts = engine.getSession("ghosts");
         engine.setSessionSkills(ghosts, Arrays.asList("ghost"));
         engine.setSessionMcps(ghosts, Arrays.asList("m-off", "nope"));
-        assertSelection(engine, ghosts, "helper", null, null);
+        assertSelection(engine, ghosts, "helper", Arrays.asList("beta"), Arrays.asList("m1"));
+
+        // 主代理没有声明，会话选择又全部失效：不限制（不能收窄成空）
+        assertSelection(engine, ghosts, null, null, null);
     }
 
     @Test

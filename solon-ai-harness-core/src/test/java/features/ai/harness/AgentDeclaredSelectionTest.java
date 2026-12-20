@@ -33,8 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 智能体声明的技能 / MCP（定义里的 {@code skills} / {@code mcpServers}）：用到该智能体的新消息上转给本轮输入，
- * 与 {@link HarnessInput#selectedSkill} / {@link HarnessInput#selectedMcp} 同一语义（收窄 + 预加载）。
+ * 智能体声明的技能 / MCP（定义里的 {@code skills} / {@code mcpServers}）：用到该智能体的新消息上与用户选择累加成本轮视野，
+ * 与 {@link HarnessInput#selectedSkill} / {@link HarnessInput#selectedMcp} 同一语义（收窄可见范围）。
  *
  * <p>同时锁定选择的轮次边界：新消息不沿用上一轮的选择（请求选项从上一轮复制），续流沿用被中断那一轮。</p>
  */
@@ -81,7 +81,7 @@ class AgentDeclaredSelectionTest {
     }
 
     @Test
-    void explicitSelectionWinsOverDeclaration() throws Exception {
+    void explicitSelectionAccumulatesWithDeclaration() throws Exception {
         HarnessEngine engine = engine();
         engine.getAgentManager().addAgent(agent("helper", Arrays.asList("skill", "mcp"),
                 Arrays.asList("alpha"), Arrays.asList("m1")));
@@ -90,11 +90,39 @@ class AgentDeclaredSelectionTest {
                 .selectedAgent("helper").selectedSkill("beta"));
         try {
             Map<String, Object> ctx = optionsOf(outcome).getToolContext();
-            assertEquals(Arrays.asList("beta"), SkillTalent.getSelected(ctx));
-            // 只显式选了技能：MCP 仍按声明
+            // 声明在前、显式选择在后
+            assertEquals(Arrays.asList("alpha", "beta"), SkillTalent.getSelected(ctx));
+            // 只显式选了技能：MCP 只有声明
             assertEquals(Arrays.asList("m1"), McpGatewayTalent.getSelected(ctx));
         } finally {
             outcome.discard();
+        }
+    }
+
+    @Test
+    void explicitSelectionReplacesSessionSelectionButKeepsDeclaration() throws Exception {
+        HarnessEngine engine = engine();
+        engine.getAgentManager().addAgent(agent("helper", Arrays.asList("skill", "mcp"),
+                Arrays.asList("alpha"), Arrays.asList("m1")));
+        AgentSession session = engine.getSession("s1");
+        engine.setSessionSkills(session, Arrays.asList("@skills/alpha"));
+
+        // 显式选择取代会话选择（不是三方累加），再与声明累加
+        HarnessInput input = HarnessInput.of(session, "hi").selectedAgent("helper").selectedSkill("beta");
+        InputOutcome outcome = engine.handle(input);
+        try {
+            assertEquals(Arrays.asList("alpha", "beta"), SkillTalent.getSelected(optionsOf(outcome).getToolContext()));
+            // 写回输入：同一个输入再合并一次仍是同一结果
+            assertEquals(Arrays.asList("alpha", "beta"), input.getSelectedSkills());
+        } finally {
+            outcome.discard();
+        }
+
+        InputOutcome again = engine.handle(input);
+        try {
+            assertEquals(Arrays.asList("alpha", "beta"), SkillTalent.getSelected(optionsOf(again).getToolContext()));
+        } finally {
+            again.discard();
         }
     }
 
@@ -145,7 +173,7 @@ class AgentDeclaredSelectionTest {
                 Arrays.asList("alpha"), Arrays.asList("m1")));
         AgentSession session = engine.getSession("s1");
 
-        // 被中断那一轮显式选了 beta：续流沿用它，不换成声明
+        // 被中断那一轮的视野是声明 alpha + 显式 beta：续流原样沿用
         InputOutcome first = engine.handle(HarnessInput.of(session, "one").selectedAgent("helper").selectedSkill("beta"));
         ranWith(engine, session, "helper", first);
 
@@ -154,7 +182,7 @@ class AgentDeclaredSelectionTest {
         try {
             assertEquals(InputOutcome.Kind.TASK, resumed.getKind());
             Map<String, Object> ctx = optionsOf(resumed).getToolContext();
-            assertEquals(Arrays.asList("beta"), SkillTalent.getSelected(ctx));
+            assertEquals(Arrays.asList("alpha", "beta"), SkillTalent.getSelected(ctx));
             assertEquals(Arrays.asList("m1"), McpGatewayTalent.getSelected(ctx));
             // 续流不往输入上补声明
             assertFalse(resume.hasSkillSelection());

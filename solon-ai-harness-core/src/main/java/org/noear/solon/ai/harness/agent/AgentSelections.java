@@ -34,9 +34,11 @@ import java.util.Set;
 /**
  * 智能体声明的技能 / MCP（定义里的 {@code skills} / {@code mcpServers}，只记名字）。
  *
- * <p>用到该智能体时转成本轮的选择，与 {@code HarnessInput#selectedSkill} / {@code HarnessInput#selectedMcp}
- * 同一语义：收窄可见范围，并预加载选中技能的正文。三种用法都生效：选择器或 {@code @提及} 选中它对话
- * （含 goal / loop 等程序轮次）、被 {@code task} / {@code task_start} 委派。输入里的显式选择优先于声明。</p>
+ * <p>用到该智能体时与用户的选择<b>累加</b>成本轮视野（{@link #merge}），语义同 {@code HarnessInput#selectedSkill} /
+ * {@code HarnessInput#selectedMcp}：收窄技能清单与 MCP 服务的可见范围（正文是否预加载由
+ * {@code SkillTalent#preloadCharLimit} 决定，缺省不预加载）。声明是智能体的固定能力，用户选择是本次的补充，
+ * 所以两者取并集而不是二选一。三种用法都生效：选择器或 {@code @提及} 选中它对话
+ * （含 goal / loop 等程序轮次）、被 {@code task} / {@code task_start} 委派。</p>
  *
  * <p>生效条件：声明非空；{@code tools} 分组展开后含 {@code skill} / {@code mcp}，且智能体与引擎都没有禁用它
  * （与 {@link AgentFactory} 挂载工具同口径）。不存在的名字（MCP 还有已停用的服务）直接剔除；
@@ -89,6 +91,34 @@ public final class AgentSelections {
 
         final List<String> valid = filterMcps(engine, definition.getMetadata().getMcpServers());
         return validOrNull(definition, "mcpServers", definition.getMetadata().getMcpServers(), valid);
+    }
+
+    /**
+     * 累加声明与用户选择：声明在前、选择在后，去重保序。
+     *
+     * <p>任一为 null / 空表示这一侧「没有补充」（不是「全部」）；两侧都没有时返回 null，即不限制。</p>
+     *
+     * @param declared 智能体的声明（已剔除失效名）
+     * @param selected 用户的选择（输入显式选择，或会话级选择）
+     * @since 4.3.0
+     */
+    @Nullable
+    public static List<String> merge(@Nullable List<String> declared, @Nullable List<String> selected) {
+        final boolean noDeclared = declared == null || declared.isEmpty();
+        final boolean noSelected = selected == null || selected.isEmpty();
+        if (noDeclared && noSelected) {
+            return null;
+        }
+        if (noSelected) {
+            return declared;
+        }
+        if (noDeclared) {
+            return selected;
+        }
+
+        final Set<String> merged = new LinkedHashSet<>(declared);
+        merged.addAll(normalize(selected));
+        return Collections.unmodifiableList(new ArrayList<>(merged));
     }
 
     /**

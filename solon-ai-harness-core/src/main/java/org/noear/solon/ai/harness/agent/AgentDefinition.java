@@ -210,7 +210,7 @@ public class AgentDefinition {
         private List<PermissionRule> permissionRules = new ArrayList<>();
 
         // ---- 声明的技能 / MCP（只记名字）：用到该智能体时转成本轮的选择 ----
-        // 与 HarnessInput#selectedSkill / #selectedMcp 同一语义（收窄可见范围 + 预加载技能正文），输入里的显式选择优先。
+        // 与 HarnessInput#selectedSkill / #selectedMcp 同一语义（收窄可见范围），与用户选择累加（见 AgentSelections#merge）。
         // 生效条件：tools 展开后含 skill / mcp 且未被禁用；失效的名字剔除，全部失效视为未声明（见 AgentSelections）。
         // skills 写技能标识（@mount/name，或短名）；mcpServers 写 MCP 服务的配置名（不支持内联定义）。
 

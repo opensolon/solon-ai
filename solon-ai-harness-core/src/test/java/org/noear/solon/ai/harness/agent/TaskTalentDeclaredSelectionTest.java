@@ -29,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * 委派时的视野：子代理自己声明了技能 / MCP 就用自己的，没有才继承父代理本轮的选择。
+ * 委派时的视野：子代理声明的技能 / MCP 与父代理本轮的选择累加（声明在前、去重），
+ * 与直接选中子代理对话同一口径；未声明的一侧只继承父代理。
  *
  * <p>TaskPlan / CallContext 是私有结构，经反射调用真实的 preparePlan 与 applyScope，不复制产品逻辑。</p>
  */
@@ -38,11 +39,12 @@ class TaskTalentDeclaredSelectionTest {
     Path workspace;
 
     @Test
-    void childDeclarationWinsAndUndeclaredChildInherits() throws Throwable {
+    void childDeclarationAccumulatesWithParentSelection() throws Throwable {
         HarnessEngine engine = engine();
         engine.getAgentManager().addAgent(agent("declared", Arrays.asList("alpha"), Arrays.asList("m1")));
         engine.getAgentManager().addAgent(agent("half", Arrays.asList("alpha"), null));
         engine.getAgentManager().addAgent(agent("plain", null, null));
+        engine.getAgentManager().addAgent(agent("overlap", Arrays.asList("beta", "alpha"), Arrays.asList("m2")));
         AgentSession session = engine.getSession("s1");
 
         // 父代理本轮的选择：beta / m2
@@ -51,10 +53,13 @@ class TaskTalentDeclaredSelectionTest {
         parent.getOptions().getToolContext().put(McpGatewayTalent.CTX_MCPS_SELECTED, Arrays.asList("m2"));
         Object ctx = HarnessFixtures.callContext(parent);
 
-        assertChild(engine, session, ctx, "declared", Arrays.asList("alpha"), Arrays.asList("m1"));
-        // 只声明了技能：MCP 仍继承父代理
-        assertChild(engine, session, ctx, "half", Arrays.asList("alpha"), Arrays.asList("m2"));
+        // 声明在前、父代理的选择在后
+        assertChild(engine, session, ctx, "declared", Arrays.asList("alpha", "beta"), Arrays.asList("m1", "m2"));
+        // 只声明了技能：MCP 只继承父代理
+        assertChild(engine, session, ctx, "half", Arrays.asList("alpha", "beta"), Arrays.asList("m2"));
         assertChild(engine, session, ctx, "plain", Arrays.asList("beta"), Arrays.asList("m2"));
+        // 重复项去重，保持声明顺序
+        assertChild(engine, session, ctx, "overlap", Arrays.asList("beta", "alpha"), Arrays.asList("m2"));
     }
 
     @Test
