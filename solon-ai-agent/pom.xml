@@ -37,6 +37,12 @@
         </dependency>
 
         <dependency>
+            <groupId>com.knuddels</groupId>
+            <artifactId>jtokkit</artifactId>
+            <version>${jtokkit.version}</version>
+        </dependency>
+
+        <dependency>
             <groupId>org.noear</groupId>
             <artifactId>redisx</artifactId>
             <optional>true</optional>
