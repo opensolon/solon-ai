@@ -41,6 +41,7 @@
 * 调整 solon-ai-talent-cli 选定技能缺省不再预加载正文（`preloadCharLimit` 缺省由 12000 改为 0）：选定只收窄清单，并在清单后提示「以上技能是为本次对话选定的，动手前先加载」；`disable-model-invocation` 的技能被选中时也进清单（选定即点名，否则输入框技能选择器选了等于没选），避免每一轮都占上下文；需要时显式设置预算
 * 调整 solon-ai-core 工具架构中 `Object` 类型由 `{"type":"object","properties":{},"required":[]}` 改为空架构 `{}`（任意 JSON 值），影响 `Object`、`Object[]`、`List<Object>`、未指定具体类型的泛型字段及返回 `Object` 的输出架构
 * 调整 solon-ai-mcp 启用 `enableOutputSchema` 时，只有输出架构根类型为 object 的工具（POJO、Map 等）才声明 `outputSchema`、返回 `structuredContent`；返回 `Object`、集合、数组的工具只返回文本（MCP 规范要求 `outputSchema.type` 为 `"object"`）
+* 调整 solon-ai-core `com.knuddels:jtokkit` 标为可选依赖（有3M，没必要默认依赖）
 
 新增：
 
@@ -84,6 +85,8 @@
 * 修复 solon-ai-core 工具参数为 `Object[]`、`Map<String, Object[]>` 等时，生成的架构把元素限定为 JSON 对象，严格校验的客户端拒绝字符串、数字等参数（gitee IL23QA）
 * 修复 solon-ai-mcp 启用 `enableOutputSchema` 后，返回集合或数组的工具声明了不合规的 `outputSchema`，且调用时因输出校验失败而报错
 * mcp-sdk 升为 2.2.0
+
+
 
 接口变更对照表（相对 v4.2.0，只列需要改代码的）：
 
