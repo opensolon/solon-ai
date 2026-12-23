@@ -36,6 +36,9 @@ import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.MonoSink;
 
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.time.Instant;
 import java.util.*;
 
 /**
@@ -94,6 +97,10 @@ public class McpResultResponder {
             return null;
         }
 
+        if (isMcpProtocolResult(fun.returnType())) {
+            return null;
+        }
+
         String schema = fun.outputSchema();
         if (Utils.isEmpty(schema)) {
             return null;
@@ -102,13 +109,82 @@ public class McpResultResponder {
         try {
             ONode node = ONode.ofJson(schema);
             if (node.isObject() && "object".equals(node.get("type").getString())) {
-                return schema;
+                removeRequired(node);
+                return node.toJson();
             }
-        } catch (Throwable ignore) {
+        } catch (RuntimeException ignore) {
             //非法架构不声明
         }
 
         return null;
+    }
+
+    private static boolean isMcpProtocolResult(Type type) {
+        while (type instanceof ParameterizedType) {
+            ParameterizedType parameterizedType = (ParameterizedType) type;
+            Class<?> rawType = parameterizedType.getRawType() instanceof Class
+                    ? (Class<?>) parameterizedType.getRawType() : null;
+            if (rawType == null || parameterizedType.getActualTypeArguments().length != 1
+                    || !(org.reactivestreams.Publisher.class.isAssignableFrom(rawType)
+                    || java.util.concurrent.CompletionStage.class.isAssignableFrom(rawType))) {
+                type = rawType == null ? type : rawType;
+                break;
+            }
+            type = parameterizedType.getActualTypeArguments()[0];
+        }
+
+        if (!(type instanceof Class)) {
+            return false;
+        }
+
+        Class<?> resultType = (Class<?>) type;
+        return io.modelcontextprotocol.spec.McpSchema.CallToolResult.class.isAssignableFrom(resultType)
+                || io.modelcontextprotocol.spec.McpSchema.Content.class.isAssignableFrom(resultType)
+                || io.modelcontextprotocol.modern.McpSchema.CallToolOutcome.class.isAssignableFrom(resultType)
+                || io.modelcontextprotocol.modern.McpSchema.Content.class.isAssignableFrom(resultType);
+    }
+
+    private static void removeRequired(ONode schema) {
+        if (schema == null || !schema.isObject()) {
+            return;
+        }
+        schema.getObject().remove("required");
+        for (ONode child : schema.getObject().values()) {
+            if (child.isObject()) {
+                removeRequired(child);
+            } else if (child.isArray()) {
+                for (ONode item : child.getArray()) {
+                    removeRequired(item);
+                }
+            }
+        }
+    }
+
+    private static Object toStructuredValue(Object value) {
+        if (value instanceof Date) {
+            return Instant.ofEpochMilli(((Date) value).getTime()).toString();
+        }
+        if (value instanceof Map) {
+            Map<Object, Object> converted = new LinkedHashMap<>();
+            ((Map<?, ?>) value).forEach((key, item) -> converted.put(key, toStructuredValue(item)));
+            return converted;
+        }
+        if (value instanceof Collection) {
+            List<Object> converted = new ArrayList<>(((Collection<?>) value).size());
+            for (Object item : (Collection<?>) value) {
+                converted.add(toStructuredValue(item));
+            }
+            return converted;
+        }
+        if (value != null && value.getClass().isArray()) {
+            int length = java.lang.reflect.Array.getLength(value);
+            List<Object> converted = new ArrayList<>(length);
+            for (int i = 0; i < length; i++) {
+                converted.add(toStructuredValue(java.lang.reflect.Array.get(value, i)));
+            }
+            return converted;
+        }
+        return value;
     }
 
     /**
@@ -198,13 +274,22 @@ public class McpResultResponder {
                 }
 
                 if (outputSchemaOf(serverProps, fun) != null) {
-                    Map<String, Object> map = ONode.ofBean(rst).toBean(Map.class);
-                    result = McpSchema.CallToolResult.builder()
-                            .addTextContent(rstStr)
-                            .isError(false)
-                            .structuredContent(map)
-                            .meta(fun.meta())
-                            .build();
+                    if (rst == null) {
+                        result = McpSchema.CallToolResult.builder()
+                                .addTextContent("Tool returned null despite declaring an output schema")
+                                .isError(true)
+                                .meta(fun.meta())
+                                .build();
+                    } else {
+                        Map<String, Object> map = ONode.ofBean(rst).toBean(Map.class);
+                        map = (Map<String, Object>) toStructuredValue(map);
+                        result = McpSchema.CallToolResult.builder()
+                                .addTextContent(rstStr)
+                                .isError(false)
+                                .structuredContent(map)
+                                .meta(fun.meta())
+                                .build();
+                    }
 
                     //result = new McpSchema.CallToolResult(Arrays.asList(new McpSchema.TextContent(rstStr)), false, map, fun.meta());
                 } else {

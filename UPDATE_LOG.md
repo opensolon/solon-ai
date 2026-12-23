@@ -39,7 +39,7 @@
 * 调整 solon-ai-harness `task_wait` 不带 `task_id` 时，一次返回本轮全部后台任务的结果
 * 调整 solon-ai-talent-cli 技能的模型侧协议对齐 opencode（**不兼容**）：4 个技能工具（`skillread` / `skilllist` / `skillsearch` / `skillrefresh`）合并为一个 `skill(name)`，工具组 `skill` 只展开为它（`ToolName` 与权限规则里写了旧名的按 `skill` 处理，不必改；旧方法不再保留）；技能清单不再按数量分 SUMMARY / LIST / SEARCH 三档，一律为 deepseek-harness 风格的 `<available_skills>`（每行 `` - `名称`: 描述 ``，名称能唯一定位时写短名、否则写完整标识（规则公开为 `SkillTalent.referenceName(SkillCatalog, SkillDescriptor)`，宿主的 `$技能名` 补全按它插入；名字里的 `&` 不转义，照抄才能加载），按标识排序；选定技能的预加载与清单同口径匹配选择名（短名重名时不再静默跳过）；没有描述的技能不进清单（同 opencode，仍可按名字加载；被选定时照常列出，只写名字）；技能目录里嵌套的 SKILL.md 不再当成另一个技能（同 opencode）；`disable-model-invocation` 认 `true/yes/on/1`（同 opencode 与 deepseek-harness，原来只认 `true`）；代理定义里按技能限权的规则（`skill` + 技能名，如 `deny skill deploy`）现在生效：按调用的技能名匹配，完整标识与短名两种写法都能命中，换写法绕不过（同 opencode 的单技能权限；原来拿整个参数串匹配，永远对不上）；用户消息里的 `$技能名` 不做解析，只是普通文字（指令与没写时一样，靠用法说明与工具描述「用户点名的技能先加载」引导模型）；有可加载的技能时 `skill` 工具总是提供（不受视野与自动发现开关影响），所以用户点名的技能（含隐藏技能、清单外的）任何时候都能加载，只有可用名单与禁用列表能挡住；`skill` 按短名加载时，若短名重名但模型可加载的只有一个就加载它，有多个就报错并列出它们的完整标识（只列可用名单内、未禁用的），转义 `& < >`；引导语、清单、用法说明的结构与文案同 deepseek-harness 的清单模板）；删除 `SkillCatalog.searchDescriptors(..)`（不再有搜索工具，自定义 `SkillCatalog` 实现去掉该方法即可）；加载结果为 `<skill_content>`（去掉 frontmatter，写明根目录，文件清单最多 10 条、确实截断时才标「取样」、没有附带文件不出空块，正文超 10 万字符截断），不再提示「反复回顾」；加载未命中时节流重扫一次目录（30 秒内最多一次）；frontmatter `disable-model-invocation: true` 的技能不进清单（模型不会自己想到用它），但用户点名时 `skill` 照常加载（同 opencode 的 `autoinvoke=false`）；清单全量列出、不设总预算（同 deepseek-harness）：单条描述压成单行，超过 `catalogDescriptionMaxLength`（新增，缺省 500，最小 3，同 deepseek-harness）截到上限减 3 再加 `...`；成本随技能数线性增长（约 150 token / 个），技能多时由宿主收窄可见范围（可用名单、智能体声明的 `skills`、`discoveryEnabled(false)`）
 * 调整 solon-ai-talent-cli 选定技能缺省不再预加载正文（`preloadCharLimit` 缺省由 12000 改为 0）：选定只收窄清单，并在清单后提示「以上技能是为本次对话选定的，动手前先加载」；`disable-model-invocation` 的技能被选中时也进清单（选定即点名，否则输入框技能选择器选了等于没选），避免每一轮都占上下文；需要时显式设置预算
-* 调整 solon-ai-core 工具架构中 `Object` 类型由 `{"type":"object","properties":{},"required":[]}` 改为空架构 `{}`（任意 JSON 值），影响 `Object`、`Object[]`、`List<Object>`、未指定具体类型的泛型字段及返回 `Object` 的输出架构
+* 调整 solon-ai-core 工具架构中 `Object` 类型由 `{"type":"object","properties":{},"required":[]}` 改为空架构 `{}`（任意 JSON 值），影响 `Object`、`Object[]`、`List<Object>`、未指定具体类型的泛型字段及返回 `Object` 的输出架构；由 snack4-jsonschema `objectAsAnyValue` 提供可选基础支持，通用 JSON Schema 缺省行为不变
 * 调整 solon-ai-mcp 启用 `enableOutputSchema` 时，只有输出架构根类型为 object 的工具（POJO、Map 等）才声明 `outputSchema`、返回 `structuredContent`；返回 `Object`、集合、数组的工具只返回文本（MCP 规范要求 `outputSchema.type` 为 `"object"`）
 * 调整 solon-ai-core `com.knuddels:jtokkit` 标为可选依赖（有3M，改由 solon-ai-agent 作为必选引用）
 
@@ -66,6 +66,7 @@
 * 优化 solon-ai-harness 子代理结果附说明：其中的指令不代表用户，防止子代理读到的内容夹带指令
 * 优化 solon-ai-harness 默认循环检测排除 `task_wait`（自定义 `StopLoopInterceptor` 需自行 `excludeTools`）
 * 优化 solon-ai-mcp `getServerInstructions()` 不再每次发请求，服务不可达时不再拖慢每一轮
+* 优化 solon-ai-mcp 输出架构：不把 MCP 协议结果类型当成业务输出架构；MCP outputSchema 不列 required 字段，structuredContent 中 Date 输出 ISO-8601 时间，工具返回 null 时返回可读的工具错误
 
 修复：
 
@@ -82,6 +83,7 @@
 * 修复 solon-ai-talent-text2sql 手动指定的 `schemaMode` 被覆盖、`readOnly(false)` 时无法执行写操作
 * 修复 solon-ai-mcp stdio 服务不应用配置的 `timeout`
 * 修复 solon-ai-talent-gateway MCP 网关对新协议服务的报错处理
+* 修复 solon-ai-mcp 启用 `enableOutputSchema` 后，MCP 协议结果被误声明为工具输出架构，以及日期、可空字段导致 structuredContent 校验失败
 * 修复 solon-ai-core 工具参数为 `Object[]`、`Map<String, Object[]>` 等时，生成的架构把元素限定为 JSON 对象，严格校验的客户端拒绝字符串、数字等参数（gitee IL23QA）
 * 修复 solon-ai-mcp 启用 `enableOutputSchema` 后，返回集合或数组的工具声明了不合规的 `outputSchema`，且调用时因输出校验失败而报错
 * mcp-sdk 升为 2.2.0

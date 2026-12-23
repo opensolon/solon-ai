@@ -56,7 +56,9 @@ public class ToolSchemaUtil {
     private static List<Predicate<AnnotatedElement>> bodyDetectors = new CopyOnWriteArrayList<>();
     private static List<BiFunction<AnnotatedElement, TypeEggg, ParamDesc>> paramResolvers = new CopyOnWriteArrayList<>();
 
-    private static JsonSchema jsonSchema = JsonSchema.builder().build();
+    private static JsonSchema jsonSchema = JsonSchema.builder()
+            .objectAsAnyValue(true)
+            .build();
 
     static {
         EgggUtil.addDigestAddin(Param.class, (EgggDigestAddin<Param>) (ce, ae, anno) -> {
@@ -79,8 +81,6 @@ public class ToolSchemaUtil {
 
         bodyDetectors.add(new BodyAnnoDetector());
         paramResolvers.add(new ParamAnnoResolver());
-        // Java Object 可接收任意 JSON 值，用空架构避免将 Object[] 的元素限制为 JSON 对象。
-        jsonSchema.addSchemaMapper(Object.class, (typeEggg, target) -> target.asObject());
         jsonSchema.addTypeMapper(new TypePatternMapper<Publisher>() {
             @Override
             public boolean supports(TypeEggg typeEggg) {
