@@ -401,6 +401,27 @@ mcpClient.callTool("list_apps", Collections.emptyMap());
 
 更多说明见 Floo 的 MCP 指南：https://getfloo.com/docs/guides/mcp
 
+### 4.7 示例：连接 Magic Hour 远程 MCP 服务
+
+[Magic Hour](https://magichour.ai) 提供图片、视频和音频的生成与编辑。它的 MCP 服务是远程服务（Streamable HTTP），用 API 密钥（在[开发者页面](https://magichour.ai/developer)创建，环境变量 `MAGIC_HOUR_API_KEY`）以 Bearer 头鉴权：
+
+```java
+McpClientProvider mcpClient = McpClientProvider.builder()
+        .channel(McpChannel.STREAMABLE)
+        .url("https://mcp.magichour.ai/?profile=core")   //core 只列出常用工具；去掉参数则列出全部
+        .header("Authorization", "Bearer " + System.getenv("MAGIC_HOUR_API_KEY"))
+        .timeout(Duration.ofSeconds(330))   //wait_for_video_project 默认最多等待 300 秒
+        .build();
+
+ChatModel chatModel = ChatModel.of(...)
+        .defaultToolAdd(mcpClient)   //generate_image、edit_image、create_video_from_text、create_video_from_image 等工具
+        .build();
+```
+
+生成类工具会消耗 Magic Hour 积分，并返回项目 ID，再用 `wait_for_image_project`、`wait_for_video_project` 或 `wait_for_audio_project` 取回结果。等待超时后用同一个 ID 继续等待即可，不要重新生成。
+
+更多说明见 Magic Hour 的 MCP 指南：https://docs.magichour.ai/integration/model-context-protocol
+
 ---
 
 ## 5. 新协议配置项（`McpServerProperties.Modern`）
