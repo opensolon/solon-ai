@@ -96,6 +96,35 @@ public class ToolCallJsonSanitizerTest {
     }
 
     @Test
+    public void streamAggregationShouldKeepLastArgumentSnapshot() {
+        ToolCallBuilder builder = new ToolCallBuilder();
+        builder.nameBuilder.append("search");
+        builder.argumentsBuilder.append("{}").append("{a}").append("{a:1}");
+
+        Map<String, ToolCallBuilder> builders = new LinkedHashMap<>();
+        builders.put("idx:0", builder);
+        ONode node = new TestDialect().buildAssistantToolCallMessageNode(new TestResponse(), builders);
+        Assertions.assertEquals("{\"a\":1}", node.get("tool_calls").get(0)
+                .get("function").get("arguments").getString());
+    }
+
+    @Test
+    public void onlyProgressiveObjectSnapshotsShouldBeAccepted() {
+        String snapshots = "{\"a\":1} {\"a\":1,\"b\":2}";
+        Assertions.assertFalse(ToolCallJsonSanitizer.isSingleJsonObject(snapshots));
+        Assertions.assertEquals("{\"a\":1,\"b\":2}", ToolCallJsonSanitizer.sanitizeArguments(snapshots, "search"));
+        Assertions.assertEquals("{}", ToolCallJsonSanitizer.sanitizeArguments("{}{a}{b:2}", "search"));
+        Assertions.assertEquals("{}", ToolCallJsonSanitizer.sanitizeArguments("{a:1}{a:1,b:", "search"));
+        Assertions.assertEquals("{}", ToolCallJsonSanitizer.sanitizeArguments("{}{a}{a:1} trailing", "search"));
+    }
+
+    @Test
+    public void nestedArgumentsWithQuotedBracesShouldSurvive() {
+        String args = "{\"items\":[{\"text\":\"} {\"}]}";
+        Assertions.assertEquals(args, ToolCallJsonSanitizer.sanitizeArguments("  " + args + "  ", "search"));
+    }
+
+    @Test
     public void validArgumentsShouldSurvive() {
         String result = ToolCallJsonSanitizer.sanitizeArguments("{\"command\":\"ls -la\"}", "bash");
 
