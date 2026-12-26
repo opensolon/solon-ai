@@ -76,7 +76,7 @@ public class ExcelLoader extends AbstractOptionsDocumentLoader<ExcelLoader.Optio
                         List<Object> values = readRow(row);
 
                         if (Utils.isEmpty(values)) {
-                            break;
+                            continue; // 跳过空行，后面可能还有数据
                         }
 
                         if (titles == null) {
@@ -123,16 +123,36 @@ public class ExcelLoader extends AbstractOptionsDocumentLoader<ExcelLoader.Optio
                 val = values.get(i);
             }
 
-            rowMap.put(String.valueOf(titles.get(i)), String.valueOf(val));
+            Object title = titles.get(i);
+            if (isBlank(title)) {
+                if (isBlank(val)) {
+                    continue; // 没有标题也没有数据的列
+                }
+                title = "";
+            }
+
+            rowMap.put(String.valueOf(title), String.valueOf(val));
         }
 
         return rowMap;
     }
 
+    private boolean isBlank(Object val) {
+        return val == null || "".equals(val);
+    }
+
     private List<Object> readRow(Row row) {
         int noneCount = 0;
         List<Object> values = new ArrayList<>();
-        for (Cell cell : row) {
+        // 按列号读取。遍历 row 会跳过不存在的单元格，使后面的值错位
+        for (int i = 0; i < row.getLastCellNum(); i++) {
+            Cell cell = row.getCell(i);
+            if (cell == null) {
+                values.add(null);
+                noneCount++;
+                continue;
+            }
+
             switch (cell.getCellType()) {
                 case _NONE:
                     values.add(null);
