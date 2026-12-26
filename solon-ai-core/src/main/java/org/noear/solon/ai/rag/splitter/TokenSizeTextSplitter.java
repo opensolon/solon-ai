@@ -91,10 +91,10 @@ public class TokenSizeTextSplitter extends TextSplitter {
             int chunksCount = 0;
 
             while (!tokens.isEmpty() && chunksCount < this.maxChunkCount) {
-                List<Integer> chunk = tokens.subList(0, Math.min(chunkSize, tokens.size()));
-                String chunkText = this.decodeTokens(encoding, chunk);
+                int size = this.toCharBoundary(encoding, tokens, Math.min(chunkSize, tokens.size()));
+                String chunkText = this.decodeTokens(encoding, tokens.subList(0, size));
                 if (chunkText.trim().isEmpty()) {
-                    tokens = tokens.subList(chunk.size(), tokens.size());
+                    tokens = tokens.subList(size, tokens.size());
                 } else {
                     int lastPunctuation = Math.max(chunkText.lastIndexOf(46),
                             Math.max(chunkText.lastIndexOf(63),
@@ -102,7 +102,8 @@ public class TokenSizeTextSplitter extends TextSplitter {
                                             chunkText.lastIndexOf(10))));
 
                     if (lastPunctuation > 0 && lastPunctuation > this.minChunkSizeChars) {
-                        chunkText = chunkText.substring(0, lastPunctuation + 1);
+                        size = this.findSize(encoding, tokens, size, chunkText.substring(0, lastPunctuation + 1));
+                        chunkText = this.decodeTokens(encoding, tokens.subList(0, size));
                     }
 
                     String chunkTextToAppend = this.keepSeparator ? chunkText.trim() : chunkText.replace(System.lineSeparator(), " ").trim();
@@ -110,7 +111,7 @@ public class TokenSizeTextSplitter extends TextSplitter {
                         chunks.add(chunkTextToAppend);
                     }
 
-                    tokens = tokens.subList(this.encodeTokens(encoding, chunkText).size(), tokens.size());
+                    tokens = tokens.subList(size, tokens.size());
                     ++chunksCount;
                 }
             }
@@ -124,6 +125,30 @@ public class TokenSizeTextSplitter extends TextSplitter {
         }
 
         return chunks;
+    }
+
+    /**
+     * 向后延伸到完整字符（一个汉字或表情可能由多个符号组成，从中间切开会变成乱码）
+     */
+    private int toCharBoundary(Encoding encoding, List<Integer> tokens, int size) {
+        while (size < tokens.size() && this.decodeTokens(encoding, tokens.subList(0, size)).endsWith("\uFFFD")) {
+            size++;
+        }
+        return size;
+    }
+
+    /**
+     * 查找能覆盖 text 的最少符号数（重新编码 text 得到的数量可能与原文不同，只能作为起点）
+     */
+    private int findSize(Encoding encoding, List<Integer> tokens, int maxSize, String text) {
+        int size = Math.min(maxSize, this.encodeTokens(encoding, text).size());
+        while (size < maxSize && this.decodeTokens(encoding, tokens.subList(0, size)).length() < text.length()) {
+            size++;
+        }
+        while (size > 1 && this.decodeTokens(encoding, tokens.subList(0, size - 1)).length() >= text.length()) {
+            size--;
+        }
+        return this.toCharBoundary(encoding, tokens, size);
     }
 
     /**
