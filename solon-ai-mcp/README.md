@@ -422,6 +422,27 @@ ChatModel chatModel = ChatModel.of(...)
 
 更多说明见 Magic Hour 的 MCP 指南：https://docs.magichour.ai/integration/model-context-protocol
 
+### 4.8 示例：连接 MartLLM 远程 MCP 服务
+
+[MartLLM](https://martllm.com/docs/mcp?ref=agent:solon-ai) 用一个账户调用多种图片、视频、音乐和语音模型。它的 MCP 服务是远程服务（Streamable HTTP），用 API 密钥（在[控制台](https://martllm.com/signup?ref=agent:solon-ai&next=/dashboard/keys)创建，环境变量 `MARTLLM_API_KEY`）以 Bearer 头鉴权：
+
+```java
+McpClientProvider mcpClient = McpClientProvider.builder()
+        .channel(McpChannel.STREAMABLE)
+        .url("https://api.martllm.com/mcp")
+        .header("Authorization", "Bearer " + System.getenv("MARTLLM_API_KEY"))
+        .timeout(Duration.ofSeconds(120))   //generate_image 直接返回图片；wait_job 每次最多等待 50 秒
+        .build();
+
+ChatModel chatModel = ChatModel.of(...)
+        .defaultToolAdd(mcpClient)   //list_models、quote、generate_image、edit_image、start_video、start_music、make_speech、wait_job 等工具
+        .build();
+```
+
+生成类工具从预付余额扣费。先用 `quote` 给请求报价，它不生成任何内容、也不扣费。`generate_image` 和 `edit_image` 直接返回图片链接；`start_video` 和 `start_music` 返回任务 ID，再用 `wait_job` 取回结果。`wait_job` 返回 `done` 为 false 时用同一个 ID 继续等待即可，不要重新提交。
+
+更多说明见 MartLLM 的 MCP 指南：https://martllm.com/docs/mcp
+
 ---
 
 ## 5. 新协议配置项（`McpServerProperties.Modern`）
