@@ -45,6 +45,7 @@
 
 新增：
 
+* 新增 solon-ai-talent-semantic（预览），支持业务术语、语义模型、按需上下文及只读概念探索工具，见 [SemanticTalent](docs/semantic-talent.md)。
 * 添加 solon-ai-mcp 客户端支持 MCP 新协议（2026-07-28）：`protocol(..)`（`auto` / `legacy` / `modern`，配置项同名）、`probeTimeout(..)`、`getProtocol()`、`discover()`；新协议专属选项（`callTimeout`、`listen` 等）只在使用新协议时生效
 * 添加 solon-ai-harness-memory 文件型长期记忆插件：`Builder.extensionAdd(MemoryExtension.builder()...build())` 装配，全家桶 `solon-ai-harness` 已包含；含 `/memory` 命令与索引同步（`syncIndex`）；每轮后台提取可选（`extractEnabled`，缺省关闭，开启后每轮多一次模型调用）
 * 添加 solon-ai-harness 用户级项目规范（`Builder.projectRulesSourceAdd(ProjectRulesSource.ofUser(..))`，如 `~/.xxx/AGENTS.md`）

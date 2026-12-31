@@ -19,5 +19,7 @@
 
     <modules>
         <module>solon-ai-bundle1</module>
+
+        <module>../solon-ai-talents/solon-ai-talents</module>
     </modules>
 </project>

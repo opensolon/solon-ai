@@ -31,6 +31,7 @@
 
         <module>../../solon-ai-talents/solon-ai-talent-cli</module>
         <module>../../solon-ai-talents/solon-ai-talent-gateway</module>
+        <module>../../solon-ai-talents/solon-ai-talent-semantic</module>
         <module>../../solon-ai-talents/solon-ai-talent-text2sql</module>
 
 
@@ -38,25 +39,24 @@
         <module>../../acp-core</module>
         <module>../../acp-json-jackson2</module>
         <module>../../acp-agent-support</module>
+        <module>../../solon-ai-acp</module>
 
         <module>../../mcp-core</module>
         <module>../../mcp-json-jackson2</module>
+        <module>../../solon-ai-mcp</module>
 
         <!-- 稳定 -->
 
         <module>../../solon-ai</module>
         <module>../../solon-ai-testkit</module>
         <module>../../solon-ai-router</module>
-        <module>../../solon-ai-acp</module>
         <module>../../solon-ai-flow</module>
         <module>../../solon-ai-harness</module>
         <module>../../solon-ai-harness-queue</module>
         <module>../../solon-ai-harness-steer</module>
         <module>../../solon-ai-harness-testkit</module>
-        <module>../../solon-ai-mcp</module>
         <module>../../solon-ai-sandbox</module>
         <module>../../solon-ai-loop</module>
-
 
         <module>../../solon-ai-dialects/solon-ai-dialect-dashscope</module>
         <module>../../solon-ai-dialects/solon-ai-dialect-gemini</module>
@@ -95,8 +95,6 @@
         <module>../../solon-ai-rag-repositorys/solon-ai-repo-vectorex</module>
         <module>../../solon-ai-rag-repositorys/solon-ai-repo-weaviate</module>
         <module>../../solon-ai-rag-repositorys/solon-ai-repo-zvec</module>
-
-        <module>../../solon-ai-talents/solon-ai-talents</module>
 
         <module>../../solon-ai-talents/solon-ai-talent-code</module>
         <module>../../solon-ai-talents/solon-ai-talent-data</module>

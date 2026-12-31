@@ -117,6 +117,7 @@ chatModel.prompt("hello").stream();     //Flux<ChatEvent>，全量语义事件
 ```
 
 * Talents（Solon AI Talents 才能）
+  * [SemanticTalent 业务语义模型（预览）](docs/semantic-talent.md)：定义术语、指标和关系，可与 Text2SqlTalent 组合。
 
 
 ```java

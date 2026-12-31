@@ -73,6 +73,12 @@
 
         <dependency>
             <groupId>org.noear</groupId>
+            <artifactId>solon-ai-talent-semantic</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.noear</groupId>
             <artifactId>solon-ai-talent-text2sql</artifactId>
         </dependency>
 
