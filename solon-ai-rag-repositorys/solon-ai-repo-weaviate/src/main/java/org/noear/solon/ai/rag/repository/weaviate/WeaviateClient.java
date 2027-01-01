@@ -6,9 +6,11 @@ import org.noear.solon.core.util.MultiMap;
 import org.noear.solon.net.http.HttpUtils;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 /**
  * Weaviate API 客户端
@@ -19,6 +21,13 @@ import java.util.Map;
  */
 public class WeaviateClient {
 
+    /**
+     * Weaviate 客户端集成标识请求头（Weaviate 1.38+）
+     */
+    public static final String INTEGRATION_HEADER = "X-Weaviate-Client-Integration";
+    private static final String INTEGRATION_NAME = "solon-ai";
+    private static final String POM_PROPERTIES_PATH = "/META-INF/maven/org.noear/solon-ai-repo-weaviate/pom.properties";
+    private static final String CLIENT_INTEGRATION = resolveClientIntegration();
 
     private final String baseUrl;
     private final MultiMap<String> headers = new MultiMap<>();
@@ -64,12 +73,66 @@ public class WeaviateClient {
     }
 
     /**
+     * 获取当前客户端集成标识值（格式：solon-ai/&lt;version&gt;）
+     */
+    public static String getClientIntegration() {
+        return CLIENT_INTEGRATION;
+    }
+
+    /**
+     * 从模块的 pom.properties 读取版本号并拼装集成标识；读取失败时安全回退
+     */
+    private static String resolveClientIntegration() {
+        try (InputStream in = WeaviateClient.class.getResourceAsStream(POM_PROPERTIES_PATH)) {
+            return resolveClientIntegration(in);
+        } catch (Exception ignored) {
+            return formatIntegration(null);
+        }
+    }
+
+    /**
+     * 从给定的 pom.properties 流解析集成标识（格式：solon-ai/&lt;version&gt;）
+     */
+    public static String resolveClientIntegration(InputStream pomProperties) {
+        String version = null;
+        if (pomProperties != null) {
+            try {
+                Properties props = new Properties();
+                props.load(pomProperties);
+                version = props.getProperty("version");
+            } catch (Exception ignored) {
+                // 信息性请求头解析失败不影响正常请求
+            }
+        }
+        return formatIntegration(version);
+    }
+
+    private static String formatIntegration(String version) {
+        if (Utils.isNotEmpty(version)) {
+            String trimmed = version.trim();
+            if (!trimmed.isEmpty()) {
+                return INTEGRATION_NAME + "/" + trimmed;
+            }
+        }
+        Package pkg = WeaviateClient.class.getPackage();
+        String implVersion = (pkg != null) ? pkg.getImplementationVersion() : null;
+        if (Utils.isNotEmpty(implVersion)) {
+            String trimmed = implVersion.trim();
+            if (!trimmed.isEmpty()) {
+                return INTEGRATION_NAME + "/" + trimmed;
+            }
+        }
+        return INTEGRATION_NAME + "/unknown";
+    }
+
+    /**
      * 构建 HTTP 工具
      */
     private HttpUtils http(String endpoint) {
         return HttpUtils.http(endpoint)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
+                .header(INTEGRATION_HEADER, CLIENT_INTEGRATION)
                 .headers(headers);
     }
 
